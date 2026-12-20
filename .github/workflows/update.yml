@@ -36,22 +36,18 @@ jobs:
         run: python scripts/build.py
 
       - name: Kartenseite dazulegen
-        if: always()
         run: |
           mkdir -p site
           cp web/* site/
 
       - uses: actions/configure-pages@v5
-        if: always()
 
       - uses: actions/upload-pages-artifact@v3
-        if: always()
         with:
           path: site
 
   deploy:
     needs: build
-    if: always() && needs.build.result != 'cancelled'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -79,16 +79,16 @@ def log(*a):
     print(s, flush=True)
 
 
-def get(url, tries=3):
+def get(url, tries=5):
     last = None
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "boettcher.science-wetterkarte/1.0 (+https://boettcher.science)"})
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=90) as r:
                 return r.read()
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(2 + 3 * i)
+            time.sleep(5 + 10 * i)
     raise RuntimeError(f"{url}: {last}")
 
 
