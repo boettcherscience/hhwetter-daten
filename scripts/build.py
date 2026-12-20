@@ -350,8 +350,8 @@ def main():
     rgba[..., 0] = grau
     rgba[..., 1] = grau
     rgba[..., 2] = np.clip(grau.astype(int) + 4, 0, 255).astype(np.uint8)
-    a = np.where(cl < 0.05, 0, 60 + cl * 170)
-    rgba[..., 3] = np.clip(a, 0, 225).astype(np.uint8)
+    a = np.where(cl < 0.05, 0, np.where(cl < 0.8, 60 + cl * 170, 240))
+    rgba[..., 3] = np.clip(a, 0, 240).astype(np.uint8)
     save_png(rgba, "clouds.png")
 
     # --- Nebel (gelb, Modell-WW 45/48)
