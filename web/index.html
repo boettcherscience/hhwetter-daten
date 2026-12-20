@@ -83,6 +83,7 @@ const style = {
 const map = new maplibregl.Map({ container: 'map', style, center: [10, 53.4], zoom: 6, minZoom: 3, maxZoom: 12.5,
   maxBounds: [[-30, 30], [45, 72]], attributionControl: { compact: true } });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+window.karte = map;
 
 let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null;
 const EBENEN = ['clouds', 'fog', 'precip'];
@@ -103,8 +104,7 @@ function orteDaten() {
     const t = o.temp[idx], z = o.zustand[idx];
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
       properties: { name: o.name, z: z || '', t: (t === undefined ? '' : Math.round(t) + '°'), tc: t === undefined ? '#fff' : tfarbe(t),
-        minz: o.gruppe === 'hamburg' ? 9.3 : o.prio === 1 ? 4.5 : o.prio === 2 ? 7 : 8.3,
-        sort: o.gruppe === 'hamburg' ? 4 : o.prio } };
+        stufe: o.gruppe === 'hamburg' ? 4 : o.prio } };
   }) };
 }
 
@@ -140,19 +140,22 @@ async function laden() {
   regler.max = meta.schritte.length - 1;
   if (!map.getSource('orte')) {
     map.addSource('orte', { type: 'geojson', data: orteDaten() });
-    map.addLayer({ id: 'orte', type: 'symbol', source: 'orte',
-      filter: ['>=', ['zoom'], ['get', 'minz']],
+    const STUFE = [['orte-1', 4.5, ['==', ['get', 'stufe'], 1]], ['orte-2', 7, ['==', ['get', 'stufe'], 2]],
+                   ['orte-3', 8.3, ['==', ['get', 'stufe'], 3]], ['orte-hh', 9, ['==', ['get', 'stufe'], 4]]];
+    for (const [id, minzoom, filter] of STUFE) map.addLayer({ id, type: 'symbol', source: 'orte', minzoom, filter,
       layout: { 'text-field': ['format',
           ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
           ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '  ', {},
           ['get', 't'], { 'font-scale': 1.15, 'text-color': ['get', 'tc'] }],
         'text-font': ['Noto Sans Bold'], 'text-size': 12.5, 'text-line-height': 1.15,
-        'text-allow-overlap': false, 'symbol-sort-key': ['get', 'sort'], 'text-padding': 1 },
+        'text-allow-overlap': false, 'text-padding': 1 },
       paint: { 'text-halo-color': 'rgba(15,22,30,.92)', 'text-halo-width': 1.8 } });
     const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
-    map.on('mouseenter', 'orte', e => { const p = e.features[0].properties;
-      pop.setLngLat(e.lngLat).setText(p.name + ': ' + p.z + ', ' + p.t + 'C').addTo(map); });
-    map.on('mouseleave', 'orte', () => pop.remove());
+    for (const [id] of STUFE) {
+      map.on('mouseenter', id, e => { const p = e.features[0].properties;
+        pop.setLngLat(e.lngLat).setText(p.name + ': ' + p.z + ', ' + p.t + 'C').addTo(map); });
+      map.on('mouseleave', id, () => pop.remove());
+    }
   }
   zeigen(Math.min(idx, meta.schritte.length - 1));
 }
@@ -169,7 +172,8 @@ document.getElementById('leg-kopf').onclick = () => document.getElementById('leg
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
 for (const id of ['precip', 'fog', 'clouds', 'orte']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ev.target.checked ? 'visible' : 'none');
+    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh'] : [id];
+    for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
 map.on('load', () => { laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
