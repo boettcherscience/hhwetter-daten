@@ -44,12 +44,12 @@ CLOUD_DIV = 2         # Wolken in halber Auflösung (weich genug, kleinere Datei
 SCHRITTE = [0, 30, 60, 90, 120] + [h * 60 for h in range(3, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-STUFEN = [0.1, 0.5, 2.5, 10, 25, 50]
+STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
 
 PALETTE = {
-    "rain":     ["#75b7e3", "#5790c7", "#26549b", "#503a88", "#763285", "#982281"],
+    "rain":     ["#ccd6ef", "#7287c0", "#004c99", "#f29f43", "#ff3d2e", "#982281"],
     "sleet":    ["#ffd8a8", "#ffc078", "#ffa94d", "#fd7e14", "#e8590c", "#b8430b"],
     "snow":     ["#ffdeeb", "#fcc2d7", "#faa2c1", "#f06595", "#d6336c", "#a61e4d"],
     "freezing": ["#ffc9c9", "#ffa8a8", "#ff6b6b", "#f03e3e", "#c92a2a", "#8f1717"],
@@ -398,7 +398,7 @@ def main():
             wk = int(ww[k]) if np.isfinite(ww[k]) else -1
             if wk in (45, 48):
                 z = "Nebel"
-            elif r_here >= 0.1:
+            elif r_here >= STUFEN[0]:
                 z = WORT[TYPEN[int(typ[j, i])]]
             else:
                 c = float(clct[k])
