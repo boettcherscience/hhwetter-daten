@@ -279,6 +279,11 @@ def main():
 
     ww = field("WW", h)
     clct = field("CLCT", h)
+    try:  # Wolkenwasser + Wolkeneis (kg/m²) als Maß für die Wolkendicke
+        tq = field("TQC", h) + field("TQI", h)
+    except Exception as e:  # noqa: BLE001
+        log("Wolkendicke fehlt:", e)
+        tq = np.zeros_like(clct)
     t2m = field("T_2M", h) - 273.15
     rates = {}
     for var in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP"):
@@ -290,7 +295,7 @@ def main():
     total_m = sum(rates.values())
 
     G = lambda a: np.where(inside, a[idx], np.nan)  # noqa: E731 – Modellfeld auf Zielgitter
-    WW, CL, T2, RR = G(ww), G(clct), G(t2m), G(total_m)
+    WW, CL, T2, RR, TQ = G(ww), G(clct), G(t2m), G(total_m), G(tq)
     FR = {k: G(v) for k, v in rates.items()}
 
     # Radar (gemessen); außerhalb des Radarverbunds Modellrate
@@ -332,11 +337,16 @@ def main():
                 rgba[m, 3] = 225
     save_png(rgba, "precip.png")
 
-    # --- Wolken (grau, Deckkraft nach Bedeckungsgrad)
-    cl = np.nan_to_num(CL, nan=0.0) / 100.0
+    # --- Wolken: wolkenfrei durchsichtig, mehr Wolken = weißer, sehr dicke Wolken = dunkelgrau
+    cl = np.clip(np.nan_to_num(CL, nan=0.0) / 100.0, 0, 1)
+    dick = np.clip((np.nan_to_num(TQ, nan=0.0) - 0.15) / (0.9 - 0.15), 0, 1)  # 0 = dünn, 1 = sehr dick
+    grau = (250 - dick * 160).astype(np.uint8)                              # 250 weiß … 90 dunkelgrau
     rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
-    rgba[..., 0], rgba[..., 1], rgba[..., 2] = 112, 118, 124
-    rgba[..., 3] = np.clip(cl * 165, 0, 165).astype(np.uint8)
+    rgba[..., 0] = grau
+    rgba[..., 1] = grau
+    rgba[..., 2] = np.clip(grau.astype(int) + 4, 0, 255).astype(np.uint8)
+    a = np.where(cl < 0.05, 0, 40 + cl * 190)                               # 5 % … 100 % Bedeckung
+    rgba[..., 3] = np.clip(a, 0, 230).astype(np.uint8)
     save_png(rgba, "clouds.png")
 
     # --- Nebel (gelb, Modell-WW 45/48)

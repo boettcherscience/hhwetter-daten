@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
 html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36}
-#map{position:absolute;inset:0;background:#e9ece6}
+#map{position:absolute;inset:0;background:#b7c0ad}
 .box{position:absolute;background:rgba(255,255,255,.93);border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.18);padding:6px 9px}
 #stand{left:8px;top:8px;font-weight:600}
 #stand small{display:block;font-weight:400;color:#4b5a66}
@@ -44,8 +44,8 @@ const style = {
   sources: { osm: { type: 'vector', url: OFM + '/planet',
     attribution: 'Wetterdaten: Deutscher Wetterdienst (ICON-D2-RUC, Radar) · © OpenStreetMap-Mitwirkende · OpenFreeMap' } },
   layers: [
-    { id: 'bg', type: 'background', paint: { 'background-color': '#eef0ea' } },
-    { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': '#c9dbe8' } },
+    { id: 'bg', type: 'background', paint: { 'background-color': '#b7c0ad' } },
+    { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': '#8eaabd' } },
     { id: 'b6', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 8,
       filter: ['all', ['==', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1]],
       paint: { 'line-color': '#8a939b', 'line-width': 0.7, 'line-dasharray': [3, 2] } },
@@ -79,7 +79,7 @@ function legende(m) {
       m.palette[t].map(c => '<i style="background:' + c + '"></i>').join('') + '</div>').join('') +
     '<div class="s">' + m.stufen_mm_h.join(' · ') + ' mm/h</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd200"></i>' +
-    '<span class="n" style="margin-left:10px;width:auto">Wolken</span><i style="background:#70767c"></i></div>';
+    '<span class="n" style="margin-left:10px;width:auto">Wolken</span><i style="background:#f4f4f6;outline:1px solid #ccc"></i><i style="background:#b4b4b8"></i><i style="background:#5a5a5e"></i></div>';
 }
 
 async function laden() {
