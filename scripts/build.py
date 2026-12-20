@@ -36,7 +36,7 @@ HERE = os.path.dirname(__file__)
 # Kartenausschnitt (ICON-D2-Gebiet), Web-Mercator
 LON0, LON1 = -3.9, 20.3
 LAT0, LAT1 = 43.3, 58.0
-WIDTH = 1600
+WIDTH = 2400
 
 # Niederschlagsstufen in mm/h (Farbstufen) – angelehnt an die Legende von wetter3.de
 STUFEN = [0.1, 0.5, 1, 2, 5, 10, 20, 50]
@@ -279,11 +279,6 @@ def main():
 
     ww = field("WW", h)
     clct = field("CLCT", h)
-    try:  # Wolkenwasser + Wolkeneis (kg/m²) als Maß für die Wolkendicke
-        tq = field("TQC", h) + field("TQI", h)
-    except Exception as e:  # noqa: BLE001
-        log("Wolkendicke fehlt:", e)
-        tq = np.zeros_like(clct)
     t2m = field("T_2M", h) - 273.15
     rates = {}
     for var in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP"):
@@ -295,7 +290,7 @@ def main():
     total_m = sum(rates.values())
 
     G = lambda a: np.where(inside, a[idx], np.nan)  # noqa: E731 – Modellfeld auf Zielgitter
-    WW, CL, T2, RR, TQ = G(ww), G(clct), G(t2m), G(total_m), G(tq)
+    WW, CL, T2, RR = G(ww), G(clct), G(t2m), G(total_m)
     FR = {k: G(v) for k, v in rates.items()}
 
     # Radar (gemessen); außerhalb des Radarverbunds Modellrate
@@ -306,6 +301,10 @@ def main():
         R, rtime = np.full(GLAT.shape, np.nan, "float32"), None
     rate = np.where(np.isfinite(R), R, RR)
     rate = np.where(np.isfinite(rate), rate, 0.0)
+    # Glätten: runde Außenlinien statt Pixelkanten (σ ≈ 1,5 km)
+    from scipy.ndimage import gaussian_filter
+    SIG = 2.2
+    rate = gaussian_filter(rate.astype("float32"), SIG)
 
     # Niederschlagsart: Modell-WW und Ratenanteile, sonst Temperatur
     w = np.nan_to_num(WW, nan=-1).astype(int)
@@ -326,6 +325,13 @@ def main():
     typ[np.isin(w, [56, 57, 66, 67])] = TYPEN.index("freezing")
     typ[(FR["PRH_GSP"] > 0.05) | np.isin(w, [96, 99])] = TYPEN.index("hail")
 
+    # Niederschlagsart glätten: je Art Anteil weichzeichnen, dann häufigste Art
+    anteil = np.stack([gaussian_filter((typ == ti).astype("float32"), SIG * 2) for ti in range(len(TYPEN))])
+    # gefährliche Arten (gefrierender Regen, Hagel) behalten Vorrang, wenn sie deutlich vorkommen
+    anteil[TYPEN.index("freezing")] *= 2.0
+    anteil[TYPEN.index("hail")] *= 2.0
+    typ = np.argmax(anteil, axis=0).astype(np.int8)
+
     # --- Niederschlagsebene
     st = stufe(rate)
     rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
@@ -337,20 +343,19 @@ def main():
                 rgba[m, 3] = 225
     save_png(rgba, "precip.png")
 
-    # --- Wolken: wolkenfrei durchsichtig, mehr Wolken = weißer, sehr dicke Wolken = dunkelgrau
-    cl = np.clip(np.nan_to_num(CL, nan=0.0) / 100.0, 0, 1)
-    dick = np.clip((np.nan_to_num(TQ, nan=0.0) - 0.15) / (0.9 - 0.15), 0, 1)  # 0 = dünn, 1 = sehr dick
-    grau = (250 - dick * 160).astype(np.uint8)                              # 250 weiß … 90 dunkelgrau
+    # --- Wolken: wolkenfrei durchsichtig, bis 40 % weiß, 40–80 % zunehmend grau, ab 80 % dunkelgrau
+    cl = np.clip(gaussian_filter(np.nan_to_num(CL, nan=0.0), 1.2) / 100.0, 0, 1)
+    grau = np.where(cl < 0.4, 248, np.where(cl < 0.8, 248 - (cl - 0.4) / 0.4 * 118, 95)).astype(np.uint8)
     rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
     rgba[..., 0] = grau
     rgba[..., 1] = grau
     rgba[..., 2] = np.clip(grau.astype(int) + 4, 0, 255).astype(np.uint8)
-    a = np.where(cl < 0.05, 0, 40 + cl * 190)                               # 5 % … 100 % Bedeckung
-    rgba[..., 3] = np.clip(a, 0, 230).astype(np.uint8)
+    a = np.where(cl < 0.05, 0, 60 + cl * 170)
+    rgba[..., 3] = np.clip(a, 0, 225).astype(np.uint8)
     save_png(rgba, "clouds.png")
 
     # --- Nebel (gelb, Modell-WW 45/48)
-    fog = np.isin(w, [45, 48])
+    fog = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5) >= 0.5
     rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
     rgba[fog] = (255, 210, 0, 165)
     save_png(rgba, "fog.png")

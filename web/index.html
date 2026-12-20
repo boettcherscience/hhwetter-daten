@@ -79,7 +79,7 @@ function legende(m) {
       m.palette[t].map(c => '<i style="background:' + c + '"></i>').join('') + '</div>').join('') +
     '<div class="s">' + m.stufen_mm_h.join(' · ') + ' mm/h</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd200"></i>' +
-    '<span class="n" style="margin-left:10px;width:auto">Wolken</span><i style="background:#f4f4f6;outline:1px solid #ccc"></i><i style="background:#b4b4b8"></i><i style="background:#5a5a5e"></i></div>';
+    '<span class="n" style="margin-left:10px;width:auto">Wolken</span><i style="background:#f4f4f6;outline:1px solid #ccc"></i><i style="background:#bdbdc1"></i><i style="background:#5f5f63"></i></div>';
 }
 
 async function laden() {
@@ -97,7 +97,7 @@ async function laden() {
     else {
       map.addSource(e, { type: 'image', url, coordinates: meta.bounds });
       map.addLayer({ id: e, type: 'raster', source: e,
-        paint: { 'raster-opacity': OPAC[e], 'raster-resampling': e === 'clouds' ? 'linear' : 'nearest', 'raster-fade-duration': 0 } }, 'b6');
+        paint: { 'raster-opacity': OPAC[e], 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
     }
   }
   const orte = await (await fetch('orte.json?v=' + v, { cache: 'no-store' })).json();
