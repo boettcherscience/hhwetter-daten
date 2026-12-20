@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -31,6 +31,25 @@ jobs:
 
       - name: Pakete
         run: pip install -r requirements.txt
+
+      - name: ICON-EU aus dem Cache holen
+        uses: actions/cache/restore@v4
+        with:
+          path: site/eu
+          key: eu-${{ github.run_id }}
+          restore-keys: eu-
+
+      - name: ICON-EU (Europa-Hintergrund, nur bei neuem Lauf)
+        id: eu
+        run: python scripts/eu.py
+
+      - name: ICON-EU im Cache sichern
+        if: steps.eu.outputs.eu_run != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: site/eu
+          key: eu-${{ steps.eu.outputs.eu_run }}
 
       - name: DWD-Daten aufbereiten
         run: python scripts/build.py

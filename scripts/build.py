@@ -235,6 +235,30 @@ class Radar:
         return out
 
 
+# --------------------------------------------------------------------------- Sturmböen
+BOE_MIN = 75.0  # km/h
+
+
+def boeen_punkte(lat, lon, gust_kmh, u, v, abstand, behalten=None):
+    """Pfeilpunkte für Böen >= 75 km/h: je Rasterzelle (abstand°) die stärkste Böe.
+    Rückgabe: [[lon, lat, böe_kmh, richtung_grad_wohin], ...]"""
+    m = np.isfinite(gust_kmh) & (gust_kmh >= BOE_MIN)
+    if not m.any():
+        return []
+    la, lo, g, uu, vv = lat[m], lon[m], gust_kmh[m], u[m], v[m]
+    order = np.argsort(-g)
+    la, lo, g, uu, vv = la[order], lo[order], g[order], uu[order], vv[order]
+    cell = np.stack([np.floor(la / abstand), np.floor(lo / (abstand * 1.6))], axis=1)
+    _, first = np.unique(cell, axis=0, return_index=True)
+    out = []
+    for i in first:
+        if behalten and not behalten(float(la[i]), float(lo[i])):
+            continue
+        richtung = (math.degrees(math.atan2(float(uu[i]), float(vv[i]))) + 360) % 360
+        out.append([round(float(lo[i]), 3), round(float(la[i]), 3), int(round(float(g[i]))), int(round(richtung))])
+    return out
+
+
 # --------------------------------------------------------------------------- Ausgabe
 def save_png(rgba, name):
     from PIL import Image
@@ -280,6 +304,22 @@ def main():
 
     inside, idx = zuordnung(GLAT, GLON)
     cin, cidx = zuordnung(CLAT_, CLON_)
+    # weicher Rand zum ICON-EU-Hintergrund: Deckkraft steigt über 30 km vom D2-Gebietsrand an
+    from scipy.ndimage import distance_transform_edt
+    px_km = (LON1 - LON0) / WIDTH * 111.2 * math.cos(math.radians(50))
+    def rand(maske):
+        m = maske.copy()
+        m[0, :] = m[-1, :] = m[:, 0] = m[:, -1] = False  # auch am Bildrand ausblenden
+        return distance_transform_edt(m)
+
+    w_d2 = np.clip(rand(inside) * px_km / 30.0, 0, 1)
+    w_d2c = np.clip(rand(cin) * px_km * CLOUD_DIV / 30.0, 0, 1)
+
+    # ICON-EU-Werte für Orte außerhalb des D2-Gebiets
+    try:
+        eu_orte = json.load(open(os.path.join(OUT, "eu", "orte.json"), encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        eu_orte = {}
     G = lambda a: np.where(inside, a[idx], np.nan)  # noqa: E731
 
     cache = {}
@@ -305,11 +345,12 @@ def main():
     for gruppe, liste in orte_def.items():
         for o in liste:
             la, lo = float(o[1]), float(o[2])
-            _, k = tree.query(xyz(la, lo))
+            dk, k = tree.query(xyz(la, lo))
             j = int(np.clip(np.searchsorted(-_ys, -merc(la)), 0, HEIGHT - 1))
             i = int(np.clip((lo - LON0) / (LON1 - LON0) * WIDTH, 0, WIDTH - 1))
             orte.append({"name": o[0], "gruppe": gruppe, "prio": int(o[3]) if len(o) > 3 else 3,
-                         "lat": la, "lon": lo, "_k": int(k), "_ji": (j, i), "temp": [], "zustand": []})
+                         "lat": la, "lon": lo, "_k": int(k), "_ji": (j, i), "_aussen": dk * 6371.0 > 5.0,
+                         "temp": [], "zustand": []})
 
     SIG = 2.2
     schritte = []
@@ -371,6 +412,7 @@ def main():
                 if m.any():
                     rgba[m, :3] = hexrgb(c)
                     rgba[m, 3] = 235
+        rgba[..., 3] = (rgba[..., 3] * w_d2).astype(np.uint8)
         save_png(rgba, f"precip_{n}.png")
 
         # Wolken wie WetterOnline: grau, je dichter desto deckender
@@ -380,15 +422,27 @@ def main():
         rgba[..., 0] = g
         rgba[..., 1] = g
         rgba[..., 2] = np.clip(g.astype(int) + 3, 0, 255).astype(np.uint8)
-        rgba[..., 3] = np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)).astype(np.uint8)
+        rgba[..., 3] = (np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)) * w_d2c).astype(np.uint8)
         save_png(rgba, f"clouds_{n}.png")
 
         fog = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5) >= 0.5
         rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
         rgba[fog] = (255, 214, 10, 175)
+        rgba[..., 3] = (rgba[..., 3] * w_d2).astype(np.uint8)
         save_png(rgba, f"fog_{n}.png")
 
+        # Sturmböen (Modell ICON-D2-RUC): Pfeile auf 0,15°-Raster
+        vmax, u10, v10 = field("VMAX_10M", h), field("U_10M", h), field("V_10M", h)
+        pts = boeen_punkte(lat, lon, vmax * 3.6, u10, v10, 0.15) if all(x is not None for x in (vmax, u10, v10)) else []
+        json.dump(pts, open(os.path.join(OUT, f"wind_{n}.json"), "w"), separators=(",", ":"))
+
+        eu_key = (valid + dt.timedelta(minutes=30)).replace(minute=0).strftime("%Y%m%d%H")
         for o in orte:
+            if o["_aussen"]:
+                e = eu_orte.get(o["name"], {})
+                o["temp"].append(e.get("temp", {}).get(eu_key))
+                o["zustand"].append(e.get("zustand", {}).get(eu_key))
+                continue
             k = o["_k"]
             j, i = o["_ji"]
             t = float(t2m[k])
@@ -406,12 +460,13 @@ def main():
             o["temp"].append(round(t, 1))
             o["zustand"].append(z)
 
-        schritte.append({"n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle})
+        schritte.append({"n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))
 
     for o in orte:
         o.pop("_k")
         o.pop("_ji")
+        o.pop("_aussen")
     json.dump(orte, open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
 
     # Prüfung der Modelltemperatur an DWD-Stationen (aktuelle Stunde)
@@ -442,6 +497,7 @@ def main():
         "stufen_namen": STUFEN_NAMEN,
         "palette": PALETTE,
         "pruefung": {"bias_K": bias, "mae_K": mae, "stationen": pruef},
+        "eu": json.load(open(os.path.join(OUT, "eu", "meta.json"), encoding="utf-8")) if os.path.exists(os.path.join(OUT, "eu", "meta.json")) else None,
         "log": LOG[-60:],
     }
     json.dump(meta, open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)

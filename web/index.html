@@ -24,6 +24,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #zeit output{min-width:132px;font-weight:600;text-align:right}
 #legende.zu .inhalt{display:none}
 #legende h4{margin:0;font-size:12px;cursor:pointer}
+.vh{border-collapse:collapse;font-size:12px}.vh td{padding:1px 5px;white-space:nowrap}.vh td.t{font-weight:700;text-align:right;text-shadow:0 0 2px #000,0 0 2px #000}.vh caption{font-weight:700;text-align:left;padding-bottom:3px}
 @media(max-width:600px){#zeit output{min-width:96px;font-size:12px}}
 </style>
 </head>
@@ -34,6 +35,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
   <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
+  <label><input type="checkbox" id="e-wind" checked> Sturmböen</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
 </div>
 <div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
@@ -81,11 +83,11 @@ const style = {
   ]
 };
 const map = new maplibregl.Map({ container: 'map', style, center: [10, 53.4], zoom: 6, minZoom: 3, maxZoom: 12.5,
-  maxBounds: [[-30, 30], [45, 72]], attributionControl: { compact: true } });
+  maxBounds: [[-40, 25], [60, 75]], attributionControl: { compact: true } });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 window.karte = map;
 
-let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null;
+let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null, windStart = false;
 const EBENEN = ['clouds', 'fog', 'precip'];
 const regler = document.getElementById('regler');
 
@@ -96,6 +98,7 @@ function legende(m) {
       m.palette[t].map(c => '<i style="background:' + c + '"></i>').join('') + '</div>').join('') +
     '<div class="s">gering … sintflutartig (' + m.stufen_mm_h[0] + ' bis über ' + m.stufen_mm_h[m.stufen_mm_h.length - 1] + ' mm/h)</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd60a"></i></div>' +
+    '<div class="z"><span class="n">Böen 75–100</span><b style="color:#e3121b">➤</b> <span class="n" style="width:auto">über 100 km/h</span><b style="color:#8a1fd6">➤</b></div>' +
     '<div class="z"><span class="n">Wolken</span><i style="background:#cdcdd0;opacity:.45"></i><i style="background:#bdbdc0;opacity:.75"></i><i style="background:#aaaaad"></i></div>';
 }
 
@@ -103,7 +106,7 @@ function orteDaten() {
   return { type: 'FeatureCollection', features: orte.map(o => {
     const t = o.temp[idx], z = o.zustand[idx];
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
-      properties: { name: o.name, z: z || '', t: (t === undefined ? '' : Math.round(t) + '°'), tc: t === undefined ? '#fff' : tfarbe(t),
+      properties: { name: o.name, z: z || '', t: (t == null ? '' : Math.round(t) + '°'), tc: t == null ? '#fff' : tfarbe(t),
         stufe: o.gruppe === 'hamburg' ? 4 : o.prio } };
   }) };
 }
@@ -112,19 +115,67 @@ function zeigen(i) {
   idx = i; regler.value = i;
   const s = meta.schritte[i];
   document.getElementById('zeitwert').textContent = (s.min === 0 ? 'jetzt · ' : '') + zeitTxt(s.zeit) + ' Uhr';
+  const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const e of EBENEN) {
-    const url = e + '_' + s.n + '.png?v=' + ver;
-    const src = map.getSource(e);
-    if (src) src.updateImage({ url, coordinates: meta.bounds });
-    else {
-      map.addSource(e, { type: 'image', url, coordinates: meta.bounds });
-      map.addLayer({ id: e, type: 'raster', source: e,
-        paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
+    for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + '.png', meta.eu && meta.eu.bounds, euOk],
+                                         [e, e + '_' + s.n + '.png?v=' + ver, meta.bounds, true]]) {
+      if (!coords) continue;
+      const src = map.getSource(id);
+      if (ok) {
+        if (src) src.updateImage({ url, coordinates: coords });
+        else {
+          map.addSource(id, { type: 'image', url, coordinates: coords });
+          map.addLayer({ id, type: 'raster', source: id,
+            paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
+        }
+      }
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked ? 'visible' : 'none');
     }
   }
+  windLaden(s);
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
   const nx = meta.schritte[i + 1];
   if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + '.png?v=' + ver; }
+}
+
+function pfeilBild() {
+  const n = 48, c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'); x.fillStyle = '#000';
+  x.beginPath(); x.moveTo(n / 2, 3); x.lineTo(n - 9, 22); x.lineTo(n / 2 + 5, 20); x.lineTo(n / 2 + 5, n - 4);
+  x.lineTo(n / 2 - 5, n - 4); x.lineTo(n / 2 - 5, 20); x.lineTo(9, 22); x.closePath(); x.fill();
+  return x.getImageData(0, 0, n, n);
+}
+async function windLaden(s) {
+  const holen = async u => { try { const r = await fetch(u); return r.ok ? await r.json() : []; } catch (e) { return []; } };
+  const [d2, eu] = await Promise.all([holen('wind_' + s.n + '.json?v=' + ver),
+    meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu) ? holen('eu/' + s.eu + '_wind.json') : []]);
+  const fc = { type: 'FeatureCollection', features: d2.concat(eu).map(p => ({ type: 'Feature',
+    geometry: { type: 'Point', coordinates: [p[0], p[1]] }, properties: { g: p[2], r: p[3] } })) };
+  if (map.getSource('wind')) { map.getSource('wind').setData(fc); return; }
+  if (windStart) return; windStart = true;
+  if (!map.hasImage('pfeil')) map.addImage('pfeil', pfeilBild(), { sdf: true });
+  map.addSource('wind', { type: 'geojson', data: fc });
+  map.addLayer({ id: 'wind', type: 'symbol', source: 'wind',
+    layout: { 'icon-image': 'pfeil', 'icon-rotate': ['get', 'r'], 'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.32, 8, 0.5, 11, 0.7],
+      'visibility': document.getElementById('e-wind').checked ? 'visible' : 'none' },
+    paint: { 'icon-color': ['case', ['>=', ['get', 'g'], 100], '#8a1fd6', '#e3121b'],
+      'icon-halo-color': 'rgba(255,255,255,.85)', 'icon-halo-width': 1.2 } }, 'orte-1');
+}
+function vorschau(name) {
+  const o = orte.find(x => x.name === name); if (!o) return null;
+  const s0 = meta.schritte[idx], tab = document.createElement('table'); tab.className = 'vh';
+  const cap = document.createElement('caption'); cap.textContent = o.name; tab.appendChild(cap);
+  meta.schritte.forEach((s, i) => {
+    const d = s.min - s0.min;
+    if (!(i === idx || (d > 0 && d <= 360 && d % 60 === 0))) return;
+    const t = o.temp[i]; if (t === undefined || t === null) return;
+    const tr = tab.insertRow();
+    tr.insertCell().textContent = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
+    tr.insertCell().textContent = o.zustand[i] || '';
+    const c = tr.insertCell(); c.className = 't'; c.textContent = Math.round(t) + '°'; c.style.color = tfarbe(t);
+  });
+  return tab;
 }
 
 async function laden() {
@@ -150,11 +201,13 @@ async function laden() {
         'text-font': ['Noto Sans Bold'], 'text-size': 12.5, 'text-line-height': 1.15,
         'text-allow-overlap': false, 'text-padding': 1 },
       paint: { 'text-halo-color': 'rgba(15,22,30,.92)', 'text-halo-width': 1.8 } });
-    const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+    const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: true, maxWidth: '260px', offset: 14 });
     for (const [id] of STUFE) {
-      map.on('mouseenter', id, e => { const p = e.features[0].properties;
-        pop.setLngLat(e.lngLat).setText(p.name + ': ' + p.z + ', ' + p.t + 'C').addTo(map); });
-      map.on('mouseleave', id, () => pop.remove());
+      const auf = e => { const p = e.features[0].properties, el = vorschau(p.name);
+        if (el) pop.setLngLat(e.features[0].geometry.coordinates).setDOMContent(el).addTo(map); };
+      map.on('mouseenter', id, e => { map.getCanvas().style.cursor = 'pointer'; auf(e); });
+      map.on('click', id, auf);
+      map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; pop.remove(); });
     }
   }
   zeigen(Math.min(idx, meta.schritte.length - 1));
@@ -170,9 +223,9 @@ document.getElementById('play').onclick = ev => {
 };
 document.getElementById('leg-kopf').onclick = () => document.getElementById('legende').classList.toggle('zu');
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
-for (const id of ['precip', 'fog', 'clouds', 'orte']) {
+for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh'] : [id];
+    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh'] : id === 'wind' ? ['wind'] : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
