@@ -1,0 +1,7 @@
+eccodes>=2.43
+eccodeslib
+numpy
+scipy
+h5py
+pyproj
+pillow

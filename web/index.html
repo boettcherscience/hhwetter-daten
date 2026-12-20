@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wetterkarte aktuell</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36}
+#map{position:absolute;inset:0;background:#e9ece6}
+.box{position:absolute;background:rgba(255,255,255,.93);border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.18);padding:6px 9px}
+#stand{left:8px;top:8px;font-weight:600}
+#stand small{display:block;font-weight:400;color:#4b5a66}
+#ebenen{left:8px;top:56px}
+#ebenen label{display:block;cursor:pointer;padding:2px 0}
+#legende{left:8px;bottom:28px;max-width:calc(100% - 140px)}
+#legende .z{display:flex;align-items:center;gap:4px;margin:2px 0;white-space:nowrap}
+#legende .n{width:96px}
+#legende i{display:inline-block;width:16px;height:11px}
+#legende .s{font-size:11px;color:#4b5a66;margin-left:100px}
+.temp{font:600 12px/1 "Noto Sans",Arial,sans-serif}
+@media(max-width:600px){#legende .n{width:70px}#legende .s{margin-left:74px}#legende i{width:12px}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="stand" class="box">Wetterkarte wird geladen …<small></small></div>
+<div id="ebenen" class="box">
+  <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
+  <label><input type="checkbox" id="e-fog" checked> Nebel</label>
+  <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
+  <label><input type="checkbox" id="e-orte" checked> Temperaturen</label>
+</div>
+<div id="legende" class="box"></div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+{
+const OFM = 'https://tiles.openfreemap.org';
+const NAMEN = { rain: 'Regen', sleet: 'Schneeregen', snow: 'Schnee', graupel: 'Graupel', freezing: 'gefr. Regen', hail: 'Hagel' };
+const fmt = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '–';
+const style = {
+  version: 8,
+  glyphs: OFM + '/fonts/{fontstack}/{range}.pbf',
+  sources: { osm: { type: 'vector', url: OFM + '/planet',
+    attribution: 'Wetterdaten: Deutscher Wetterdienst (ICON-D2-RUC, Radar) · © OpenStreetMap-Mitwirkende · OpenFreeMap' } },
+  layers: [
+    { id: 'bg', type: 'background', paint: { 'background-color': '#eef0ea' } },
+    { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': '#c9dbe8' } },
+    { id: 'b6', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 8,
+      filter: ['all', ['==', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1]],
+      paint: { 'line-color': '#8a939b', 'line-width': 0.7, 'line-dasharray': [3, 2] } },
+    { id: 'b4', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 5,
+      filter: ['all', ['==', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]],
+      paint: { 'line-color': '#6d7780', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 10, 1.4] } },
+    { id: 'mw-case', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 8,
+      filter: ['==', ['get', 'class'], 'motorway'],
+      paint: { 'line-color': '#9c4a25', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.6, 13, 4] } },
+    { id: 'mw', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 8,
+      filter: ['==', ['get', 'class'], 'motorway'],
+      paint: { 'line-color': '#f0a35a', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 13, 2.6] } },
+    { id: 'b2', type: 'line', source: 'osm', 'source-layer': 'boundary',
+      filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
+      paint: { 'line-color': '#2f3840', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.8, 10, 2.2] } }
+  ]
+};
+const map = new maplibregl.Map({ container: 'map', style, center: [10, 53.4], zoom: 6, minZoom: 3, maxZoom: 12,
+  maxBounds: [[-30, 30], [45, 72]], attributionControl: { compact: true } });
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
+
+let meta = null;
+const EBENEN = ['clouds', 'fog', 'precip'];
+const OPAC = { clouds: 1, fog: 0.9, precip: 0.92 };
+
+function legende(m) {
+  const typen = ['rain', 'sleet', 'snow', 'graupel', 'freezing', 'hail'];
+  document.getElementById('legende').innerHTML =
+    typen.map(t => '<div class="z"><span class="n">' + NAMEN[t] + '</span>' +
+      m.palette[t].map(c => '<i style="background:' + c + '"></i>').join('') + '</div>').join('') +
+    '<div class="s">' + m.stufen_mm_h.join(' · ') + ' mm/h</div>' +
+    '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd200"></i>' +
+    '<span class="n" style="margin-left:10px;width:auto">Wolken</span><i style="background:#70767c"></i></div>';
+}
+
+async function laden() {
+  const v = Date.now();
+  try {
+    meta = await (await fetch('meta.json?v=' + v, { cache: 'no-store' })).json();
+  } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }
+  document.getElementById('stand').innerHTML = 'Stand ' + fmt(meta.radarzeit || meta.modellzeit_niederschlag) + ' Uhr' +
+    '<small>Radar ' + fmt(meta.radarzeit) + ' · Modell ICON-D2-RUC ' + fmt(meta.modelllauf) + ' Uhr</small>';
+  legende(meta);
+  for (const e of EBENEN) {
+    const url = e + '.png?v=' + v;
+    const src = map.getSource(e);
+    if (src) src.updateImage({ url, coordinates: meta.bounds });
+    else {
+      map.addSource(e, { type: 'image', url, coordinates: meta.bounds });
+      map.addLayer({ id: e, type: 'raster', source: e,
+        paint: { 'raster-opacity': OPAC[e], 'raster-resampling': e === 'clouds' ? 'linear' : 'nearest', 'raster-fade-duration': 0 } }, 'b6');
+    }
+  }
+  const orte = await (await fetch('orte.json?v=' + v, { cache: 'no-store' })).json();
+  const fc = { type: 'FeatureCollection', features: orte.map(o => ({ type: 'Feature',
+    geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
+    properties: { name: o.name, t: Math.round(o.temp) + '°', zustand: o.zustand,
+      minz: o.gruppe === 'hamburg' ? 10 : o.prio === 1 ? 4.5 : o.prio === 2 ? 7 : 8.5 } })) };
+  if (map.getSource('orte')) map.getSource('orte').setData(fc);
+  else {
+    map.addSource('orte', { type: 'geojson', data: fc });
+    map.addLayer({ id: 'orte', type: 'symbol', source: 'orte',
+      filter: ['>=', ['zoom'], ['get', 'minz']],
+      layout: { 'text-field': ['format', ['get', 'name'], { 'font-scale': 0.85 }, '\n', {}, ['get', 't'], { 'font-scale': 1.15 }],
+        'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-line-height': 1.1, 'text-allow-overlap': false, 'symbol-sort-key': ['get', 'minz'] },
+      paint: { 'text-color': '#13202b', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } });
+    const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+    map.on('mouseenter', 'orte', e => { const p = e.features[0].properties;
+      pop.setLngLat(e.lngLat).setText(p.name + ': ' + p.t + 'C, ' + p.zustand).addTo(map); });
+    map.on('mouseleave', 'orte', () => pop.remove());
+  }
+}
+
+for (const id of ['precip', 'fog', 'clouds', 'orte']) {
+  document.getElementById('e-' + id).addEventListener('change', ev => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ev.target.checked ? 'visible' : 'none');
+  });
+}
+map.on('load', () => { laden(); setInterval(laden, 5 * 60 * 1000); });
+}
+</script>
+</body>
+</html>
