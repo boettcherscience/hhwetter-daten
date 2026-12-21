@@ -21,7 +21,7 @@ html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;col
 </style>
 </head>
 <body>
-<div id="kopf"><b>Warnlage Hamburg + 100 km</b><span id="stand">lädt …</span></div>
+<div id="kopf"><b>DWD-Warnungen</b><span id="stand">lädt …</span></div>
 <div id="map"></div>
 <div id="leg">
   <span><i style="background:#fff"></i>keine Warnung</span>
@@ -101,7 +101,7 @@ async function aktualisieren() {
     warnBeiName = await warnungenLaden();
     einfaerben();
     const n = kreise.features.filter(f => f.properties.stufe > 0).length;
-    document.getElementById('stand').textContent = 'Stand ' + new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) + ' Uhr · ' + (n ? n + ' Kreise mit Warnung' : 'keine Warnungen');
+    document.getElementById('stand').textContent = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) + ' Uhr · ' + (n ? n + (n === 1 ? ' Kreis' : ' Kreise') + ' mit Warnung' : 'keine Warnung');
   } catch (e) { document.getElementById('stand').textContent = 'DWD nicht erreichbar'; }
 }
 

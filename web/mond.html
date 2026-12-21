@@ -6,12 +6,12 @@
 <title>Mond über Hamburg</title>
 <style>
 html,body{margin:0;font:13px/1.4 "Noto Sans",Arial,sans-serif;color:#1d2a36;background:#fff}
-.mond{display:flex;align-items:center;gap:12px;padding:8px 10px;border:1px solid #d9e0e6;border-radius:6px;background:#f7f9fb}
-svg{flex:0 0 auto;width:86px;height:86px}
-h3{margin:0 0 2px;font-size:14px}
+.mond{display:flex;align-items:center;gap:10px;padding:7px 9px;border:1px solid #d9e0e6;border-radius:6px;background:#f7f9fb}
+svg{flex:0 0 auto;width:62px;height:62px}
+h3{margin:0 0 3px;font-size:13px;line-height:1.25}h3 span{display:block;font-weight:400;color:#4b5a66;font-size:12px}
 .z{font-variant-numeric:tabular-nums}
-.z b{display:inline-block;min-width:74px;font-weight:600}
-.k{color:#4b5a66;font-size:12px;margin-top:3px}
+.z{font-size:12px}.z b{display:inline-block;min-width:66px;font-weight:600}
+.k{color:#4b5a66;font-size:11.5px;padding:4px 9px 0}
 </style>
 </head>
 <body>
@@ -27,9 +27,9 @@ h3{margin:0 0 2px;font-size:14px}
   <div>
     <h3 id="phase">Mond wird berechnet …</h3>
     <div class="z" id="zeiten"></div>
-    <div class="k" id="naechst"></div>
   </div>
 </div>
+<div class="k" id="naechst"></div>
 <script>
 {
 const R = 46;
@@ -49,7 +49,7 @@ async function laden() {
   try { m = await (await fetch('mond.json?v=' + Date.now(), { cache: 'no-store' })).json(); }
   catch (e) { document.getElementById('phase').textContent = 'Monddaten nicht erreichbar'; return; }
   zeichnen(m.beleuchtet, m.zunehmend);
-  document.getElementById('phase').textContent = m.phase + ' · ' + Math.round(m.beleuchtet * 100) + ' % beleuchtet';
+  document.getElementById('phase').innerHTML = m.phase.charAt(0).toUpperCase() + m.phase.slice(1) + '<span>' + Math.round(m.beleuchtet * 100) + ' % beleuchtet</span>';
   const h = m.heute, z = [];
   // in zeitlicher Reihenfolge des Tages
   const ev = [['Aufgang', h.auf], ['Untergang', h.unter]].filter(e => e[1]).sort((a, b) => a[1].localeCompare(b[1]));
@@ -61,6 +61,7 @@ async function laden() {
   document.getElementById('naechst').textContent = voll < neu
     ? 'Nächster Vollmond: ' + tag(m.vollmond) + ' Uhr'
     : 'Nächster Neumond: ' + tag(m.neumond) + ' Uhr';
+  document.getElementById('naechst').title = 'Berechnet für Hamburg (53,55° N, 9,99° O), Oberrand des Mondes am Horizont';
 }
 laden();
 setInterval(laden, 30 * 60 * 1000);
