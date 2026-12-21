@@ -14,7 +14,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #stand small{display:block;font-weight:400;color:#4b5a66}
 #ebenen{left:8px;top:calc(var(--oben) + 70px)}
 #ebenen label{display:block;cursor:pointer;padding:2px 0}
-#legende{right:8px;top:calc(var(--oben) + 70px);max-height:calc(100% - var(--oben) - 150px);overflow:auto}
+#legende{right:8px;bottom:26px;max-height:calc(100% - var(--oben) - 110px);overflow:auto}
 #legende .z{display:flex;align-items:center;gap:3px;margin:2px 0;white-space:nowrap}
 #legende .n{width:92px}
 #legende i{display:inline-block;width:15px;height:11px}
@@ -32,7 +32,8 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #leiste .k i{font-style:normal;font-weight:700;font-size:18px;text-shadow:0 0 2px #000}
 body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #jetzt{white-space:nowrap;font-weight:600;padding-right:4px;border-right:1px solid #c9d1d8;line-height:1.15}
-#jetzt b{display:block;font-size:16px}
+#jetzt b{display:block;font-size:16px}#jetzt{min-width:92px}#jetzt.vor span{color:#1d3f73}
+#zoom{display:flex;gap:4px;padding-left:6px;border-left:1px solid #c9d1d8}#zoom button{font-size:20px;line-height:1;min-width:34px}
 #neu{flex:0 0 46px;border:0;border-radius:6px;background:#1d3f73;color:#fff;font-size:22px;cursor:pointer}
 #neu:hover{background:#2a5596}#neu.dreht{animation:dreh .8s linear infinite}@keyframes dreh{to{transform:rotate(360deg)}}
 .vh .nx{font-weight:600;padding-top:4px}
@@ -58,12 +59,12 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 </div>
 <div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
 <div id="zeit" class="box">
-  <div id="jetzt">Jetzt<b>--:--</b></div>
+  <div id="jetzt"><span>Jetzt</span><b>--:--</b></div>
   <button id="zurueck" aria-label="früher">‹</button>
   <button id="play" aria-label="abspielen">▶</button>
   <button id="vor" aria-label="später">›</button>
   <div id="spur"><input type="range" id="regler" min="0" max="0" value="0" aria-label="Zeit"><div id="marken"></div></div>
-  <output id="zeitwert">jetzt</output>
+  <div id="zoom"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
@@ -101,9 +102,8 @@ const style = {
       paint: { 'line-color': '#000', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 10, 1.8] } }
   ]
 };
-const map = new maplibregl.Map({ container: 'map', style, center: [10, 53.4], zoom: 6, minZoom: 3, maxZoom: 12.5,
+const map = new maplibregl.Map({ container: 'map', style, center: [10.03, 53.565], zoom: 10, minZoom: 3, maxZoom: 12.5,
   maxBounds: [[-40, 25], [60, 75]], attributionControl: { compact: true } });
-map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
 window.karte = map;
 
 const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
@@ -134,10 +134,16 @@ function orteDaten() {
   }) };
 }
 
+function jetztUhr() {
+  const j = document.getElementById('jetzt'), vor = meta && idx > 0;
+  j.classList.toggle('vor', !!vor);
+  j.querySelector('span').textContent = vor ? 'Vorhersage' : 'Jetzt';
+  j.querySelector('b').textContent = (vor ? zeitTxt(meta.schritte[idx].zeit) : uhr(new Date())) + ' Uhr';
+}
 function zeigen(i) {
   idx = i; regler.value = i;
   const s = meta.schritte[i];
-  document.getElementById('zeitwert').textContent = i === 0 ? 'jetzt · ' + uhr(new Date()) + ' Uhr' : zeitTxt(s.zeit) + ' Uhr';
+  jetztUhr();
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const e of EBENEN) {
     for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + '.png', meta.eu && meta.eu.bounds, euOk],
@@ -303,9 +309,9 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
-const jetztUhr = () => { document.querySelector('#jetzt b').textContent = uhr(new Date()) + ' Uhr';
-  if (meta && idx === 0) document.getElementById('zeitwert').textContent = 'jetzt · ' + uhr(new Date()) + ' Uhr'; };
 jetztUhr(); setInterval(jetztUhr, 15000);
+document.getElementById('zplus').onclick = () => map.zoomIn();
+document.getElementById('zminus').onclick = () => map.zoomOut();
 addEventListener('resize', () => meta && marken());
 map.on('load', () => { laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }
