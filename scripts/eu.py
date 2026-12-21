@@ -62,7 +62,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 2 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -86,7 +86,10 @@ def main():
     in_d2 = np.isfinite(dd).reshape(GLAT.shape)
     in_d2 &= (GLON > B.LON0) & (GLON < B.LON1) & (GLAT > B.LAT0) & (GLAT < B.LAT1)  # D2-Kartenbild
     px_km = (LON1 - LON0) / WIDTH * 111.2 * math.cos(math.radians(50))
-    w_eu = 1.0 - np.clip(distance_transform_edt(in_d2) * px_km / RAND_KM, 0, 1)
+    # ICON-D2 blendet über RAND_KM ein; ICON-EU bleibt darunter voll sichtbar und verschwindet erst
+    # danach über weitere 20 km – so entsteht keine hellere Fuge im Übergang
+    d_km = distance_transform_edt(in_d2) * px_km
+    w_eu = 1.0 - np.clip((d_km - RAND_KM) / 20.0, 0, 1)
 
     orte_def = json.load(open(os.path.join(B.HERE, "orte.json"), encoding="utf-8"))
     orte = {}
@@ -204,7 +207,7 @@ def main():
             os.remove(os.path.join(OUT, fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "stunden": stunden,
+    json.dump({"lauf": run, "version": 2, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
