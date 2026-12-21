@@ -18,9 +18,20 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #legende .n{width:92px}
 #legende i{display:inline-block;width:15px;height:11px}
 #legende .s{font-size:10.5px;color:#4b5a66;margin-left:95px;max-width:90px;line-height:1.2}
-#zeit{left:8px;right:8px;bottom:26px;display:flex;align-items:center;gap:8px;padding:6px 10px}
+#zeit{left:8px;right:8px;bottom:26px;display:flex;align-items:center;gap:8px;padding:6px 10px 18px}
+#spur{flex:1;min-width:0;position:relative}
+#spur input{width:100%;margin:0}
+#marken{position:absolute;left:8px;right:8px;top:22px;height:14px;font-size:10.5px;color:#3d4a55}
+#marken span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+#marken span::before{content:'';position:absolute;left:50%;top:-5px;width:1px;height:4px;background:#8a96a0}
+#leiste{position:absolute;left:0;right:0;top:0;height:70px;display:flex;gap:6px;padding:6px;background:#16202a;overflow-x:auto}
+#leiste .k{flex:1 0 120px;background:#22303d;border-radius:6px;color:#fff;padding:5px 9px;display:flex;flex-direction:column;justify-content:center}
+#leiste .k b{font-size:14px}#leiste .k span{font-size:12px;color:#cfd8df}
+#leiste .k i{font-style:normal;font-weight:700;font-size:18px;text-shadow:0 0 2px #000}
+body.mitleiste #map{top:70px}body.mitleiste #stand{top:78px}body.mitleiste #ebenen{top:128px}
+.vh .nx{font-weight:600;padding-top:4px}
 #zeit button{font:inherit;border:0;background:#1d3f73;color:#fff;border-radius:4px;min-width:36px;height:32px;cursor:pointer}
-#zeit input{flex:1;min-width:0;accent-color:#1d3f73}
+#zeit input{accent-color:#1d3f73}
 #zeit output{min-width:132px;font-weight:600;text-align:right}
 #legende.zu .inhalt{display:none}
 #legende h4{margin:0;font-size:12px;cursor:pointer}
@@ -29,6 +40,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 </style>
 </head>
 <body>
+<div id="leiste" hidden></div>
 <div id="map"></div>
 <div id="stand" class="box">Wetterkarte wird geladen …<small></small></div>
 <div id="ebenen" class="box">
@@ -43,7 +55,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
   <button id="zurueck" aria-label="früher">‹</button>
   <button id="play" aria-label="abspielen">▶</button>
   <button id="vor" aria-label="später">›</button>
-  <input type="range" id="regler" min="0" max="0" value="0" aria-label="Zeit">
+  <div id="spur"><input type="range" id="regler" min="0" max="0" value="0" aria-label="Zeit"><div id="marken"></div></div>
   <output id="zeitwert">jetzt</output>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -87,6 +99,10 @@ const map = new maplibregl.Map({ container: 'map', style, center: [10, 53.4], zo
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 window.karte = map;
 
+const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
+if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
+const uhr = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
+const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null, windStart = false;
 const EBENEN = ['clouds', 'fog', 'precip'];
 const regler = document.getElementById('regler');
@@ -114,7 +130,7 @@ function orteDaten() {
 function zeigen(i) {
   idx = i; regler.value = i;
   const s = meta.schritte[i];
-  document.getElementById('zeitwert').textContent = (s.min === 0 ? 'jetzt · ' : '') + zeitTxt(s.zeit) + ' Uhr';
+  document.getElementById('zeitwert').textContent = i === 0 ? 'jetzt · ' + uhr(new Date()) + ' Uhr' : zeitTxt(s.zeit) + ' Uhr';
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const e of EBENEN) {
     for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + '.png', meta.eu && meta.eu.bounds, euOk],
@@ -162,6 +178,36 @@ async function windLaden(s) {
     paint: { 'icon-color': ['case', ['>=', ['get', 'g'], 100], '#8a1fd6', '#e3121b'],
       'icon-halo-color': 'rgba(255,255,255,.85)', 'icon-halo-width': 1.2 } }, 'orte-hh');
 }
+function marken() {
+  const n = meta.schritte.length, schmal = window.innerWidth < 700;
+  let ersteStunde = true;
+  document.getElementById('marken').innerHTML = meta.schritte.map((s, i) => {
+    let t;
+    if (i === 0) t = 'jetzt';
+    else if (s.min < 60) t = s.min + "'";
+    else if (s.min <= 120) t = { 60: '1 h', 90: '1½ h', 120: '2 h' }[s.min] || (s.min / 60).toFixed(1) + ' h';
+    else { const h = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', timeZone: 'Europe/Berlin' }); t = ersteStunde ? h + ' Uhr' : h; ersteStunde = false; }
+    if (schmal && i % 2 && i !== n - 1) return '';
+    return '<span style="left:' + (n > 1 ? i / (n - 1) * 100 : 0) + '%">' + esc(t) + '</span>';
+  }).join('');
+}
+function leiste() {
+  if (!LEISTE) return;
+  const pool = orte.filter(o => o.gruppe === 'nord' && o.temp[0] != null);
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  document.getElementById('leiste').innerHTML = pool.slice(0, LEISTE).map(o =>
+    '<div class="k"><b>' + esc(o.name) + '</b><span>' + esc(o.zustand[0] || '') + '</span></div>').join('');
+  document.querySelectorAll('#leiste .k').forEach((k, i) => { const o = pool[i], el = document.createElement('i');
+    el.textContent = Math.round(o.temp[0]) + '°'; el.style.color = tfarbe(o.temp[0]); k.appendChild(el); });
+}
+function naechsterText(o) {
+  if (!('naechster' in o)) return null;
+  const n = o.naechster;
+  if (!n) return 'kein Niederschlag bis ' + uhr(new Date(Date.now() + 6 * 3600e3)) + ' Uhr';
+  if (n.min <= 5) return n.art + ' jetzt';
+  const z = new Date(Math.round(new Date(n.zeit).getTime() / 300000) * 300000);
+  return 'nächster ' + n.art + ': ' + uhr(z) + ' Uhr';
+}
 function vorschau(name) {
   const o = orte.find(x => x.name === name); if (!o) return null;
   const s0 = meta.schritte[idx], tab = document.createElement('table'); tab.className = 'vh';
@@ -169,13 +215,16 @@ function vorschau(name) {
   const t0 = new Date(s0.zeit).getTime();
   meta.schritte.forEach((s, i) => {
     const tz = new Date(s.zeit), d = (tz.getTime() - t0) / 60000;
-    if (!(i === idx || (d > 0 && d <= 360 && tz.getUTCMinutes() === 0))) return;
+    if (!(i === idx || (d > 0 && d <= 360 && (s.min <= 120 ? s.min % 30 === 0 : tz.getUTCMinutes() === 0)))) return;
     const t = o.temp[i]; if (t === undefined || t === null) return;
     const tr = tab.insertRow();
     tr.insertCell().textContent = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
     tr.insertCell().textContent = o.zustand[i] || '';
     const c = tr.insertCell(); c.className = 't'; c.textContent = Math.round(t) + '°'; c.style.color = tfarbe(t);
+    if (i === 0) tr.cells[0].textContent = uhr(new Date());
   });
+  const nx = naechsterText(o);
+  if (nx) { const tr = tab.insertRow(), c = tr.insertCell(); c.colSpan = 3; c.className = 'nx'; c.textContent = nx; }
   return tab;
 }
 
@@ -190,6 +239,8 @@ async function laden() {
     '<small>Radar ' + zt(meta.radarzeit) + ' · ICON-D2-RUC-Lauf ' + zt(meta.modelllauf) + ' Uhr</small>';
   legende(meta);
   regler.max = meta.schritte.length - 1;
+  marken();
+  leiste();
   if (!map.getSource('orte')) {
     map.addSource('orte', { type: 'geojson', data: orteDaten() });
     // in umgekehrter Reihenfolge anlegen: die oberste Ebene (Großstädte) hat beim Platzieren Vorrang
@@ -231,6 +282,8 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
+setInterval(() => { if (meta && idx === 0) document.getElementById('zeitwert').textContent = 'jetzt · ' + uhr(new Date()) + ' Uhr'; }, 30000);
+addEventListener('resize', () => meta && marken());
 map.on('load', () => { laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }
 </script>

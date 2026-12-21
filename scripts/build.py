@@ -41,7 +41,8 @@ WIDTH = 2400          # Niederschlag, Nebel
 CLOUD_DIV = 2         # Wolken in halber Auflösung (weich genug, kleinere Dateien)
 
 # Zeitschritte in Minuten ab jetzt
-SCHRITTE = [0, 30, 60, 90, 120] + [h * 60 for h in range(3, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
+NAH = [0, 15, 30, 45, 60, 90, 120]                                           # Minuten ab jetzt
+SCHRITTE = [h * 60 for h in range(3, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]  # ab voller Stunde
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
@@ -204,6 +205,34 @@ class Radar:
         ok = (col >= 0) & (col < xsize) & (row >= 0) & (row < ysize)
         self.map = (row, col, ok)
 
+    def punkte(self, minutes, lats, lons):
+        """Rate (mm/h) an einzelnen Orten, ohne das ganze Gitter zu berechnen."""
+        import h5py
+        from pyproj import Transformer
+        if minutes not in self.members:
+            return None
+        h5 = h5py.File(io.BytesIO(self.tf.extractfile(self.members[minutes]).read()), "r")
+        A = lambda g, k, d=None: self._attr(h5, g, k, d)  # noqa: E731
+        tr = Transformer.from_crs("EPSG:4326", A("where", "projdef"), always_xy=True)
+        x0, y0 = tr.transform(float(A("where", "UL_lon")), float(A("where", "UL_lat")))
+        x, y = tr.transform(np.asarray(lons), np.asarray(lats))
+        col = np.floor((x - x0) / float(A("where", "xscale"))).astype(int)
+        row = np.floor((y0 - y) / float(A("where", "yscale"))).astype(int)
+        what = "dataset1/data1/what"
+        data = h5["dataset1/data1/data"][()].astype("float64")
+        val = data * float(A(what, "gain", 1.0)) + float(A(what, "offset", 0.0))
+        nod, und = A(what, "nodata"), A(what, "undetect")
+        if nod is not None:
+            val[data == float(nod)] = np.nan
+        if und is not None:
+            val[data == float(und)] = 0.0
+        val = val if (A(what, "quantity", "") or "").upper() == "RATE" else val * 12.0
+        out = np.full(len(col), np.nan)
+        ok = (row >= 0) & (row < val.shape[0]) & (col >= 0) & (col < val.shape[1])
+        for i in np.where(ok)[0]:  # 3×3-Umgebung (≈ 3 km), Maximum
+            out[i] = np.nanmax(val[max(0, row[i] - 1):row[i] + 2, max(0, col[i] - 1):col[i] + 2])
+        return out
+
     def rate(self, minutes):
         import h5py
         if minutes not in self.members:
@@ -356,9 +385,10 @@ def main():
 
     SIG = 2.2
     schritte = []
-    # Zeitschritte: jetzt, dann auf volle bzw. halbe Stunden ausgerichtet
+    # Zeitschritte: jetzt, +15 … +120 min (Radar-Nowcast), danach volle Stunden
     h0 = now.replace(minute=0)
-    zeiten = [now] + [z for z in (h0 + dt.timedelta(minutes=m) for m in SCHRITTE[1:]) if z > now + dt.timedelta(minutes=5)]
+    zeiten = [now + dt.timedelta(minutes=m) for m in NAH] + \
+        [z for z in (h0 + dt.timedelta(minutes=m) for m in SCHRITTE) if z > now + dt.timedelta(minutes=NAH[-1] + 5)]
     for n, valid in enumerate(zeiten):
         off = int(round((valid - now).total_seconds() / 60))
         lead = (valid - t0).total_seconds() / 60
@@ -468,7 +498,55 @@ def main():
         schritte.append({"n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))
 
+    # Nächster Niederschlag je Ort in den kommenden 6 h: Radar-Nowcast (5 min) bis +120 min, danach Modell (15 min)
+    def art(k, minutes):
+        lead = (now + dt.timedelta(minutes=minutes) - t0).total_seconds() / 60
+        q = int(round(lead / 15.0)) * 15
+        hh = max(60, int(math.floor(lead / 60.0 + 0.5)) * 60)
+        wwf, t2f = field("WW", hh), field("T_2M", hh)
+        wk = int(wwf[k]) if wwf is not None and np.isfinite(wwf[k]) else -1
+        if wk in (56, 57, 66, 67):
+            return "gefrierender Regen"
+        r = {v: (field(v, q)[k] * 3600 if field(v, q) is not None else 0.0) for v in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP")}
+        tot = sum(r.values())
+        if tot > 0.02:
+            if (r["PRG_GSP"] + r["PRH_GSP"]) / tot >= 0.5:
+                return "Hagel/Graupel"
+            sf = r["PRS_GSP"] / tot
+            return "Schnee" if sf >= 0.8 else "Schneeregen" if sf >= 0.2 else "Regen"
+        t = float(t2f[k]) - 273.15 if t2f is not None else 5.0
+        return "Schnee" if t <= 0.5 else "Schneeregen" if t <= 2.0 else "Regen"
+
+    innen = [o for o in orte if not o["_aussen"]]
+    offen = {id(o): None for o in innen}
+    if radar:
+        for m in range(0, 121, 5):
+            werte = radar.punkte(m, [o["lat"] for o in innen], [o["lon"] for o in innen])
+            if werte is None:
+                continue
+            for o, v in zip(innen, werte):
+                if offen[id(o)] is None and np.isfinite(v) and v >= STUFEN[0]:
+                    basis = radar.zeit or now  # Nowcast läuft ab der Radarzeit
+                    mm = max(0, int(round(((basis + dt.timedelta(minutes=m)) - now).total_seconds() / 60)))
+                    offen[id(o)] = (mm, art(o["_k"], mm))
+    for m in range(135, 361, 15):
+        lead = (now + dt.timedelta(minutes=m) - t0).total_seconds() / 60
+        if lead > 27 * 60:
+            break
+        q = int(round(lead / 15.0)) * 15
+        fr = [field(v, q) for v in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP")]
+        if any(x is None for x in fr):
+            continue
+        tot = sum(fr) * 3600
+        for o in innen:
+            if offen[id(o)] is None and tot[o["_k"]] >= STUFEN[0]:
+                offen[id(o)] = (m, art(o["_k"], m))
     for o in orte:
+        if id(o) not in offen:  # außerhalb ICON-D2: keine Minutenangabe möglich
+            o.pop("_k"), o.pop("_ji"), o.pop("_aussen")
+            continue
+        n_ = offen[id(o)]
+        o["naechster"] = None if n_ is None else {"zeit": (now + dt.timedelta(minutes=n_[0])).isoformat(), "min": n_[0], "art": n_[1]}
         o.pop("_k")
         o.pop("_ji")
         o.pop("_aussen")
