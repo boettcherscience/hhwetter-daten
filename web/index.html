@@ -26,6 +26,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #marken span::before{content:'';position:absolute;left:50%;top:-5px;width:1px;height:4px;background:#8a96a0}
 #leiste{position:absolute;left:0;right:0;top:0;height:70px;display:flex;gap:6px;padding:6px;background:#16202a;overflow-x:auto}
 #leiste .k{flex:1 0 120px;background:#22303d;border-radius:6px;color:#fff;padding:5px 9px;display:flex;flex-direction:column;justify-content:center}
+#leiste .k.fest{background:#1d3f73}
 #leiste .k b{font-size:14px}#leiste .k span{font-size:12px;color:#cfd8df}
 #leiste .k i{font-style:normal;font-weight:700;font-size:18px;text-shadow:0 0 2px #000}
 body.mitleiste #map{top:70px}body.mitleiste #stand{top:78px}body.mitleiste #ebenen{top:128px}
@@ -195,8 +196,12 @@ function leiste() {
   if (!LEISTE) return;
   const pool = orte.filter(o => o.gruppe === 'nord' && o.temp[0] != null);
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  document.getElementById('leiste').innerHTML = pool.slice(0, LEISTE).map(o =>
-    '<div class="k"><b>' + esc(o.name) + '</b><span>' + esc(o.zustand[0] || '') + '</span></div>').join('');
+  pool.length = Math.min(pool.length, LEISTE);
+  // fester erster Ort: RHH Spitalerstraße
+  const fest = orte.find(o => o.name === 'Spitalerstraße' && o.temp[0] != null);
+  if (fest) pool.unshift(Object.assign({}, fest, { anzeige: 'RHH Spitalerstraße' }));
+  document.getElementById('leiste').innerHTML = pool.map(o =>
+    '<div class="k' + (o.anzeige ? ' fest' : '') + '"><b>' + esc(o.anzeige || o.name) + '</b><span>' + esc(o.zustand[0] || '') + '</span></div>').join('');
   document.querySelectorAll('#leiste .k').forEach((k, i) => { const o = pool[i], el = document.createElement('i');
     el.textContent = Math.round(o.temp[0]) + '°'; el.style.color = tfarbe(o.temp[0]); k.appendChild(el); });
 }
