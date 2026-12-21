@@ -127,6 +127,28 @@ def gitter(width):
 
 GLON, GLAT, _ys = gitter(WIDTH)
 HEIGHT = GLAT.shape[0]
+
+# Hochaufgelöster Niederschlag rund um Hamburg (~±170 km): Ausschnitt des D2-Gitters,
+# 6-fach verfeinert (≈ 110 m je Pixel), Schwellen nach Interpolation im Log-Raum
+HH_BOX = (7.4, 12.6, 52.35, 54.75)   # lon0, lon1, lat0, lat1
+HH_FAKTOR = 6
+
+
+def hh_ausschnitt():
+    dx = (LON1 - LON0) / WIDTH
+    y0, y1 = merc(LAT0), merc(LAT1)
+    dy = (y1 - y0) / HEIGHT
+    i0 = int(math.floor((HH_BOX[0] - LON0) / dx))
+    i1 = int(math.ceil((HH_BOX[1] - LON0) / dx))
+    j0 = int(math.floor((y1 - merc(HH_BOX[3])) / dy))
+    j1 = int(math.ceil((y1 - merc(HH_BOX[2])) / dy))
+    lon_l, lon_r = LON0 + i0 * dx, LON0 + i1 * dx
+    lat_o = math.degrees(math.atan(math.sinh(y1 - j0 * dy)))
+    lat_u = math.degrees(math.atan(math.sinh(y1 - j1 * dy)))
+    return (j0, j1, i0, i1), [[lon_l, lat_o], [lon_r, lat_o], [lon_r, lat_u], [lon_l, lat_u]]
+
+
+HH_SL, HH_BOUNDS = hh_ausschnitt()
 CLON_, CLAT_, _ = gitter(WIDTH // CLOUD_DIV)
 
 
@@ -289,6 +311,32 @@ def boeen_punkte(lat, lon, gust_kmh, u, v, abstand, behalten=None):
 
 
 # --------------------------------------------------------------------------- Ausgabe
+def hh_niederschlag(rate_roh, anteil):
+    """Feiner Niederschlag im Hamburg-Ausschnitt: Rate im Log-Raum leicht geglättet,
+    kubisch auf 6-fache Auflösung interpoliert, dann scharf in die Farbstufen geschnitten.
+    Die Niederschlagsart wird aus den (linear interpolierten) Typ-Anteilen bestimmt."""
+    from scipy.ndimage import gaussian_filter, zoom
+    j0, j1, i0, i1 = HH_SL
+    rand = 4  # Randpixel gegen Randeffekte der Filter
+    ja, jb = max(0, j0 - rand), min(rate_roh.shape[0], j1 + rand)
+    ia, ib = max(0, i0 - rand), min(rate_roh.shape[1], i1 + rand)
+    lr = np.log(rate_roh[ja:jb, ia:ib].astype("float32") + 0.01)
+    lr = gaussian_filter(lr, 0.8)
+    fein = zoom(lr, HH_FAKTOR, order=3, mode="nearest", grid_mode=True)
+    an = np.stack([zoom(a[ja:jb, ia:ib], HH_FAKTOR, order=1, mode="nearest", grid_mode=True) for a in anteil])
+    oy, ox = (j0 - ja) * HH_FAKTOR, (i0 - ia) * HH_FAKTOR
+    hy, hx = (j1 - j0) * HH_FAKTOR, (i1 - i0) * HH_FAKTOR
+    fein = fein[oy:oy + hy, ox:ox + hx]
+    typ = np.argmax(an[:, oy:oy + hy, ox:ox + hx], axis=0)
+    st = np.digitize(fein, np.log(np.asarray(STUFEN, dtype="float32") + 0.01)) - 1
+    lut = np.zeros((len(TYPEN) * len(STUFEN) + 1, 4), dtype=np.uint8)
+    for ti, name in enumerate(TYPEN):
+        for si, c in enumerate(PALETTE[name]):
+            lut[ti * len(STUFEN) + si] = (*hexrgb(c), 235)
+    code = np.where(st >= 0, typ * len(STUFEN) + np.clip(st, 0, len(STUFEN) - 1), len(lut) - 1)
+    return lut[code]
+
+
 def save_png(rgba, name):
     from PIL import Image
     Image.fromarray(rgba, "RGBA").save(os.path.join(OUT, name), optimize=False)
@@ -415,7 +463,8 @@ def main():
             quelle = "Radar" if off == 0 else "Radar-Nowcast"
         else:
             rate = RR
-        rate = gaussian_filter(np.nan_to_num(rate, nan=0.0).astype("float32"), SIG)
+        rate_roh = np.nan_to_num(rate, nan=0.0).astype("float32")
+        rate = gaussian_filter(rate_roh, SIG)
 
         # Art: Modell-WW und Ratenanteile, sonst Temperatur
         w = np.nan_to_num(WW, nan=-1).astype(int)
@@ -448,6 +497,16 @@ def main():
                     rgba[m, :3] = hexrgb(c)
                     rgba[m, 3] = 235
         rgba[..., 3] = (rgba[..., 3] * w_d2).astype(np.uint8)
+        # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
+        try:
+            hh = hh_niederschlag(rate_roh, anteil)
+            save_png(hh, f"precip_hh_{n}.png")
+            j0, j1, i0, i1 = HH_SL
+            rgba[j0:j1, i0:i1, 3] = 0
+            hh_ok = True
+        except Exception as e:  # noqa: BLE001
+            log("Feinausschnitt fehlgeschlagen:", repr(e))
+            hh_ok = False
         save_png(rgba, f"precip_{n}.png")
 
         # Wolken wie WetterOnline: grau, je dichter desto deckender
@@ -495,7 +554,7 @@ def main():
             o["temp"].append(round(t, 1))
             o["zustand"].append(z)
 
-        schritte.append({"n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
+        schritte.append({"hh": hh_ok, "n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))
 
     # Nächster Niederschlag je Ort in den kommenden 6 h: Radar-Nowcast (5 min) bis +120 min, danach Modell (15 min)
@@ -576,6 +635,7 @@ def main():
         "radarzeit": radar.zeit.isoformat() if radar and radar.zeit else None,
         "schritte": schritte,
         "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]],
+        "hh_bounds": HH_BOUNDS,
         "stufen_mm_h": STUFEN,
         "stufen_namen": STUFEN_NAMEN,
         "palette": PALETTE,

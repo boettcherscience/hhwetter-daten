@@ -161,10 +161,24 @@ function zeigen(i) {
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked ? 'visible' : 'none');
     }
   }
+  // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
+  if (meta.hh_bounds) {
+    const id = 'precip-hh', url = 'precip_hh_' + s.n + '.png?v=' + ver, src = map.getSource(id);
+    if (s.hh) {
+      if (src) src.updateImage({ url, coordinates: meta.hh_bounds });
+      else {
+        map.addSource(id, { type: 'image', url, coordinates: meta.hh_bounds });
+        map.addLayer({ id, type: 'raster', source: id,
+          paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
+      }
+    }
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', s.hh && document.getElementById('e-precip').checked ? 'visible' : 'none');
+  }
   windLaden(s);
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
   const nx = meta.schritte[i + 1];
   if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + '.png?v=' + ver; }
+  if (nx && nx.hh) { const im = new Image(); im.src = 'precip_hh_' + nx.n + '.png?v=' + ver; }
 }
 
 function pfeilBild() {
@@ -306,7 +320,7 @@ document.getElementById('leg-kopf').onclick = () => document.getElementById('leg
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
 for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh'] : id === 'wind' ? ['wind'] : [id, 'eu-' + id];
+    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
