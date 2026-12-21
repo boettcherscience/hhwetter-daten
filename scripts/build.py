@@ -354,8 +354,11 @@ def main():
 
     SIG = 2.2
     schritte = []
-    for n, off in enumerate(SCHRITTE):
-        valid = now + dt.timedelta(minutes=off)
+    # Zeitschritte: jetzt, dann auf volle bzw. halbe Stunden ausgerichtet
+    h0 = now.replace(minute=0)
+    zeiten = [now] + [z for z in (h0 + dt.timedelta(minutes=m) for m in SCHRITTE[1:]) if z > now + dt.timedelta(minutes=5)]
+    for n, valid in enumerate(zeiten):
+        off = int(round((valid - now).total_seconds() / 60))
         lead = (valid - t0).total_seconds() / 60
         if lead > 27 * 60:
             break

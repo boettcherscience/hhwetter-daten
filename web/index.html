@@ -160,15 +160,16 @@ async function windLaden(s) {
       'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.32, 8, 0.5, 11, 0.7],
       'visibility': document.getElementById('e-wind').checked ? 'visible' : 'none' },
     paint: { 'icon-color': ['case', ['>=', ['get', 'g'], 100], '#8a1fd6', '#e3121b'],
-      'icon-halo-color': 'rgba(255,255,255,.85)', 'icon-halo-width': 1.2 } }, 'orte-1');
+      'icon-halo-color': 'rgba(255,255,255,.85)', 'icon-halo-width': 1.2 } }, 'orte-hh');
 }
 function vorschau(name) {
   const o = orte.find(x => x.name === name); if (!o) return null;
   const s0 = meta.schritte[idx], tab = document.createElement('table'); tab.className = 'vh';
   const cap = document.createElement('caption'); cap.textContent = o.name; tab.appendChild(cap);
+  const t0 = new Date(s0.zeit).getTime();
   meta.schritte.forEach((s, i) => {
-    const d = s.min - s0.min;
-    if (!(i === idx || (d > 0 && d <= 360 && d % 60 === 0))) return;
+    const tz = new Date(s.zeit), d = (tz.getTime() - t0) / 60000;
+    if (!(i === idx || (d > 0 && d <= 360 && tz.getUTCMinutes() === 0))) return;
     const t = o.temp[i]; if (t === undefined || t === null) return;
     const tr = tab.insertRow();
     tr.insertCell().textContent = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
@@ -191,8 +192,9 @@ async function laden() {
   regler.max = meta.schritte.length - 1;
   if (!map.getSource('orte')) {
     map.addSource('orte', { type: 'geojson', data: orteDaten() });
-    const STUFE = [['orte-1', 4.5, ['==', ['get', 'stufe'], 1]], ['orte-2', 7, ['==', ['get', 'stufe'], 2]],
-                   ['orte-3', 8.3, ['==', ['get', 'stufe'], 3]], ['orte-hh', 9, ['==', ['get', 'stufe'], 4]]];
+    // in umgekehrter Reihenfolge anlegen: die oberste Ebene (Großstädte) hat beim Platzieren Vorrang
+    const STUFE = [['orte-hh', 9, ['==', ['get', 'stufe'], 4]], ['orte-3', 8.3, ['==', ['get', 'stufe'], 3]],
+                   ['orte-2', 7, ['==', ['get', 'stufe'], 2]], ['orte-1', 4.5, ['==', ['get', 'stufe'], 1]]];
     for (const [id, minzoom, filter] of STUFE) map.addLayer({ id, type: 'symbol', source: 'orte', minzoom, filter,
       layout: { 'text-field': ['format',
           ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
