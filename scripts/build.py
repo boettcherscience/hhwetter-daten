@@ -286,6 +286,52 @@ class Radar:
         return out
 
 
+# --------------------------------------------------------------------------- HX (250 m)
+HX_URL = "https://opendata.dwd.de/weather/radar/composite/hx/composite_hx_LATEST-hd5"
+
+
+def hx_regenrate_fein(shape):
+    """Aktueller Reflektivitätskomposit HX (250 m, 5 min) auf das feine Hamburg-Gitter,
+    bilinear in dBZ interpoliert und mit Marshall-Palmer (Z = 200·R^1,6) in mm/h umgerechnet.
+    Rückgabe: (Rate mm/h mit NaN außerhalb der Abdeckung, Zeitpunkt UTC)."""
+    import h5py
+    from pyproj import Transformer
+    from scipy.ndimage import gaussian_filter, map_coordinates
+    h5 = h5py.File(io.BytesIO(get(HX_URL)), "r")
+    att = lambda g, k, d=None: (lambda v: v.decode() if isinstance(v, bytes) else v)(h5[g].attrs.get(k, d))  # noqa: E731
+    w = "where"
+    tr = Transformer.from_crs("EPSG:4326", att(w, "projdef"), always_xy=True)
+    x0, y0 = tr.transform(float(att(w, "UL_lon")), float(att(w, "UL_lat")))
+    xs, ys = float(att(w, "xscale")), float(att(w, "yscale"))
+    what = "dataset1/data1/what"
+    raw = h5["dataset1/data1/data"][()]
+    dbz = raw.astype("float32") * float(att(what, "gain")) + float(att(what, "offset"))
+    nodata = raw == int(att(what, "nodata"))
+    dbz[raw == int(att(what, "undetect"))] = -32.0
+    dbz[nodata] = -32.0
+    stamp = (att("dataset1/what", "enddate") or att("what", "date")) + (att("dataset1/what", "endtime") or att("what", "time"))
+    zeit = dt.datetime.strptime(stamp[:12], "%Y%m%d%H%M").replace(tzinfo=dt.timezone.utc)
+    # Zielgitter (Pixelmitten) im Hamburg-Ausschnitt, Web-Mercator-regelmäßig
+    (lon_l, lat_o), (lon_r, _), (_, lat_u), _ = HH_BOUNDS
+    hy, hx = shape
+    lons = lon_l + (np.arange(hx) + 0.5) / hx * (lon_r - lon_l)
+    yo, yu = merc(lat_o), merc(lat_u)
+    lats = np.degrees(np.arctan(np.sinh(yo - (np.arange(hy) + 0.5) / hy * (yo - yu))))
+    LO, LA = np.meshgrid(lons, lats)
+    X, Y = tr.transform(LO, LA)
+    col = (X - x0) / xs - 0.5
+    row = (y0 - Y) / ys - 0.5
+    # nur den benötigten Teil des Komposits glätten und abtasten
+    r0, r1 = int(max(0, np.floor(row.min()) - 3)), int(min(dbz.shape[0], np.ceil(row.max()) + 4))
+    c0, c1 = int(max(0, np.floor(col.min()) - 3)), int(min(dbz.shape[1], np.ceil(col.max()) + 4))
+    teil = gaussian_filter(dbz[r0:r1, c0:c1], 0.6)
+    fein_dbz = map_coordinates(teil, [row - r0, col - c0], order=1, mode="nearest").astype("float32")
+    fehlt = map_coordinates(nodata[r0:r1, c0:c1].astype("float32"), [row - r0, col - c0], order=0, mode="constant", cval=1.0) > 0.5
+    rate = np.where(fein_dbz > 0.0, (10.0 ** (fein_dbz / 10.0) / 200.0) ** (1 / 1.6), 0.0).astype("float32")
+    rate[fehlt] = np.nan
+    return rate, zeit
+
+
 # --------------------------------------------------------------------------- Sturmböen
 BOE_MIN = 75.0  # km/h
 
@@ -311,7 +357,7 @@ def boeen_punkte(lat, lon, gust_kmh, u, v, abstand, behalten=None):
 
 
 # --------------------------------------------------------------------------- Ausgabe
-def hh_niederschlag(rate_roh, anteil):
+def hh_niederschlag(rate_roh, anteil, fein_rate=None):
     """Feiner Niederschlag im Hamburg-Ausschnitt: Rate im Log-Raum leicht geglättet,
     kubisch auf 6-fache Auflösung interpoliert, dann scharf in die Farbstufen geschnitten.
     Die Niederschlagsart wird aus den (linear interpolierten) Typ-Anteilen bestimmt."""
@@ -327,6 +373,9 @@ def hh_niederschlag(rate_roh, anteil):
     oy, ox = (j0 - ja) * HH_FAKTOR, (i0 - ia) * HH_FAKTOR
     hy, hx = (j1 - j0) * HH_FAKTOR, (i1 - i0) * HH_FAKTOR
     fein = fein[oy:oy + hy, ox:ox + hx]
+    if fein_rate is not None and fein_rate.shape == fein.shape:
+        # gemessene 250-m-Reflektivität, wo vorhanden; sonst die interpolierte Rate
+        fein = np.where(np.isfinite(fein_rate), np.log(np.nan_to_num(fein_rate) + 0.01), fein)
     typ = np.argmax(an[:, oy:oy + hy, ox:ox + hx], axis=0)
     st = np.digitize(fein, np.log(np.asarray(STUFEN, dtype="float32") + 0.01)) - 1
     lut = np.zeros((len(TYPEN) * len(STUFEN) + 1, 4), dtype=np.uint8)
@@ -499,7 +548,15 @@ def main():
         rgba[..., 3] = (rgba[..., 3] * w_d2).astype(np.uint8)
         # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
         try:
-            hh = hh_niederschlag(rate_roh, anteil)
+            fr = None
+            if off == 0 and quelle == "Radar":
+                try:
+                    j0, j1, i0, i1 = HH_SL
+                    fr, hxzeit = hx_regenrate_fein(((j1 - j0) * HH_FAKTOR, (i1 - i0) * HH_FAKTOR))
+                    log("HX 250 m eingesetzt,", hxzeit.strftime("%H:%M UTC"))
+                except Exception as e:  # noqa: BLE001
+                    log("HX nicht verfügbar:", repr(e))
+            hh = hh_niederschlag(rate_roh, anteil, fr)
             save_png(hh, f"precip_hh_{n}.png")
             j0, j1, i0, i1 = HH_SL
             rgba[j0:j1, i0:i1, 3] = 0
