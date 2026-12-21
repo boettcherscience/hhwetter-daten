@@ -112,6 +112,11 @@ async function aktualisieren() {
 }
 
 map.on('load', async () => {
+  // Kartenbeschriftung auf Deutsch (statt englischer Namen wie „Lower Saxony“)
+  for (const l of map.getStyle().layers) {
+    if (l.type === 'symbol' && map.getLayoutProperty(l.id, 'text-field') != null)
+      map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:de'], ['get', 'name']]);
+  }
   try { kreise = await kreiseLaden(); }
   catch (e) { document.getElementById('stand').textContent = 'DWD nicht erreichbar'; return; }
   map.addSource('kreise', { type: 'geojson', data: kreise });
