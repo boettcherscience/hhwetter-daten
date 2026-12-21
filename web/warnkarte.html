@@ -9,8 +9,10 @@
 html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36;background:#fff}
 #kopf{position:absolute;left:0;right:0;top:0;height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;background:#16202a;color:#fff}
 #kopf b{font-size:12.5px;white-space:nowrap}#kopf span{font-size:11px;color:#cfd8df;white-space:nowrap}
-#map{position:absolute;left:0;right:0;top:30px;bottom:44px}
-#leg{position:absolute;left:0;right:0;bottom:0;height:44px;padding:3px 8px;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;font-size:11px;background:#f4f6f8;border-top:1px solid #d9e0e6}
+#map{position:absolute;left:0;right:0;top:30px;bottom:50px}
+#info{position:absolute;left:4px;right:4px;bottom:54px;max-height:58%;overflow:auto;background:rgba(255,255,255,.97);border-radius:6px;box-shadow:0 1px 5px rgba(0,0,0,.3);padding:6px 8px;z-index:5;pointer-events:none}
+#info[hidden]{display:none}
+#leg{position:absolute;left:0;right:0;bottom:0;height:50px;padding:3px 6px;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:1px 8px;align-content:center;font-size:10.5px;background:#f4f6f8;border-top:1px solid #d9e0e6}
 #leg i{display:inline-block;width:12px;height:10px;margin-right:3px;border:1px solid rgba(0,0,0,.25);vertical-align:-1px}
 .maplibregl-popup-content{padding:7px 9px;max-height:260px;overflow:auto}
 .pw h4{margin:0 0 4px;font-size:13px}
@@ -23,6 +25,7 @@ html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;col
 <body>
 <div id="kopf"><b>DWD-Warnungen</b><span id="stand">lädt …</span></div>
 <div id="map"></div>
+<div id="info" class="pw" hidden></div>
 <div id="leg">
   <span><i style="background:#fff"></i>keine Warnung</span>
   <span><i style="background:#ffeb3b"></i>Wetterwarnung</span>
@@ -54,8 +57,10 @@ function imUmkreis(f) { return punkte(f.geometry).some(p => km(HH, p) <= RADIUS_
 const map = new maplibregl.Map({
   container: 'map', style: 'https://tiles.openfreemap.org/styles/positron',
   bounds: [[8.55, 52.68], [11.45, 54.42]], fitBoundsOptions: { padding: 4 },
-  attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false
+  attributionControl: false, dragRotate: false, pitchWithRotate: false
 });
+map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right');
+map.on('load', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
 map.touchZoomRotate.disableRotation();
 
 let kreise = null, warnBeiName = new Map();
@@ -87,13 +92,13 @@ function einfaerben() {
 }
 function inhalt(name) {
   const l = warnBeiName.get(name) || [];
-  let h = '<div class="pw"><h4>' + esc(name) + '</h4>';
-  if (!l.length) return h + '<div class="keine">Keine Warnung.</div></div>';
+  let h = '<h4>' + esc(name) + '</h4>';
+  if (!l.length) return h + '<div class="keine">Keine Warnung.</div>';
   for (const p of l) {
     h += '<div class="w" style="border-color:' + FARBE[STUFE[p.SEVERITY] || 1] + '"><b>' + esc(p.HEADLINE) + '</b>' +
       '<small>' + esc(zeit(p.ONSET)) + ' bis ' + esc(zeit(p.EXPIRES)) + ' Uhr</small>' + esc(p.DESCRIPTION) + '</div>';
   }
-  return h + '</div>';
+  return h;
 }
 
 async function aktualisieren() {
@@ -118,7 +123,7 @@ map.on('load', async () => {
   map.addLayer({ id: 'hover', type: 'line', source: 'kreise', filter: ['==', ['id'], -1], paint: { 'line-color': '#16202a', 'line-width': 2.2 } });
   map.addLayer({ id: 'hamburg', type: 'line', source: 'kreise', filter: ['==', ['get', 'NAME'], 'Hansestadt Hamburg'], paint: { 'line-color': '#1d3f73', 'line-width': 2 } });
 
-  const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, maxWidth: '240px', offset: 10 });
+  const info = document.getElementById('info');
   let aktiv = null;
   const zeigen = e => {
     const f = e.features[0];
@@ -126,14 +131,15 @@ map.on('load', async () => {
     aktiv = f.id;
     map.setFeatureState({ source: 'kreise', id: aktiv }, { hover: true });
     map.setFilter('hover', ['==', ['id'], aktiv]);
-    pop.setLngLat(e.lngLat).setHTML(inhalt(f.properties.NAME)).addTo(map);
+    if (info.dataset.name !== f.properties.NAME) { info.innerHTML = inhalt(f.properties.NAME); info.dataset.name = f.properties.NAME; }
+    info.hidden = false;
   };
   map.on('mousemove', 'flaeche', e => { map.getCanvas().style.cursor = 'pointer'; zeigen(e); });
   map.on('click', 'flaeche', zeigen);
   map.on('mouseleave', 'flaeche', () => {
     map.getCanvas().style.cursor = '';
     if (aktiv !== null) map.setFeatureState({ source: 'kreise', id: aktiv }, { hover: false });
-    aktiv = null; map.setFilter('hover', ['==', ['id'], -1]); pop.remove();
+    aktiv = null; map.setFilter('hover', ['==', ['id'], -1]); info.hidden = true; info.dataset.name = '';
   });
   await aktualisieren();
   setInterval(aktualisieren, 5 * 60 * 1000);
