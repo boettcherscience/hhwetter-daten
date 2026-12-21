@@ -28,7 +28,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #leiste{position:absolute;left:0;right:0;top:0;height:70px;display:flex;gap:6px;padding:6px;background:#16202a;overflow-x:auto}
 #leiste .k{flex:1 0 120px;background:#22303d;border-radius:6px;color:#fff;padding:5px 9px;display:flex;flex-direction:column;justify-content:center}
 #leiste .k.fest{background:#1d3f73}
-#leiste .k b{font-size:14px}#leiste .k span{font-size:12px;color:#cfd8df}
+#leiste .k b{font-size:14px;white-space:nowrap}#leiste .k span{font-size:12px;color:#cfd8df}
 #leiste .k i{font-style:normal;font-weight:700;font-size:18px;text-shadow:0 0 2px #000}
 body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #jetzt{white-space:nowrap;font-weight:600;padding-right:4px;border-right:1px solid #c9d1d8;line-height:1.15}
@@ -186,7 +186,7 @@ async function windLaden(s) {
       'icon-halo-color': 'rgba(255,255,255,.85)', 'icon-halo-width': 1.2 } }, 'orte-hh');
 }
 function marken() {
-  const n = meta.schritte.length, schmal = window.innerWidth < 700;
+  const n = meta.schritte.length;
   let ersteStunde = true;
   document.getElementById('marken').innerHTML = meta.schritte.map((s, i) => {
     let t;
@@ -194,9 +194,18 @@ function marken() {
     else if (s.min < 60) t = s.min + "'";
     else if (s.min <= 120) t = { 60: '1 h', 90: '1½ h', 120: '2 h' }[s.min] || (s.min / 60).toFixed(1) + ' h';
     else { const h = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', timeZone: 'Europe/Berlin' }).replace(/\D+$/, ''); t = ersteStunde ? h + ' Uhr' : h; ersteStunde = false; }
-    if (schmal && i % 2 && i !== n - 1) return '';
     return '<span style="left:' + (n > 1 ? i / (n - 1) * 100 : 0) + '%">' + esc(t) + '</span>';
   }).join('');
+  // Beschriftungen ausdünnen, bis sie sich nicht mehr überlappen
+  const sp = [...document.querySelectorAll('#marken span')];
+  let letzte = null;
+  sp.forEach((el, i) => {
+    const r = el.getBoundingClientRect();
+    if (letzte && r.left < letzte.r.right + 6) {
+      if (i === sp.length - 1) { letzte.el.style.visibility = 'hidden'; letzte = { el, r }; }  // Ende der Leiste immer beschriften
+      else el.style.visibility = 'hidden';
+    } else letzte = { el, r };
+  });
 }
 function leiste() {
   if (!LEISTE) return;

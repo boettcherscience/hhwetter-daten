@@ -8,7 +8,7 @@
 <style>
 html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36;background:#fff}
 #kopf{position:absolute;left:0;right:0;top:0;height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;background:#16202a;color:#fff}
-#kopf b{font-size:13px}#kopf span{font-size:11px;color:#cfd8df}
+#kopf b{font-size:12.5px;white-space:nowrap}#kopf span{font-size:11px;color:#cfd8df;white-space:nowrap}
 #map{position:absolute;left:0;right:0;top:30px;bottom:44px}
 #leg{position:absolute;left:0;right:0;bottom:0;height:44px;padding:3px 8px;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;font-size:11px;background:#f4f6f8;border-top:1px solid #d9e0e6}
 #leg i{display:inline-block;width:12px;height:10px;margin-right:3px;border:1px solid rgba(0,0,0,.25);vertical-align:-1px}
@@ -29,7 +29,7 @@ html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;col
   <span><i style="background:#fb8c00"></i>markant</span>
   <span><i style="background:#e53935"></i>Unwetter</span>
   <span><i style="background:#880e4f"></i>extrem</span>
-  <span style="color:#4b5a66">Quelle: DWD</span>
+  <span style="color:#4b5a66" id="anzahl"></span>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
@@ -101,7 +101,8 @@ async function aktualisieren() {
     warnBeiName = await warnungenLaden();
     einfaerben();
     const n = kreise.features.filter(f => f.properties.stufe > 0).length;
-    document.getElementById('stand').textContent = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) + ' Uhr · ' + (n ? n + (n === 1 ? ' Kreis' : ' Kreise') + ' mit Warnung' : 'keine Warnung');
+    document.getElementById('stand').textContent = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) + ' Uhr';
+    document.getElementById('anzahl').textContent = n ? n + (n === 1 ? ' Kreis' : ' Kreise') + ' mit Warnung · Quelle: DWD' : 'Quelle: DWD';
   } catch (e) { document.getElementById('stand').textContent = 'DWD nicht erreichbar'; }
 }
 
