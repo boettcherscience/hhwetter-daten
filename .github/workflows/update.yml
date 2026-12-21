@@ -59,6 +59,10 @@ jobs:
           mkdir -p site
           cp web/* site/
 
+      - name: Mondphase und Mondzeiten
+        continue-on-error: true
+        run: python scripts/mond.py site/mond.json
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

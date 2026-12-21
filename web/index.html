@@ -6,19 +6,20 @@
 <title>Wetterkarte aktuell</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
+:root{--oben:8px}
 html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36}
 #map{position:absolute;inset:0;background:#5c7630}
 .box{position:absolute;background:rgba(255,255,255,.93);border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.25);padding:6px 9px}
-#stand{left:8px;top:8px;font-weight:600}
+#stand{left:8px;bottom:26px;font-weight:600}
 #stand small{display:block;font-weight:400;color:#4b5a66}
-#ebenen{left:8px;top:58px}
+#ebenen{left:8px;top:calc(var(--oben) + 70px)}
 #ebenen label{display:block;cursor:pointer;padding:2px 0}
-#legende{right:8px;bottom:96px}
+#legende{right:8px;top:calc(var(--oben) + 70px);max-height:calc(100% - var(--oben) - 150px);overflow:auto}
 #legende .z{display:flex;align-items:center;gap:3px;margin:2px 0;white-space:nowrap}
 #legende .n{width:92px}
 #legende i{display:inline-block;width:15px;height:11px}
 #legende .s{font-size:10.5px;color:#4b5a66;margin-left:95px;max-width:90px;line-height:1.2}
-#zeit{left:8px;right:8px;bottom:26px;display:flex;align-items:center;gap:8px;padding:6px 10px 18px}
+#zeit{left:8px;right:8px;top:var(--oben);display:flex;align-items:center;gap:8px;padding:6px 10px 18px}
 #spur{flex:1;min-width:0;position:relative}
 #spur input{width:100%;margin:0}
 #marken{position:absolute;left:8px;right:8px;top:22px;height:14px;font-size:10.5px;color:#3d4a55}
@@ -29,7 +30,11 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #leiste .k.fest{background:#1d3f73}
 #leiste .k b{font-size:14px}#leiste .k span{font-size:12px;color:#cfd8df}
 #leiste .k i{font-style:normal;font-weight:700;font-size:18px;text-shadow:0 0 2px #000}
-body.mitleiste #map{top:70px}body.mitleiste #stand{top:78px}body.mitleiste #ebenen{top:128px}
+body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
+#jetzt{white-space:nowrap;font-weight:600;padding-right:4px;border-right:1px solid #c9d1d8;line-height:1.15}
+#jetzt b{display:block;font-size:16px}
+#neu{flex:0 0 46px;border:0;border-radius:6px;background:#1d3f73;color:#fff;font-size:22px;cursor:pointer}
+#neu:hover{background:#2a5596}#neu.dreht{animation:dreh .8s linear infinite}@keyframes dreh{to{transform:rotate(360deg)}}
 .vh .nx{font-weight:600;padding-top:4px}
 #zeit button{font:inherit;border:0;background:#1d3f73;color:#fff;border-radius:4px;min-width:36px;height:32px;cursor:pointer}
 #zeit input{accent-color:#1d3f73}
@@ -53,6 +58,7 @@ body.mitleiste #map{top:70px}body.mitleiste #stand{top:78px}body.mitleiste #eben
 </div>
 <div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
 <div id="zeit" class="box">
+  <div id="jetzt">Jetzt<b>--:--</b></div>
   <button id="zurueck" aria-label="früher">‹</button>
   <button id="play" aria-label="abspielen">▶</button>
   <button id="vor" aria-label="später">›</button>
@@ -97,7 +103,7 @@ const style = {
 };
 const map = new maplibregl.Map({ container: 'map', style, center: [10, 53.4], zoom: 6, minZoom: 3, maxZoom: 12.5,
   maxBounds: [[-40, 25], [60, 75]], attributionControl: { compact: true } });
-map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
 window.karte = map;
 
 const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
@@ -200,8 +206,9 @@ function leiste() {
   // fester erster Ort: RHH Spitalerstraße
   const fest = orte.find(o => o.name === 'Spitalerstraße' && o.temp[0] != null);
   if (fest) pool.unshift(Object.assign({}, fest, { anzeige: 'RHH Spitalerstraße' }));
-  document.getElementById('leiste').innerHTML = pool.map(o =>
+  document.getElementById('leiste').innerHTML = '<button id="neu" title="Andere Orte zeigen und Karte neu laden" aria-label="Aktualisieren">⟳</button>' + pool.map(o =>
     '<div class="k' + (o.anzeige ? ' fest' : '') + '"><b>' + esc(o.anzeige || o.name) + '</b><span>' + esc(o.zustand[0] || '') + '</span></div>').join('');
+  document.getElementById('neu').onclick = async ev => { ev.currentTarget.classList.add('dreht'); await laden(); };
   document.querySelectorAll('#leiste .k').forEach((k, i) => { const o = pool[i], el = document.createElement('i');
     el.textContent = Math.round(o.temp[0]) + '°'; el.style.color = tfarbe(o.temp[0]); k.appendChild(el); });
 }
@@ -287,7 +294,9 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
-setInterval(() => { if (meta && idx === 0) document.getElementById('zeitwert').textContent = 'jetzt · ' + uhr(new Date()) + ' Uhr'; }, 30000);
+const jetztUhr = () => { document.querySelector('#jetzt b').textContent = uhr(new Date()) + ' Uhr';
+  if (meta && idx === 0) document.getElementById('zeitwert').textContent = 'jetzt · ' + uhr(new Date()) + ' Uhr'; };
+jetztUhr(); setInterval(jetztUhr, 15000);
 addEventListener('resize', () => meta && marken());
 map.on('load', () => { laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }

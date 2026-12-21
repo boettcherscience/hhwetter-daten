@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mond über Hamburg</title>
+<style>
+html,body{margin:0;font:13px/1.4 "Noto Sans",Arial,sans-serif;color:#1d2a36;background:#fff}
+.mond{display:flex;align-items:center;gap:12px;padding:8px 10px;border:1px solid #d9e0e6;border-radius:6px;background:#f7f9fb}
+svg{flex:0 0 auto;width:86px;height:86px}
+h3{margin:0 0 2px;font-size:14px}
+.z{font-variant-numeric:tabular-nums}
+.z b{display:inline-block;min-width:74px;font-weight:600}
+.k{color:#4b5a66;font-size:12px;margin-top:3px}
+</style>
+</head>
+<body>
+<div class="mond">
+  <svg viewBox="-50 -50 100 100" aria-hidden="true">
+    <defs>
+      <radialGradient id="hell" cx="35%" cy="35%" r="75%"><stop offset="0" stop-color="#fffbe6"/><stop offset="1" stop-color="#e4dcb4"/></radialGradient>
+    </defs>
+    <circle r="46" fill="#2b3440"/>
+    <path id="licht" fill="url(#hell)"/>
+    <circle r="46" fill="none" stroke="#8994a0" stroke-width="1"/>
+  </svg>
+  <div>
+    <h3 id="phase">Mond wird berechnet …</h3>
+    <div class="z" id="zeiten"></div>
+    <div class="k" id="naechst"></div>
+  </div>
+</div>
+<script>
+{
+const R = 46;
+const tag = iso => new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
+function zeichnen(k, zunehmend) {
+  // k = beleuchteter Anteil der Scheibe (0..1); Terminator als Halbellipse
+  const rx = Math.abs(1 - 2 * k) * R;
+  const sweep = k > 0.5 ? 1 : 0;
+  let d = `M0,${-R} A${R},${R} 0 0 1 0,${R} A${rx.toFixed(2)},${R} 0 0 ${sweep} 0,${-R}Z`;
+  const p = document.getElementById('licht');
+  p.setAttribute('d', d);
+  // abnehmend: beleuchtete Seite links (Nordhalbkugel)
+  p.setAttribute('transform', zunehmend ? '' : 'scale(-1,1)');
+}
+async function laden() {
+  let m;
+  try { m = await (await fetch('mond.json?v=' + Date.now(), { cache: 'no-store' })).json(); }
+  catch (e) { document.getElementById('phase').textContent = 'Monddaten nicht erreichbar'; return; }
+  zeichnen(m.beleuchtet, m.zunehmend);
+  document.getElementById('phase').textContent = m.phase + ' · ' + Math.round(m.beleuchtet * 100) + ' % beleuchtet';
+  const h = m.heute, z = [];
+  // in zeitlicher Reihenfolge des Tages
+  const ev = [['Aufgang', h.auf], ['Untergang', h.unter]].filter(e => e[1]).sort((a, b) => a[1].localeCompare(b[1]));
+  for (const [n, t] of ev) z.push('<div><b>' + n + '</b>' + t + ' Uhr</div>');
+  if (!h.auf) z.push('<div><b>Aufgang</b>heute keiner</div>');
+  if (!h.unter) z.push('<div><b>Untergang</b>heute keiner</div>');
+  document.getElementById('zeiten').innerHTML = z.join('');
+  const voll = new Date(m.vollmond), neu = new Date(m.neumond);
+  document.getElementById('naechst').textContent = voll < neu
+    ? 'Nächster Vollmond: ' + tag(m.vollmond) + ' Uhr'
+    : 'Nächster Neumond: ' + tag(m.neumond) + ' Uhr';
+}
+laden();
+setInterval(laden, 30 * 60 * 1000);
+}
+</script>
+</body>
+</html>

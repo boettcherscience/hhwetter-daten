@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wetterwarnungen Hamburg und Umgebung</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36;background:#fff}
+#kopf{position:absolute;left:0;right:0;top:0;height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;background:#16202a;color:#fff}
+#kopf b{font-size:13px}#kopf span{font-size:11px;color:#cfd8df}
+#map{position:absolute;left:0;right:0;top:30px;bottom:44px}
+#leg{position:absolute;left:0;right:0;bottom:0;height:44px;padding:3px 8px;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;font-size:11px;background:#f4f6f8;border-top:1px solid #d9e0e6}
+#leg i{display:inline-block;width:12px;height:10px;margin-right:3px;border:1px solid rgba(0,0,0,.25);vertical-align:-1px}
+.maplibregl-popup-content{padding:7px 9px;max-height:260px;overflow:auto}
+.pw h4{margin:0 0 4px;font-size:13px}
+.pw .w{border-left:5px solid #ccc;padding:2px 0 2px 6px;margin:4px 0}
+.pw .w b{display:block}
+.pw .w small{display:block;color:#4b5a66}
+.pw .keine{color:#4b5a66}
+</style>
+</head>
+<body>
+<div id="kopf"><b>Warnlage Hamburg + 100 km</b><span id="stand">lädt …</span></div>
+<div id="map"></div>
+<div id="leg">
+  <span><i style="background:#fff"></i>keine Warnung</span>
+  <span><i style="background:#ffeb3b"></i>Wetterwarnung</span>
+  <span><i style="background:#fb8c00"></i>markant</span>
+  <span><i style="background:#e53935"></i>Unwetter</span>
+  <span><i style="background:#880e4f"></i>extrem</span>
+  <span style="color:#4b5a66">Quelle: DWD</span>
+</div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+{
+const HH = [9.9937, 53.5511], RADIUS_KM = 100;
+const BBOX = '52.6,8.4,54.5,11.6,urn:ogc:def:crs:EPSG::4326';
+const WFS = 'https://maps.dwd.de/geoserver/dwd/ows?service=WFS&version=2.0.0&request=GetFeature&outputFormat=application/json&srsName=EPSG:4326&bbox=' + BBOX + '&typeName=';
+const STUFE = { Minor: 1, Moderate: 2, Severe: 3, Extreme: 4 };
+const FARBE = ['#ffffff', '#ffeb3b', '#fb8c00', '#e53935', '#880e4f'];
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const zeit = iso => iso ? new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '';
+
+// Entfernung in km (Haversine)
+function km(a, b) {
+  const r = Math.PI / 180, dφ = (b[1] - a[1]) * r, dλ = (b[0] - a[0]) * r;
+  const h = Math.sin(dφ / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dλ / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+function punkte(g) { return g.type === 'Polygon' ? g.coordinates.flat() : g.coordinates.flat(2); }
+function imUmkreis(f) { return punkte(f.geometry).some(p => km(HH, p) <= RADIUS_KM); }
+
+const map = new maplibregl.Map({
+  container: 'map', style: 'https://tiles.openfreemap.org/styles/positron',
+  bounds: [[8.55, 52.68], [11.45, 54.42]], fitBoundsOptions: { padding: 4 },
+  attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false
+});
+map.touchZoomRotate.disableRotation();
+
+let kreise = null, warnBeiName = new Map();
+
+async function kreiseLaden() {
+  const k = await (await fetch(WFS + 'dwd:Warngebiete_Kreise')).json();
+  k.features = k.features.filter(imUmkreis);
+  k.features.forEach((f, i) => { f.id = i; });
+  return k;
+}
+async function warnungenLaden() {
+  const w = await (await fetch(WFS + 'dwd:Warnungen_Landkreise', { cache: 'no-store' })).json();
+  const m = new Map();
+  for (const f of w.features) {
+    const p = f.properties, key = p.AREADESC;
+    if (!m.has(key)) m.set(key, []);
+    // gleiche Meldung nicht doppelt
+    if (!m.get(key).some(x => x.IDENTIFIER === p.IDENTIFIER)) m.get(key).push(p);
+  }
+  for (const l of m.values()) l.sort((a, b) => (STUFE[b.SEVERITY] || 0) - (STUFE[a.SEVERITY] || 0) || a.ONSET.localeCompare(b.ONSET));
+  return m;
+}
+function einfaerben() {
+  for (const f of kreise.features) {
+    const l = warnBeiName.get(f.properties.NAME) || [];
+    f.properties.stufe = l.reduce((s, p) => Math.max(s, STUFE[p.SEVERITY] || 1), 0);
+  }
+  map.getSource('kreise').setData(kreise);
+}
+function inhalt(name) {
+  const l = warnBeiName.get(name) || [];
+  let h = '<div class="pw"><h4>' + esc(name) + '</h4>';
+  if (!l.length) return h + '<div class="keine">Keine Warnung.</div></div>';
+  for (const p of l) {
+    h += '<div class="w" style="border-color:' + FARBE[STUFE[p.SEVERITY] || 1] + '"><b>' + esc(p.HEADLINE) + '</b>' +
+      '<small>' + esc(zeit(p.ONSET)) + ' bis ' + esc(zeit(p.EXPIRES)) + ' Uhr</small>' + esc(p.DESCRIPTION) + '</div>';
+  }
+  return h + '</div>';
+}
+
+async function aktualisieren() {
+  try {
+    warnBeiName = await warnungenLaden();
+    einfaerben();
+    const n = kreise.features.filter(f => f.properties.stufe > 0).length;
+    document.getElementById('stand').textContent = 'Stand ' + new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) + ' Uhr · ' + (n ? n + ' Kreise mit Warnung' : 'keine Warnungen');
+  } catch (e) { document.getElementById('stand').textContent = 'DWD nicht erreichbar'; }
+}
+
+map.on('load', async () => {
+  try { kreise = await kreiseLaden(); }
+  catch (e) { document.getElementById('stand').textContent = 'DWD nicht erreichbar'; return; }
+  map.addSource('kreise', { type: 'geojson', data: kreise });
+  const vor = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+  map.addLayer({ id: 'flaeche', type: 'fill', source: 'kreise', paint: {
+    'fill-color': ['match', ['get', 'stufe'], 1, FARBE[1], 2, FARBE[2], 3, FARBE[3], 4, FARBE[4], FARBE[0]],
+    'fill-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], 0.85, ['>', ['get', 'stufe'], 0], 0.62, 0.12] } }, vor);
+  map.addLayer({ id: 'grenze', type: 'line', source: 'kreise', paint: { 'line-color': '#53606c', 'line-width': 0.7 } }, vor);
+  map.addLayer({ id: 'hover', type: 'line', source: 'kreise', filter: ['==', ['id'], -1], paint: { 'line-color': '#16202a', 'line-width': 2.2 } });
+  map.addLayer({ id: 'hamburg', type: 'line', source: 'kreise', filter: ['==', ['get', 'NAME'], 'Hansestadt Hamburg'], paint: { 'line-color': '#1d3f73', 'line-width': 2 } });
+
+  const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, maxWidth: '240px', offset: 10 });
+  let aktiv = null;
+  const zeigen = e => {
+    const f = e.features[0];
+    if (aktiv !== null && aktiv !== f.id) map.setFeatureState({ source: 'kreise', id: aktiv }, { hover: false });
+    aktiv = f.id;
+    map.setFeatureState({ source: 'kreise', id: aktiv }, { hover: true });
+    map.setFilter('hover', ['==', ['id'], aktiv]);
+    pop.setLngLat(e.lngLat).setHTML(inhalt(f.properties.NAME)).addTo(map);
+  };
+  map.on('mousemove', 'flaeche', e => { map.getCanvas().style.cursor = 'pointer'; zeigen(e); });
+  map.on('click', 'flaeche', zeigen);
+  map.on('mouseleave', 'flaeche', () => {
+    map.getCanvas().style.cursor = '';
+    if (aktiv !== null) map.setFeatureState({ source: 'kreise', id: aktiv }, { hover: false });
+    aktiv = null; map.setFilter('hover', ['==', ['id'], -1]); pop.remove();
+  });
+  await aktualisieren();
+  setInterval(aktualisieren, 5 * 60 * 1000);
+});
+}
+</script>
+</body>
+</html>
