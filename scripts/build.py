@@ -312,8 +312,10 @@ def main():
         m[0, :] = m[-1, :] = m[:, 0] = m[:, -1] = False  # auch am Bildrand ausblenden
         return distance_transform_edt(m)
 
-    w_d2 = np.clip(rand(inside) * px_km / 30.0, 0, 1)
-    w_d2c = np.clip(rand(cin) * px_km * CLOUD_DIV / 30.0, 0, 1)
+    from scipy.ndimage import gaussian_filter as _gf
+    # Treppenkanten des D2-Gebietsrands glätten, dann über 30 km einblenden
+    w_d2 = np.clip(_gf(np.clip(rand(inside) * px_km / 30.0, 0, 1), 12), 0, 1) * inside
+    w_d2c = np.clip(_gf(np.clip(rand(cin) * px_km * CLOUD_DIV / 30.0, 0, 1), 6), 0, 1) * cin
 
     # ICON-EU-Werte für Orte außerhalb des D2-Gebiets
     try:
