@@ -6,3 +6,4 @@ h5py
 pyproj
 pillow
 ephem
+contourpy

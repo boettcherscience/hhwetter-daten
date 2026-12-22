@@ -61,6 +61,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
   <label><input type="checkbox" id="e-druck" checked> Hoch/Tief</label>
+  <label><input type="checkbox" id="e-iso"> Isobaren</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
 </div>
 <div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
@@ -357,6 +358,24 @@ function wasserAuswahl() {
 // Hoch- und Tiefkerne (ICON-EU) mit Namen aus WordPress (Berliner Wetterkarte, von Hand eingetragen)
 let DNAMEN = null;
 const kmAbst = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r; return 6371 * Math.hypot(x, y); };
+// Isobaren (ICON-EU, alle 5 hPa), standardmäßig aus
+async function isoLaden(s) {
+  let fc = { type: 'FeatureCollection', features: [] };
+  if (s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu)) {
+    try { fc = await (await fetch('eu/' + s.eu + '_isobaren.json?v=' + ver)).json(); } catch (e) { /* noch keine Daten */ }
+  }
+  if (map.getSource('iso')) { map.getSource('iso').setData(fc); return; }
+  map.addSource('iso', { type: 'geojson', data: fc });
+  const vis = document.getElementById('e-iso').checked ? 'visible' : 'none';
+  const vor = map.getLayer('druck') ? 'druck' : undefined;
+  map.addLayer({ id: 'iso', type: 'line', source: 'iso', layout: { visibility: vis, 'line-join': 'round' },
+    paint: { 'line-color': ['case', ['==', ['%', ['get', 'hpa'], 20], 0], 'rgba(255,255,255,.95)', 'rgba(255,255,255,.7)'],
+      'line-width': ['case', ['==', ['get', 'hpa'], 1015], 1.8, 1.1] } }, vor);
+  map.addLayer({ id: 'iso-txt', type: 'symbol', source: 'iso',
+    layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['to-string', ['get', 'hpa']],
+      'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-keep-upright': true },
+    paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(20,30,45,.9)', 'text-halo-width': 1.4 } }, vor);
+}
 async function druckLaden(s) {
   if (DNAMEN === null) {
     DNAMEN = [];
@@ -439,6 +458,7 @@ function zeigen(i) {
   }
   windLaden(s);
   druckLaden(s);
+  isoLaden(s);
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
   wxLaden(s);
   const nx = meta.schritte[i + 1];
@@ -625,6 +645,9 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
+document.getElementById('e-iso').addEventListener('change', ev => {
+  for (const l of ['iso', 'iso-txt']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+});
 document.getElementById('e-druck').addEventListener('change', ev => {
   if (map.getLayer('druck')) map.setLayoutProperty('druck', 'visibility', ev.target.checked ? 'visible' : 'none');
 });
