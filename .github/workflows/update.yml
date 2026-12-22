@@ -63,6 +63,10 @@ jobs:
         continue-on-error: true
         run: python scripts/mond.py site/mond.json
 
+      - name: Wassertemperaturen
+        continue-on-error: true
+        run: python scripts/wasser.py site/wasser.json
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

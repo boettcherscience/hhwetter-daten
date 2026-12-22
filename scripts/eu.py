@@ -49,6 +49,33 @@ def neuester_lauf():
     return runs[-1]
 
 
+def druckkerne(p):
+    """Hoch-/Tiefkerne im Luftdruckfeld (hPa) auf dem EU-Gitter: lokale Extrema im Umkreis ~900 km,
+    die sich deutlich (>= 3 hPa) vom Mittel im Umkreis abheben. Rückgabe [{t, lat, lon, hpa}]."""
+    from scipy.ndimage import gaussian_filter, maximum_filter, minimum_filter, uniform_filter
+    GLON, GLAT = gitter()
+    st = 6                                            # ~17 km Raster
+    q = p[::st, ::st]
+    la, lo = GLAT[::st, ::st], GLON[::st, ::st]
+    gueltig = np.isfinite(q)
+    qf = gaussian_filter(np.where(gueltig, q, np.nanmean(q)), 2.0)
+    km = (LON1 - LON0) / WIDTH * st * 111.2 * math.cos(math.radians(50))
+    n = int(900 / km) | 1
+    umfeld = uniform_filter(qf, size=int(1400 / km) | 1, mode="nearest")
+    rand = int(150 / km)
+    innen = np.zeros_like(gueltig)
+    innen[rand:-rand, rand:-rand] = True
+    out = []
+    for typ, ext, cond in (("H", maximum_filter, lambda v, u: v >= 1013 and v - u >= 3),
+                           ("T", minimum_filter, lambda v, u: v <= 1012 and u - v >= 3)):
+        m = (qf == ext(qf, size=n, mode="nearest")) & gueltig & innen
+        for i, j in zip(*np.nonzero(m)):
+            v, u = float(qf[i, j]), float(umfeld[i, j])
+            if cond(v, u):
+                out.append({"t": typ, "lat": round(float(la[i, j]), 2), "lon": round(float(lo[i, j]), 2), "hpa": int(round(v))})
+    return out
+
+
 def main():
     from scipy.ndimage import distance_transform_edt, gaussian_filter
     from scipy.spatial import cKDTree
@@ -62,7 +89,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 3 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 4 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -173,6 +200,15 @@ def main():
         rgba[..., 3] = (rgba[..., 3] * w_eu).astype(np.uint8)
         B.save_png(rgba, f"eu/{key}_fog.png")
 
+        # Hoch- und Tiefkerne aus dem Luftdruck (PMSL)
+        try:
+            pm = f("PMSL", lead)
+            kerne = druckkerne(G(pm) / 100.0) if pm is not None else []
+        except Exception as e:  # noqa: BLE001
+            B.log("Druckkerne fehlgeschlagen:", e)
+            kerne = []
+        json.dump(kerne, open(os.path.join(OUT, f"{key}_druck.json"), "w"), separators=(",", ":"))
+
         # Sturmböen-Pfeile außerhalb des D2-Kerns (0,4°-Raster)
         pts = []
         if vmax is not None and u is not None and v is not None:
@@ -207,7 +243,7 @@ def main():
             os.remove(os.path.join(OUT, fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 3, "stunden": stunden,
+    json.dump({"lauf": run, "version": 4, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
