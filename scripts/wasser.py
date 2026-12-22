@@ -1,83 +1,111 @@
 #!/usr/bin/env python3
 """
-Wassertemperaturen für 10 feste Badeorte (Ebene „Wassertemperatur“ der Wetterkarte).
+Wassertemperaturen für die Ebene „Wassertemperatur“ der Wetterkarte (ganz Europa).
 
-Küste: Meeresoberflächentemperatur aus dem Open-Meteo-Marine-Modell (je Ort mehrere
-Meerespunkte, der erste mit Wert zählt).
-Seen: Schätzung aus der Lufttemperatur der letzten 3 Wochen (exponentiell gewichtetes
-Mittel, Zeitkonstante 10 Tage, nicht unter 1 °C) – auf der Karte als Schätzung markiert.
-Ergebnis: wasser.json  [{name, lat, lon, t, art, geschaetzt}]
+Punkte: scripts/wasser_punkte.json (aus gaz_bauen.py)
+  Küste: Meeresoberflächentemperatur aus dem Open-Meteo-Marine-Modell an einem Meerespunkt
+         etwa 10 km vor dem Küstenort.
+  Seen:  Schätzung aus der Lufttemperatur der letzten 3 Wochen (exponentiell gewichtet,
+         Zeitkonstante 10 Tage, nicht unter 1 °C).
+  Flüsse: wie Seen, aber Zeitkonstante 4 Tage (fließendes Wasser folgt der Luft schneller),
+         nicht unter 0,5 °C.
+Damit die freien Abrufgrenzen eingehalten werden, wird nur alle 8 Stunden neu abgerufen;
+dazwischen übernimmt das Skript die Werte der veröffentlichten Seite.
+Ergebnis: wasser.json {"stand": ISO-Zeit, "punkte": [{n, la, lo, t, a, g, r}]}
 """
+import datetime as dt
 import json
 import math
+import os
 import sys
+import time
 import urllib.request
 
-# Name, Anzeigepunkt (lat, lon), Meerespunkte für das Modell
-KUESTE = [
-    ("Sylt (Westerland)", 54.907, 8.303, [(54.91, 8.20), (54.91, 8.10)]),
-    ("St. Peter-Ording", 54.305, 8.620, [(54.30, 8.45), (54.30, 8.30)]),
-    ("Büsum", 54.128, 8.857, [(54.10, 8.65), (54.10, 8.45)]),
-    ("Cuxhaven", 53.861, 8.694, [(53.95, 8.50), (54.00, 8.30)]),
-    ("Laboe", 54.404, 10.224, [(54.47, 10.25), (54.55, 10.30)]),
-    ("Timmendorfer Strand", 53.995, 10.780, [(54.00, 10.85), (54.05, 10.90)]),
-    ("Travemünde", 53.962, 10.870, [(54.02, 10.95), (54.08, 11.00)]),
-]
-SEEN = [
-    ("Großensee", 53.6205, 10.3445),
-    ("Ratzeburger See", 53.720, 10.770),
-    ("Großer Plöner See", 54.150, 10.430),
-]
+HERE = os.path.dirname(os.path.abspath(__file__))
+LIVE = "https://boettcherscience.github.io/hhwetter-daten/wasser.json"
+ALTER_H = 8
 
 
-def hole(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "hhwetter-daten (boettcher.science)"})
-    with urllib.request.urlopen(req, timeout=40) as r:
-        return json.loads(r.read().decode("utf-8"))
+def hole(url, versuche=3):
+    for i in range(versuche):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "hhwetter-daten (boettcher.science)"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            if i == versuche - 1:
+                raise
+            print("Abruf wiederholen:", e)
+            time.sleep(5 * (i + 1))
 
 
 def als_liste(j):
     return j if isinstance(j, list) else [j]
 
 
+def schaetzung(tage, tau, minimum):
+    tage = [x for x in tage if x is not None]
+    if len(tage) < 7:
+        return None
+    s = g = 0.0
+    for k, t in enumerate(reversed(tage)):           # jüngster Tag zuerst
+        w = math.exp(-k / tau)
+        s += w * t
+        g += w
+    return max(minimum, s / g)
+
+
 def main(ziel):
+    jetzt = dt.datetime.now(dt.timezone.utc)
+    try:
+        alt = hole(LIVE, 1)
+        if isinstance(alt, dict) and alt.get("punkte"):
+            st = dt.datetime.fromisoformat(alt["stand"])
+            if (jetzt - st).total_seconds() < ALTER_H * 3600:
+                json.dump(alt, open(ziel, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+                print("Wassertemperaturen übernommen (Stand %s):" % alt["stand"], len(alt["punkte"]))
+                return
+    except Exception as e:  # noqa: BLE001
+        print("Alte Wassertemperaturen nicht lesbar:", e)
+
+    punkte = json.load(open(os.path.join(HERE, "wasser_punkte.json"), encoding="utf-8"))
     out = []
-    # Küste: alle Meerespunkte in einer Anfrage
-    pkt = [(i, la, lo) for i, (_, _, _, m) in enumerate(KUESTE) for (la, lo) in m]
-    url = ("https://marine-api.open-meteo.com/v1/marine?latitude=" + ",".join(f"{la:.3f}" for _, la, _ in pkt)
-           + "&longitude=" + ",".join(f"{lo:.3f}" for _, _, lo in pkt) + "&current=sea_surface_temperature&timezone=UTC")
-    werte = {}
-    try:
-        for (i, _, _), r in zip(pkt, als_liste(hole(url))):
-            t = (r.get("current") or {}).get("sea_surface_temperature")
-            if t is not None and i not in werte:
-                werte[i] = float(t)
-    except Exception as e:  # noqa: BLE001
-        print("Marine-Abruf fehlgeschlagen:", e)
-    for i, (name, la, lo, _) in enumerate(KUESTE):
-        if i in werte:
-            out.append({"name": name, "lat": la, "lon": lo, "t": round(werte[i], 1), "art": "meer", "geschaetzt": False})
+    meer = [p for p in punkte if p["a"] == "meer"]
+    for i in range(0, len(meer), 150):
+        teil = meer[i:i + 150]
+        url = ("https://marine-api.open-meteo.com/v1/marine?latitude=" + ",".join("%.3f" % p["p"][0] for p in teil)
+               + "&longitude=" + ",".join("%.3f" % p["p"][1] for p in teil) + "&current=sea_surface_temperature&timezone=UTC")
+        try:
+            for p, r in zip(teil, als_liste(hole(url))):
+                t = (r.get("current") or {}).get("sea_surface_temperature")
+                if t is not None:
+                    out.append({"n": p["n"], "la": p["la"], "lo": p["lo"], "t": round(float(t), 1), "a": "meer", "g": 0, "r": p["r"]})
+        except Exception as e:  # noqa: BLE001
+            print("Marine-Abruf fehlgeschlagen:", e)
+        time.sleep(1)
 
-    # Seen: Lufttemperatur der letzten 21 Tage
-    url = ("https://api.open-meteo.com/v1/forecast?latitude=" + ",".join(f"{la:.4f}" for _, la, _ in SEEN)
-           + "&longitude=" + ",".join(f"{lo:.4f}" for _, _, lo in SEEN)
-           + "&daily=temperature_2m_mean&past_days=21&forecast_days=1&timezone=Europe%2FBerlin")
-    try:
-        for (name, la, lo), r in zip(SEEN, als_liste(hole(url))):
-            tage = [x for x in (r.get("daily") or {}).get("temperature_2m_mean", []) if x is not None]
-            if len(tage) < 7:
-                continue
-            tau, s, g = 10.0, 0.0, 0.0
-            for k, t in enumerate(reversed(tage)):        # jüngster Tag zuerst
-                w = math.exp(-k / tau)
-                s += w * t
-                g += w
-            out.append({"name": name, "lat": la, "lon": lo, "t": round(max(1.0, s / g), 0), "art": "see", "geschaetzt": True})
-    except Exception as e:  # noqa: BLE001
-        print("See-Abruf fehlgeschlagen:", e)
+    binnen = [p for p in punkte if p["a"] in ("see", "fluss")]
+    for i in range(0, len(binnen), 100):
+        teil = binnen[i:i + 100]
+        url = ("https://api.open-meteo.com/v1/forecast?latitude=" + ",".join("%.4f" % p["la"] for p in teil)
+               + "&longitude=" + ",".join("%.4f" % p["lo"] for p in teil)
+               + "&daily=temperature_2m_mean&past_days=21&forecast_days=1&timezone=UTC")
+        try:
+            for p, r in zip(teil, als_liste(hole(url))):
+                tage = (r.get("daily") or {}).get("temperature_2m_mean", [])
+                t = schaetzung(tage, 10.0, 1.0) if p["a"] == "see" else schaetzung(tage, 4.0, 0.5)
+                if t is not None:
+                    out.append({"n": p["n"], "la": p["la"], "lo": p["lo"], "t": round(t, 0), "a": p["a"], "g": 1, "r": p["r"]})
+        except Exception as e:  # noqa: BLE001
+            print("Binnengewässer-Abruf fehlgeschlagen:", e)
+        time.sleep(1)
 
-    json.dump(out, open(ziel, "w", encoding="utf-8"), ensure_ascii=False)
-    print("Wassertemperaturen:", len(out), "Orte")
+    if not out:
+        print("Keine Wassertemperaturen erhalten")
+        return
+    json.dump({"stand": jetzt.isoformat(timespec="seconds"), "punkte": out}, open(ziel, "w", encoding="utf-8"),
+              ensure_ascii=False, separators=(",", ":"))
+    print("Wassertemperaturen:", len(out), "Punkte", {a: sum(p["a"] == a for p in out) for a in ("meer", "see", "fluss")})
 
 
 if __name__ == "__main__":

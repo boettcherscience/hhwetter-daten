@@ -90,7 +90,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 6 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 7 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -201,6 +201,24 @@ def main():
         rgba[..., 3] = (np.where(c < 0.05, 0, np.clip(30 + c ** 0.8 * 205, 0, 235)) * w_eu).astype(np.uint8)
         B.save_png(rgba, f"eu/{key}_clouds.png")
 
+        # Wetterraster für weitere Orte (wie wx_<n>.png in build.py), jede 2. Zeile/Spalte
+        try:
+            sl = (slice(None, None, 2), slice(None, None, 2))
+            tt = np.nan_to_num(T2[sl], nan=-99.0)
+            r2 = rate[sl]
+            tt = np.where((r2 >= B.STARK) & (tt > 0), np.maximum(tt - 1.0, 0.0), tt)
+            cc = np.nan_to_num(G(cl)[sl], nan=0.0)
+            zc = np.where(cc < 10, 0, np.where(cc < 40, 1, np.where(cc < 80, 2, 3)))
+            zc = np.where(r2 >= B.STUFEN[0], 5 + typ[sl].astype(int), zc)
+            zc = np.where(np.isin(w[sl], [45, 48]), 4, zc)
+            wx = np.zeros(tt.shape + (4,), dtype=np.uint8)
+            wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
+            wx[..., 1] = zc.astype(np.uint8)
+            wx[..., 3] = np.where(tt > -98, 255, 0).astype(np.uint8)
+            B.save_png(wx, f"eu/{key}_wx.png")
+        except Exception as e:  # noqa: BLE001
+            B.log("EU-Wetterraster fehlgeschlagen:", repr(e))
+
 
         fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)
         e = np.clip((fogf - 0.25) / 0.35, 0.0, 1.0)
@@ -264,7 +282,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 6, "stunden": stunden,
+    json.dump({"lauf": run, "version": 7, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

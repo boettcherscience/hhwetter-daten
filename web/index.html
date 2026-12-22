@@ -148,36 +148,112 @@ function legende(m) {
 }
 
 // mindestens 10 Orte im Ausschnitt: fehlende auf niedrigen Zoomstufen ergänzen
+// Mindestens 15 Orte je Ausschnitt: zuerst die eigenen Orte (mit genauen Werten), dann Orte aus dem
+// Ortsverzeichnis (GeoNames, größere zuerst). Deren Wetter stammt aus dem Wetterraster des Zeitschritts.
+const MIN_ORTE = 15;
+let GAZ0 = null, GAZWAHL = [];
+const GAZK = { l1: new Map(), l2: new Map() };
+const WX = { d2: null, eu: null };
+const merc = la => Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360));
+function wxWert(lat, lon) {
+  for (const k of ['d2', 'eu']) {
+    const r = WX[k]; if (!r) continue;
+    const [lo0, la1, lo1, la0] = r.box;
+    if (lon < lo0 || lon > lo1 || lat < la0 || lat > la1) continue;
+    const x = Math.min(r.w - 1, Math.floor((lon - lo0) / (lo1 - lo0) * r.w));
+    const y = Math.min(r.h - 1, Math.floor((merc(la1) - merc(lat)) / (merc(la1) - merc(la0)) * r.h));
+    const o = (y * r.w + x) * 4;
+    if (r.d[o + 3] < 128) continue;
+    return { t: r.d[o] / 2 - 50, z: (meta.zustaende || [])[r.d[o + 1]] || '' };
+  }
+  return null;
+}
+async function wxLaden(s) {
+  const bild = async (url, bnds) => {
+    try {
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.src = url; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+      return { w: im.width, h: im.height, d: x.getImageData(0, 0, im.width, im.height).data,
+               box: [bnds[0][0], bnds[0][1], bnds[1][0], bnds[2][1]] };
+    } catch (e) { return null; }
+  };
+  const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
+  const [d2, eu] = await Promise.all([bild('wx_' + s.n + '.png?v=' + ver, meta.bounds),
+    euOk ? bild('eu/' + s.eu + '_wx.png?v=' + ver, meta.eu.bounds) : null]);
+  if (meta.schritte[idx] !== s) return;
+  WX.d2 = d2; WX.eu = eu;
+  orteMinimum(true);
+}
+async function gazKacheln() {
+  if (GAZ0 === null) { GAZ0 = []; try { GAZ0 = await (await fetch('orte/l0.json')).json(); } catch (e) { GAZ0 = []; } }
+  const z = map.getZoom(), b = map.getBounds(), lade = [];
+  for (const [lvl, gr, zmin] of [['l1', 2, 6.5], ['l2', 0.5, 8.5]]) {
+    if (z < zmin) continue;
+    for (let la = Math.floor(b.getSouth() / gr) * gr; la < b.getNorth(); la += gr)
+      for (let lo = Math.floor(b.getWest() / gr) * gr; lo < b.getEast(); lo += gr) {
+        const k = la + '_' + lo;
+        if (GAZK[lvl].has(k)) continue;
+        GAZK[lvl].set(k, []);
+        lade.push(fetch('orte/' + lvl + '/' + k + '.json').then(r => r.ok ? r.json() : []).then(d => GAZK[lvl].set(k, d)).catch(() => {}));
+      }
+  }
+  if (lade.length) { await Promise.all(lade); orteMinimum(true); }
+}
 const EXTRA = new Set();
 const STUFE_MINZOOM = { 1: 4.5, 2: 7, 3: 8.3, 4: 9 };
-function orteMinimum() {
-  if (!orte.length) return;
+function orteMinimum(erzwingen) {
+  if (!orte.length || !meta) return;
   const z = map.getZoom(), b = map.getBounds(), W = map.getCanvas().clientWidth || 800;
-  const abst = Math.max(70, Math.min(120, W / 9));
+  const abst = Math.max(55, Math.min(100, W / 12));
   const stufeVon = o => o.gruppe === 'hamburg' ? 4 : o.prio;
   const sicht = orte.filter(o => b.contains([o.lon, o.lat]));
   const aktiv = sicht.filter(o => z >= STUFE_MINZOOM[stufeVon(o)]);
   const neu = new Set();
-  if (aktiv.length < 10) {
-    const gew = aktiv.map(o => map.project([o.lon, o.lat]));
+  const gew = aktiv.map(o => map.project([o.lon, o.lat]));
+  if (aktiv.length < MIN_ORTE) {
     const kand = sicht.filter(o => z < STUFE_MINZOOM[stufeVon(o)]).sort((a, c) => (a.prio || 9) - (c.prio || 9));
     for (const o of kand) {
-      if (aktiv.length + neu.size >= 10) break;
+      if (aktiv.length + neu.size >= MIN_ORTE) break;
       const p = map.project([o.lon, o.lat]);
       if (gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst)) { neu.add(o.name); gew.push(p); }
     }
   }
-  const gleich = neu.size === EXTRA.size && [...neu].every(n => EXTRA.has(n));
-  if (!gleich) { EXTRA.clear(); neu.forEach(n => EXTRA.add(n)); if (map.getSource('orte')) map.getSource('orte').setData(orteDaten()); }
+  // Ortsverzeichnis
+  const gaz = [];
+  if (aktiv.length + neu.size < MIN_ORTE && GAZ0) {
+    const kand = [...GAZ0];
+    for (const lvl of ['l1', 'l2']) for (const v of GAZK[lvl].values()) for (const o of v) kand.push(o);
+    const imBild = kand.filter(o => b.contains([o[2], o[1]])).sort((x, y) => y[3] - x[3]);
+    const eigene = orte.map(o => [o.lat, o.lon]);
+    for (const o of imBild) {
+      if (aktiv.length + neu.size + gaz.length >= MIN_ORTE) break;
+      if (eigene.some(e => Math.abs(e[0] - o[1]) < 0.03 && Math.abs(e[1] - o[2]) < 0.045)) continue;   // schon als eigener Ort da
+      const p = map.project([o[2], o[1]]);
+      if (!gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst)) continue;
+      const w = wxWert(o[1], o[2]);
+      if (!w) continue;
+      gew.push(p); gaz.push({ name: o[0], lat: o[1], lon: o[2], t: w.t, z: w.z });
+    }
+  }
+  const gleich = neu.size === EXTRA.size && [...neu].every(n => EXTRA.has(n)) &&
+    gaz.length === GAZWAHL.length && gaz.every((g, i) => g.name === GAZWAHL[i].name && g.t === GAZWAHL[i].t && g.z === GAZWAHL[i].z);
+  if (!gleich || erzwingen) {
+    EXTRA.clear(); neu.forEach(n => EXTRA.add(n)); GAZWAHL = gaz;
+    if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
+  }
 }
 function orteDaten() {
-  return { type: 'FeatureCollection', features: orte.map(o => {
+  const f = orte.map(o => {
     const t = o.temp[idx], z = o.zustand[idx], sn = o.schnee ? o.schnee[idx] : 0;
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
       properties: { name: o.name, z: z || '', t: (t == null ? '' : Math.round(t) + '°'), tc: t == null ? '#fff' : tfarbe(t),
         s: sn > 0 ? sn : 0, sc: sn > 0 ? ' ' + sn + ' cm' : '',
         stufe: o.gruppe === 'hamburg' ? 4 : o.prio, extra: EXTRA.has(o.name) ? 1 : 0 } };
-  }) };
+  });
+  for (const g of GAZWAHL) f.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [g.lon, g.lat] },
+    properties: { name: g.name, z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), s: 0, sc: '', stufe: 9, extra: 1, gaz: 1 } });
+  return { type: 'FeatureCollection', features: f };
 }
 
 function jetztUhr() {
@@ -230,24 +306,53 @@ function kreisBild() {   // blauer Kreis für Wassertemperaturen
   x.fillStyle = '#1565c0'; x.beginPath(); x.arc(32, 32, 27, 0, 2 * Math.PI); x.fill();
   return x.getImageData(0, 0, 64, 64);
 }
+// Wassertemperaturen: viele Punkte in ganz Europa; im Ausschnitt werden 10 gezeigt –
+// abwechselnd Küste, Seen und Flüsse, bekanntere zuerst, mit Mindestabstand
+let WASSER = [];
 async function wasserLaden() {
-  let d = [];
-  try { d = await (await fetch('wasser.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { return; }
-  const fc = { type: 'FeatureCollection', features: d.map(w => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [w.lon, w.lat] },
-    properties: { t: Math.round(w.t) + '°', name: w.name + (w.geschaetzt ? ' (geschätzt)' : '') } })) };
-  if (map.getSource('wasser')) { map.getSource('wasser').setData(fc); return; }
+  try {
+    const d = await (await fetch('wasser.json?v=' + ver, { cache: 'no-store' })).json();
+    WASSER = (Array.isArray(d) ? d.map(w => ({ n: w.name, la: w.lat, lo: w.lon, t: w.t, a: w.art, g: w.geschaetzt ? 1 : 0, r: 1 })) : d.punkte) || [];
+  } catch (e) { return; }
   if (!map.hasImage('kreis')) map.addImage('kreis', kreisBild(), { pixelRatio: 2 });
-  map.addSource('wasser', { type: 'geojson', data: fc });
-  const vis = document.getElementById('e-wasser').checked ? 'visible' : 'none';
-  map.addLayer({ id: 'wasser', type: 'symbol', source: 'wasser',
-    layout: { visibility: vis, 'icon-image': 'kreis', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
-      'text-field': ['get', 't'], 'text-font': ['Noto Sans Bold'], 'text-size': 12.5,
-      'text-allow-overlap': true, 'text-ignore-placement': true },
-    paint: { 'text-color': '#fff' } });
-  map.addLayer({ id: 'wasser-name', type: 'symbol', source: 'wasser',
-    layout: { visibility: vis, 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 11.5,
-      'text-anchor': 'left', 'text-offset': [1.5, 0], 'text-allow-overlap': true, 'text-ignore-placement': true },
-    paint: { 'text-color': '#cfe8ff', 'text-halo-color': 'rgba(10,25,45,.95)', 'text-halo-width': 1.6 } });
+  if (!map.getSource('wasser')) {
+    map.addSource('wasser', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    const vis = document.getElementById('e-wasser').checked ? 'visible' : 'none';
+    map.addLayer({ id: 'wasser', type: 'symbol', source: 'wasser',
+      layout: { visibility: vis, 'icon-image': 'kreis', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        'text-field': ['get', 't'], 'text-font': ['Noto Sans Bold'], 'text-size': 12.5,
+        'text-allow-overlap': true, 'text-ignore-placement': true },
+      paint: { 'text-color': '#fff' } });
+    map.addLayer({ id: 'wasser-name', type: 'symbol', source: 'wasser',
+      layout: { visibility: vis, 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 11.5,
+        'text-anchor': 'left', 'text-offset': [1.5, 0], 'text-allow-overlap': true, 'text-ignore-placement': true },
+      paint: { 'text-color': '#cfe8ff', 'text-halo-color': 'rgba(10,25,45,.95)', 'text-halo-width': 1.6 } });
+  }
+  wasserAuswahl();
+}
+function wasserAuswahl() {
+  if (!map.getSource('wasser') || !WASSER.length) return;
+  const b = map.getBounds(), W = map.getCanvas().clientWidth || 800, abst = Math.max(60, Math.min(110, W / 10));
+  const sicht = WASSER.filter(w => b.contains([w.lo, w.la]));
+  const nachArt = { meer: [], see: [], fluss: [] };
+  for (const w of sicht) (nachArt[w.a] || nachArt.see).push(w);
+  for (const k in nachArt) nachArt[k].sort((x, y) => (x.r - y.r) || (y.ew || 0) - (x.ew || 0));
+  const gew = [], wahl = [];
+  let runde = true;
+  while (wahl.length < 10 && runde) {             // reihum je Art den nächsten passenden Punkt nehmen
+    runde = false;
+    for (const k of ['meer', 'see', 'fluss']) {
+      const l = nachArt[k];
+      while (l.length) {
+        const w = l.shift(), p = map.project([w.lo, w.la]);
+        if (gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst)) { gew.push(p); wahl.push(w); runde = true; break; }
+      }
+      if (wahl.length >= 10) break;
+    }
+  }
+  map.getSource('wasser').setData({ type: 'FeatureCollection', features: wahl.map(w => ({ type: 'Feature',
+    geometry: { type: 'Point', coordinates: [w.lo, w.la] },
+    properties: { t: Math.round(w.t) + '°', name: w.n + (w.g ? ' (geschätzt)' : '') } })) });
 }
 // Hoch- und Tiefkerne (ICON-EU) mit Namen aus WordPress (Berliner Wetterkarte, von Hand eingetragen)
 let DNAMEN = null;
@@ -335,6 +440,7 @@ function zeigen(i) {
   windLaden(s);
   druckLaden(s);
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
+  wxLaden(s);
   const nx = meta.schritte[i + 1];
   if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + '.png?v=' + ver; }
   if (nx && nx.hh) { const im = new Image(); im.src = 'precip_hh_' + nx.n + '.png?v=' + ver; }
@@ -467,7 +573,7 @@ async function laden() {
   legende(meta);
   marken();
   leiste();
-  orteMinimum();
+  orteMinimum(); gazKacheln();
   wasserLaden();
   if (!map.getSource('orte')) {
     map.addSource('orte', { type: 'geojson', data: orteDaten() });
@@ -536,7 +642,7 @@ document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const z = Math.round(map.getZoom()); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
-map.on('moveend', () => { orteMinimum(); if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
+map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());
 map.on('load', () => { if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }

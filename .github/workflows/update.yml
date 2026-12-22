@@ -57,7 +57,7 @@ jobs:
       - name: Kartenseite dazulegen
         run: |
           mkdir -p site
-          cp web/* site/
+          cp -r web/* site/
           rm -rf site/eu/roh
 
       - name: Mondphase und Mondzeiten

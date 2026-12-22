@@ -744,6 +744,25 @@ def main():
             sh = float(hsnow[k]) * 100.0 if hsnow is not None and np.isfinite(hsnow[k]) else None   # m -> cm
             o["schnee"].append(int(round(sh)) if sh is not None and sh >= 0.5 else 0)
 
+        # Wetterraster für weitere Orte (Ortsverzeichnis der Karte): jede 4. Bildzeile/-spalte,
+        # R = (Temperatur + 50) * 2, G = Zustand (Index in ZUSTAENDE), A = 255 im ICON-D2-Gebiet
+        try:
+            sl = (slice(None, None, 4), slice(None, None, 4))
+            k4 = idx[sl]
+            tt = np.nan_to_num(t2m[k4], nan=-99.0)
+            rr4 = rate[sl]
+            tt = np.where((rr4 >= STARK) & (tt > 0), np.maximum(tt - 1.0, 0.0), tt)
+            cc = np.nan_to_num(clct[k4], nan=0.0)
+            zc = np.where(cc < 10, 0, np.where(cc < 40, 1, np.where(cc < 80, 2, 3)))
+            zc = np.where(rr4 >= STUFEN[0], 5 + typ[sl].astype(int), zc)
+            zc = np.where(np.nan_to_num(fogf[k4], nan=0.0) >= 0.5, 4, zc)
+            wx = np.zeros(k4.shape + (4,), dtype=np.uint8)
+            wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
+            wx[..., 1] = zc.astype(np.uint8)
+            wx[..., 3] = np.where(inside[sl] & (tt > -98), 255, 0).astype(np.uint8)
+            save_png(wx, f"wx_{n}.png")
+        except Exception as e:  # noqa: BLE001
+            log("Wetterraster fehlgeschlagen:", repr(e))
         schritte.append({"hh": hh_ok, "n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))
 
@@ -828,6 +847,7 @@ def main():
         "hh_bounds": HH_BOUNDS,
         "stufen_mm_h": STUFEN,
         "stufen_namen": STUFEN_NAMEN,
+        "zustaende": ["wolkenlos", "heiter", "wolkig", "bedeckt", "Nebel"] + [WORT[t] for t in TYPEN],
         "palette": PALETTE,
         "pruefung": {"bias_K": bias, "mae_K": mae, "stationen": pruef},
         "eu": json.load(open(os.path.join(OUT, "eu", "meta.json"), encoding="utf-8")) if os.path.exists(os.path.join(OUT, "eu", "meta.json")) else None,
