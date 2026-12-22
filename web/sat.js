@@ -1,3 +1,25 @@
+vec2 tief(vec2 p, float c, float kv) {
+  if (c < 0.01) return vec2(0.0);
+  float konvektiv = clamp(kv * 1.4, 0.0, 1.0);
+  float n = fbm(p, 2, 17, 0.55, vec2(1.0));
+  // Schichtwolken/Stratocumulus: geschlossene Zellen (~15 km) als Textur
+  float sc = n + 0.28 * (1.0 - zellen(p, 4) * 1.3);
+  float v = sc;
+  if (konvektiv > 0.01) {
+    // Quellwolken: verschieden große Zellen, in Gruppen gehäuft, mit Blumenkohlrand
+    float m = fbm(p, 3, 5, 0.6, vec2(1.0));
+    float c6 = 1.0 - zellen(p, 6) * 1.45, c7 = 1.0 - zellen(p, 7) * 1.45, c5 = 1.0 - zellen(p, 5) * 1.3;
+    float det = fbm(p, 8, 17, 0.58, vec2(1.0));
+    float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.3 * det - 0.1;
+    float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.25 * det;                 // Gewitter: große Türme
+    v = mix(sc, mix(cu, cb, smoothstep(0.6, 1.0, kv)), konvektiv);
+  }
+  float t = schwelle(c);
+  float e = mix(0.09, 0.04, konvektiv);
+  float dens = smoothstep(t - e, t + e, v);
+  float relief = dens * (0.3 + 0.7 * clamp((v - t) * 1.8, 0.0, 1.0)) * mix(0.45, 2.4, konvektiv);
+  return vec2(dens, relief);
+}
 // Simulierte Satellitenansicht (WebGL-Kartenebene für MapLibre)
 // Grundlage: DWD-Modelldaten (ICON-D2 im Mitteleuropa-Ausschnitt, sonst ICON-EU) als Datentextur:
 //   obere Hälfte R/G/B = Bedeckung tiefer / mittelhoher / hoher Wolken, untere Hälfte R = Konvektion.
@@ -125,7 +147,8 @@ void main() {
   // mittelhohe Wolken: Schäfchenwolken / Schichtwolken
   float am = 0.0;
   if (mi > 0.01) {
-    float v = 0.55 * fbm(v_p, 3, 17, 0.55, vec2(1.0)) + 0.45 * (1.0 - zellen(v_p, 8) * 1.5);
+    vec2 qm = mat2(0.8, -0.6, 0.6, 0.8) * v_p;
+    float v = 0.6 * fbm(qm, 3, 17, 0.55, vec2(0.55, 1.4)) + 0.4 * (1.0 - zellen(v_p, 8) * 1.5);
     am = smoothstep(schwelle(mi) - 0.12, schwelle(mi) + 0.12, v) * 0.85;
   }
   // hohe Wolken: Federwolken, in Windrichtung gestreckt
@@ -141,7 +164,7 @@ void main() {
   vec3 nrm = normalize(vec3(-g * 0.9, 1.0));
   vec3 sd = normalize(sonne);
   float lam = clamp(dot(nrm, sd), 0.0, 1.0);
-  float licht = mix(0.80, 1.05, lam) * mix(1.0, 0.92, abend);
+  float licht = clamp(0.96 + 0.9 * (lam - max(sd.z, 0.0)), 0.62, 1.08) * mix(1.0, 0.93, abend);
   vec3 weiss = mix(vec3(0.97, 0.975, 0.985), vec3(1.0, 0.82, 0.62), abend * 0.65);
   vec3 cLo = min(weiss * licht * (0.93 + 0.07 * clamp(L.y, 0.0, 1.0)), vec3(1.0));
   vec3 cMi = weiss * mix(0.88, 0.99, lam);
