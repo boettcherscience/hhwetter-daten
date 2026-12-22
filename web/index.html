@@ -73,7 +73,6 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <div id="zoom"><div class="k"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div></div>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="sat.js?v=2"></script>
 <script>
 {
 const OFM = 'https://tiles.openfreemap.org';
@@ -145,8 +144,7 @@ function legende(m) {
     '<div class="s">gering … sintflutartig (' + m.stufen_mm_h[0] + ' bis über ' + m.stufen_mm_h[m.stufen_mm_h.length - 1] + ' mm/h)</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd60a"></i></div>' +
     '<div class="z"><span class="n">Böen 75–100</span><b style="color:#e3121b">➤</b> <span class="n" style="width:auto">über 100 km/h</span><b style="color:#8a1fd6">➤</b></div>' +
-    '<div class="z"><span class="n">Wolken</span><i style="background:#cdcdd0;opacity:.45"></i><i style="background:#bdbdc0;opacity:.75"></i><i style="background:#aaaaad"></i></div>' +
-    '<div class="z" style="font-size:10px;color:#556;line-height:1.25;margin-top:3px">Wolkenbild: simulierte Satellitenansicht<br>aus DWD-Modelldaten (keine Messung)</div>';
+    '<div class="z"><span class="n">Wolken</span><i style="background:#cdcdd0;opacity:.45"></i><i style="background:#bdbdc0;opacity:.75"></i><i style="background:#aaaaad"></i></div>';
 }
 
 // mindestens 10 Orte im Ausschnitt: fehlende auf niedrigen Zoomstufen ergänzen
@@ -298,31 +296,6 @@ function himmel() {
     layout: { 'icon-image': ['get', 'bild'], 'icon-size': 0.75, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
     paint: { 'icon-opacity': 0.9 } }, unter);
 }
-// Simulierte Satellitenansicht ersetzt das Wolkenbild; ohne WebGL oder Daten bleibt das alte Bild
-let sat = null, satAn = false;
-function wolkenRaster(sichtbar) {
-  for (const l of ['clouds', 'eu-clouds']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', sichtbar ? 'visible' : 'none');
-}
-function satZeigen(s) {
-  const an = document.getElementById('e-clouds').checked;
-  if (!sat && window.SatSchicht) {
-    try {
-      sat = SatSchicht(map);
-      const vor = ['eu-fog', 'fog', 'eu-precip', 'precip', 'b6'].find(l => map.getLayer(l));
-      map.addLayer(sat.layer, vor);
-    } catch (e) { console.warn(e); sat = null; }
-  }
-  if (!sat) return;
-  const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
-  const t = idx > 0 ? new Date(s.zeit) : new Date();
-  sat.setze('sat_' + s.n + '.png?v=' + ver, meta.bounds, euOk ? 'eu/' + s.eu + '_sat.png' : null, meta.eu && meta.eu.bounds, t).then(ok => {
-    satAn = !!ok;
-    if (map.getLayer('sat')) map.setLayoutProperty('sat', 'visibility', an && satAn ? 'visible' : 'none');
-    wolkenRaster(an && !satAn);
-  });
-  const nx = meta.schritte[idx + 1];
-  if (nx) sat.vorladen('sat_' + nx.n + '.png?v=' + ver);
-}
 function zeigen(i) {
   idx = i;
   document.querySelectorAll('#spur .p').forEach((b, j) => { b.classList.toggle('an', j <= i); b.classList.toggle('akt', j === i); b.setAttribute('aria-pressed', j === i); });
@@ -342,11 +315,10 @@ function zeigen(i) {
             paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
         }
       }
-      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked && !(e === 'clouds' && satAn) ? 'visible' : 'none');
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked ? 'visible' : 'none');
     }
   }
   if (map.hasImage('sonne')) himmel();
-  satZeigen(s);
   // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
   if (meta.hh_bounds) {
     const id = 'precip-hh', url = 'precip_hh_' + s.n + '.png?v=' + ver, src = map.getSource(id);
@@ -543,8 +515,7 @@ document.getElementById('leg-kopf').onclick = () => document.getElementById('leg
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
 for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
-      id === 'clouds' ? (satAn ? ['sat'] : ['clouds', 'eu-clouds']) : [id, 'eu-' + id];
+    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
