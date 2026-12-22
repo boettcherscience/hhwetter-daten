@@ -105,8 +105,8 @@ vec2 tief(vec2 p, float c, float kv) {
     float z6 = zellen(p, 6), z7 = zellen(p, 7), z5 = zellen(p, 5);
     float c6 = 1.0 - z6 * z6 * 2.2, c7 = 1.0 - z7 * z7 * 2.2, c5 = 1.0 - z5 * z5 * 1.9;
     float det = fbm(p, 8, 17, 0.58, vec2(1.0));
-    float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.25 * det - 0.32;
-    float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.2 * det - 0.15;                 // Gewitter: große Türme
+    float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.25 * det - 0.48;
+    float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.2 * det - 0.35;                 // Gewitter: große Türme
     v = mix(sc, mix(cu, cb, smoothstep(0.6, 1.0, kv)), konvektiv);
     vr = v - konvektiv * mix(0.25, 0.2, smoothstep(0.6, 1.0, kv)) * det;   // Relief ohne Feinstruktur: ruhigere Schattierung
   }
@@ -155,7 +155,7 @@ void main() {
   vec3 nrm = normalize(vec3(-g, 1.0));
   vec3 sd = normalize(sonne);
   float lam = clamp(dot(nrm, sd), 0.0, 1.0);
-  float licht = clamp(0.96 + 0.9 * (lam - max(sd.z, 0.0)), 0.62, 1.08) * mix(1.0, 0.93, abend);
+  float licht = clamp(0.97 + 0.7 * (lam - max(sd.z, 0.0)), 0.76, 1.08) * mix(1.0, 0.93, abend);
   vec3 weiss = mix(vec3(0.97, 0.975, 0.985), vec3(1.0, 0.82, 0.62), abend * 0.65);
   vec3 cLo = min(weiss * licht * (0.93 + 0.07 * clamp(L.y, 0.0, 1.0)), vec3(1.0));
   vec3 cMi = weiss * mix(0.88, 0.99, lam);
