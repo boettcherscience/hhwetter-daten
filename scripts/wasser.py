@@ -26,11 +26,15 @@ LIVE = "https://boettcherscience.github.io/hhwetter-daten/wasser.json"
 ALTER_H = 8
 
 
-def hole(url, versuche=3):
+START = time.time()
+BUDGET = 240          # Sekunden für alle Abrufe
+
+
+def hole(url, versuche=2):
     for i in range(versuche):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "hhwetter-daten (boettcher.science)"})
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=40) as r:
                 return json.loads(r.read().decode("utf-8"))
         except Exception as e:  # noqa: BLE001
             if i == versuche - 1:
@@ -70,22 +74,10 @@ def main(ziel):
 
     punkte = json.load(open(os.path.join(HERE, "wasser_punkte.json"), encoding="utf-8"))
     out = []
-    meer = [p for p in punkte if p["a"] == "meer"]
-    for i in range(0, len(meer), 150):
-        teil = meer[i:i + 150]
-        url = ("https://marine-api.open-meteo.com/v1/marine?latitude=" + ",".join("%.3f" % p["p"][0] for p in teil)
-               + "&longitude=" + ",".join("%.3f" % p["p"][1] for p in teil) + "&current=sea_surface_temperature&timezone=UTC")
-        try:
-            for p, r in zip(teil, als_liste(hole(url))):
-                t = (r.get("current") or {}).get("sea_surface_temperature")
-                if t is not None:
-                    out.append({"n": p["n"], "la": p["la"], "lo": p["lo"], "t": round(float(t), 1), "a": "meer", "g": 0, "r": p["r"]})
-        except Exception as e:  # noqa: BLE001
-            print("Marine-Abruf fehlgeschlagen:", e)
-        time.sleep(1)
-
     binnen = [p for p in punkte if p["a"] in ("see", "fluss")]
     for i in range(0, len(binnen), 100):
+        if time.time() - START > BUDGET:
+            print('Zeitbudget erschöpft (Binnen)'); break
         teil = binnen[i:i + 100]
         url = ("https://api.open-meteo.com/v1/forecast?latitude=" + ",".join("%.4f" % p["la"] for p in teil)
                + "&longitude=" + ",".join("%.4f" % p["lo"] for p in teil)
@@ -98,6 +90,22 @@ def main(ziel):
                     out.append({"n": p["n"], "la": p["la"], "lo": p["lo"], "t": round(t, 0), "a": p["a"], "g": 1, "r": p["r"]})
         except Exception as e:  # noqa: BLE001
             print("Binnengewässer-Abruf fehlgeschlagen:", e)
+        time.sleep(1)
+
+    meer = sorted([p for p in punkte if p["a"] == "meer"], key=lambda p: p["r"])
+    for i in range(0, len(meer), 100):
+        if time.time() - START > BUDGET:
+            print('Zeitbudget erschöpft (Küste)'); break
+        teil = meer[i:i + 100]
+        url = ("https://marine-api.open-meteo.com/v1/marine?latitude=" + ",".join("%.3f" % p["p"][0] for p in teil)
+               + "&longitude=" + ",".join("%.3f" % p["p"][1] for p in teil) + "&current=sea_surface_temperature&timezone=UTC")
+        try:
+            for p, r in zip(teil, als_liste(hole(url))):
+                t = (r.get("current") or {}).get("sea_surface_temperature")
+                if t is not None:
+                    out.append({"n": p["n"], "la": p["la"], "lo": p["lo"], "t": round(float(t), 1), "a": "meer", "g": 0, "r": p["r"]})
+        except Exception as e:  # noqa: BLE001
+            print("Marine-Abruf fehlgeschlagen:", e)
         time.sleep(1)
 
     if not out:

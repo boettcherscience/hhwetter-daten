@@ -66,6 +66,7 @@ jobs:
 
       - name: Wassertemperaturen
         continue-on-error: true
+        timeout-minutes: 6
         run: python scripts/wasser.py site/wasser.json
 
       - uses: actions/configure-pages@v5
