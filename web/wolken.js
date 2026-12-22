@@ -127,19 +127,20 @@ void main() {
     float det = fbm(v_p, 8.0, 12.0, 0.6, 0.5, skal);
     float dom = 0.45 * (1.0 - z6 * z6 * 2.2) * fade(F0 * 64.0 * skal) + 0.3 * (1.0 - z7 * z7 * 2.2) * fade(F0 * 128.0 * skal)
               + 0.3 * kraft * (1.0 - z5 * z5 * 1.9) + 0.4 * m;
-    v = dom + 0.25 * det - 0.5;
+    v = dom + 0.25 * det - 0.68;
     rel = dom;
   } else if (u_var == 2) {
     // B: turbulente Türme – „Billow“-Rauschen mit scharfen, gezackten Rändern
     float grob = fbm(v_p, 4.0, 7.0, 0.55, 0.85, skal);
     float fein = fbm(v_p, 7.0, 12.0, 0.6, 0.9, skal);
     float m = fbm(v_p, 2.0, 4.0, 0.6, 0.0, 1.0);
-    v = 0.55 * grob + 0.3 * fein + 0.45 * m - 0.12;
+    v = 0.55 * grob + 0.3 * fein + 0.45 * m - 0.36;
     rel = grob + 0.4 * fein;
   } else {
     // C: Konvektionszellen – Zellränder (F2 - F1) als Wolkenbänder, dazu Türme in den Zellknoten
-    vec2 w6 = worley2(v_p * F0 * 48.0 * skal + u_off[6]);
-    float rand = 1.0 - smoothstep(0.0, 0.35, w6.y - w6.x);
+    vec2 warp = vec2(fbm(v_p, 4.0, 7.0, 0.55, 0.0, skal), fbm(v_p + 37.0, 4.0, 7.0, 0.55, 0.0, skal));   // Zellen verbiegen
+    vec2 w6 = worley2(v_p * F0 * 48.0 * skal + u_off[6] + 0.45 * warp);
+    float rand = (1.0 - smoothstep(0.0, 0.45, w6.y - w6.x)) * (0.75 + 0.5 * fbm(v_p, 6.0, 9.0, 0.6, 0.7, skal));
     float knoten = 1.0 - w6.x * 1.6;
     float det = fbm(v_p, 8.0, 12.0, 0.6, 0.6, skal);
     float m = fbm(v_p, 3.0, 5.0, 0.6, 0.0, 1.0);
