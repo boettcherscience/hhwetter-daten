@@ -62,7 +62,7 @@ float fbm(vec2 p, int k0, int k1, float gain, vec2 streck) {
   for (int k = 0; k < ${STUFEN}; k++) {
     if (k < k0 || k > k1) continue;
     float fr = F0 * exp2(float(k));
-    float w = 1.0 - smoothstep(0.18, 0.45, fr * u_pk);
+    float w = 1.0 - smoothstep(0.07, 0.22, fr * u_pk);
     if (w <= 0.0) break;
     s += amp * w * gnoise(p * fr * streck + u_off[k] * streck);
     norm += amp;
@@ -73,7 +73,7 @@ float fbm(vec2 p, int k0, int k1, float gain, vec2 streck) {
 vec2 versatz(int k) { vec2 o = vec2(0.0); for (int i = 0; i < ${STUFEN}; i++) if (i == k) o = u_off[i]; return o; }
 float zellen(vec2 p, int k) {
   float fr = F0 * exp2(float(k));
-  float w = 1.0 - smoothstep(0.12, 0.35, fr * u_pk);
+  float w = 1.0 - smoothstep(0.05, 0.16, fr * u_pk);
   return mix(0.55, worley(p * fr + versatz(k)), w);
 }
 vec4 daten(vec2 m, out float konv) {
@@ -103,13 +103,14 @@ vec2 tief(vec2 p, float c, float kv) {
     float m = fbm(p, 3, 5, 0.6, vec2(1.0));
     float c6 = 1.0 - zellen(p, 6) * 1.45, c7 = 1.0 - zellen(p, 7) * 1.45, c5 = 1.0 - zellen(p, 5) * 1.3;
     float det = fbm(p, 8, 17, 0.58, vec2(1.0));
-    float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.3 * det - 0.1;
-    float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.25 * det;                 // Gewitter: große Türme
+    float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.25 * det - 0.32;
+    float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.2 * det - 0.15;                 // Gewitter: große Türme
     v = mix(sc, mix(cu, cb, smoothstep(0.6, 1.0, kv)), konvektiv);
   }
   float t = schwelle(c);
   float e = mix(0.09, 0.04, konvektiv);
-  float dens = smoothstep(t - e, t + e, v);
+  float aa = fwidth(v) * 0.8;
+  float dens = smoothstep(t - e - aa, t + e + aa, v);
   float relief = dens * (0.3 + 0.7 * clamp((v - t) * 1.8, 0.0, 1.0)) * mix(0.45, 2.4, konvektiv);
   return vec2(dens, relief);
 }
@@ -147,7 +148,8 @@ void main() {
   // Licht: Relief der tiefen Wolken über Bildschirmableitungen
   float rel = L.y + am * 0.3;
   vec2 g = vec2(dFdx(rel), -dFdy(rel)) / max(u_pk, 1e-4);
-  vec3 nrm = normalize(vec3(-g * 0.9, 1.0));
+  g = clamp(g, -3.0, 3.0);
+  vec3 nrm = normalize(vec3(-g * 0.6, 1.0));
   vec3 sd = normalize(sonne);
   float lam = clamp(dot(nrm, sd), 0.0, 1.0);
   float licht = clamp(0.96 + 0.9 * (lam - max(sd.z, 0.0)), 0.62, 1.08) * mix(1.0, 0.93, abend);
