@@ -23,7 +23,6 @@ void main() {
 }`;
 
   const FS = `
-#extension GL_OES_standard_derivatives : enable
 precision highp float;
 varying vec2 v_m;
 varying vec2 v_p;
@@ -71,10 +70,11 @@ float fbm(vec2 p, int k0, int k1, float gain, vec2 streck) {
   }
   return norm > 0.0 ? s / norm : 0.0;
 }
+vec2 versatz(int k) { vec2 o = vec2(0.0); for (int i = 0; i < ${STUFEN}; i++) if (i == k) o = u_off[i]; return o; }
 float zellen(vec2 p, int k) {
   float fr = F0 * exp2(float(k));
   float w = 1.0 - smoothstep(0.12, 0.35, fr * u_pk);
-  return mix(0.55, worley(p * fr + u_off[k]), w);
+  return mix(0.55, worley(p * fr + versatz(k)), w);
 }
 vec4 daten(vec2 m, out float konv) {
   vec4 d = vec4(0.0); konv = 0.0;
@@ -167,6 +167,15 @@ void main() {
   gl_FragColor = o;
 }`;
 
+  // GLSL ES 1.00 (WebGL1) bzw. 3.00 (WebGL2) aus derselben Quelle
+  function fuer(gl, src, frag) {
+    const zwei = window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext;
+    if (!zwei) return (frag ? '#extension GL_OES_standard_derivatives : enable\n' : '') + src;
+    let t = src.replace(/\battribute\b/g, 'in').replace(/texture2D\(/g, 'texture(');
+    t = frag ? t.replace(/\bvarying\b/g, 'in').replace(/gl_FragColor/g, 'fragColor').replace('precision highp float;', 'precision highp float;\nout vec4 fragColor;')
+             : t.replace(/\bvarying\b/g, 'out');
+    return '#version 300 es\n' + t;
+  }
   function shader(gl, typ, src) {
     const s = gl.createShader(typ); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -184,12 +193,10 @@ void main() {
       onAdd(m, g) {
         gl = g;
         try {
-          if (!(gl instanceof (window.WebGL2RenderingContext || function () {}))) gl.getExtension('OES_standard_derivatives');
-          let fs = FS;
-          if (gl instanceof (window.WebGL2RenderingContext || function () {})) fs = FS;   // GLSL ES 1.0 läuft auch in WebGL2
+          if (!(window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext)) gl.getExtension('OES_standard_derivatives');
           prog = gl.createProgram();
-          gl.attachShader(prog, shader(gl, gl.VERTEX_SHADER, VS));
-          gl.attachShader(prog, shader(gl, gl.FRAGMENT_SHADER, fs));
+          gl.attachShader(prog, shader(gl, gl.VERTEX_SHADER, fuer(gl, VS.trim(), false)));
+          gl.attachShader(prog, shader(gl, gl.FRAGMENT_SHADER, fuer(gl, FS.trim(), true)));
           gl.linkProgram(prog);
           if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
           for (const n of ['u_matrix', 'u_om', 'u_k', 'u_d2', 'u_eu', 'u_d2box', 'u_eubox', 'u_hasd2', 'u_haseu', 'u_pk', 'u_dec', 'u_sslon'])
