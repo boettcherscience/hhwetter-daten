@@ -212,8 +212,10 @@ function marken() {
     let t;
     if (i === 0) t = 'jetzt';
     else if (s.min < 60) t = s.min + "'";
-    else if (s.min <= 120) t = { 60: '1 h', 90: '1½ h', 120: '2 h' }[s.min] || (s.min / 60).toFixed(1) + ' h';
+    else if (s.min <= 120) t = { 60: '1 h', 90: '1½ h', 120: '2 h' }[s.min] || '';
+    else if (new Date(s.zeit).getUTCMinutes() !== 0) t = '';   // Viertelstunden ohne Beschriftung
     else { const h = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', timeZone: 'Europe/Berlin' }).replace(/\D+$/, ''); t = ersteStunde ? h + ' Uhr' : h; ersteStunde = false; }
+    if (!t) return '';
     return '<span style="left:' + (n > 1 ? i / (n - 1) * 100 : 0) + '%">' + esc(t) + '</span>';
   }).join('');
   // Beschriftungen ausdünnen, bis sie sich nicht mehr überlappen
