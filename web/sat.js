@@ -111,7 +111,7 @@ vec2 tief(vec2 p, float c, float kv) {
   float e = mix(0.09, 0.04, konvektiv);
   float aa = fwidth(v) * 0.8;
   float dens = smoothstep(t - e - aa, t + e + aa, v);
-  float relief = dens * (0.3 + 0.7 * clamp((v - t) * 1.8, 0.0, 1.0)) * mix(0.45, 2.4, konvektiv);
+  float relief = dens * (0.3 + 0.7 * clamp((v - t) * 1.8, 0.0, 1.0)) * mix(0.8, 2.4, konvektiv);
   return vec2(dens, relief);
 }
 void main() {
@@ -135,7 +135,7 @@ void main() {
   float am = 0.0;
   if (mi > 0.01) {
     vec2 qm = mat2(0.8, -0.6, 0.6, 0.8) * v_p;
-    float v = 0.6 * fbm(qm, 3, 17, 0.55, vec2(0.55, 1.4)) + 0.4 * (1.0 - zellen(v_p, 8) * 1.5);
+    float v = 0.6 * fbm(qm, 3, 17, 0.55, vec2(0.55, 1.4)) + 0.4 * (1.0 - zellen(v_p, 7) * 1.5);
     am = smoothstep(schwelle(mi) - 0.12, schwelle(mi) + 0.12, v) * 0.85;
   }
   // hohe Wolken: Federwolken, in Windrichtung gestreckt
