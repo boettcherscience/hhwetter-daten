@@ -258,7 +258,7 @@ function randKerne() {
   el.innerHTML = '';
   if (!document.getElementById('e-druck').checked) return;
   const w = el.clientWidth, h = el.clientHeight, mi = map.getCenter();
-  const L = 40, R = 34, O = 40, U = 40;              // Abstand zu Bedienfeldern
+  const L = 40, R = 34, O = 40, U = 72;              // Abstand zu Bedienfeldern
   const cx = w / 2, cy = h / 2;
   for (const f of DKERNE) {
     const [lon, lat] = f.geometry.coordinates;
@@ -272,14 +272,15 @@ function randKerne() {
     let x = cx + dx * t, y = cy + dy * t;
     // nicht unter Zeitleiste, Ebenen-Feld, Legende oder Stand-Kasten legen: entlang des Randes verschieben
     const rb = el.getBoundingClientRect(), seite = Math.abs(x - L) < 1 || Math.abs(x - (w - R)) < 1 ? 'lr' : 'ou';
-    for (let n = 0; n < 4; n++) {
+    for (let n = 0; n < 6; n++) {
       let frei = true;
       for (const id of ['zeit', 'ebenen', 'legende', 'stand']) {
         const b = document.getElementById(id)?.getBoundingClientRect(); if (!b || !b.width) continue;
         const l = b.left - rb.left - 26, r = b.right - rb.left + 26, o = b.top - rb.top - 30, u = b.bottom - rb.top + 30;
         if (x > l && x < r && y > o && y < u) {
           frei = false;
-          if (seite === 'lr' || r - l > w * 0.5) y = (y - o < u - y && o > O) ? o : u;   // breite Kästen: darunter/darüber
+          if (seite === 'lr') y = (y > h * 0.6 && o > O) ? o : u;                         // seitlich: am Kasten vorbei nach unten
+          else if (r - l > w * 0.5) y = (y - o < u - y && o > O) ? o : u;                 // breite Kästen: darunter/darüber
           else x = (x - l < r - x && l > L) ? l : r;
         }
       }
