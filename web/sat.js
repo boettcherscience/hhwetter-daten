@@ -114,7 +114,8 @@ vec2 tief(vec2 p, float c, float kv) {
   float e = mix(0.09, 0.04, konvektiv);
   float aa = fwidth(v) * 0.8;
   float dens = smoothstep(t - e - aa, t + e + aa, v);
-  float relief = dens * (0.3 + 0.7 * clamp((vr - t) * 1.8, 0.0, 1.0)) * mix(0.8, 2.0, konvektiv);
+  // Relief: am Rand flach, innen nach der Struktur gewellt (auch bei geschlossener Decke sichtbar)
+  float relief = dens * (0.25 + 0.45 * clamp((vr - t) * 1.8, 0.0, 1.0) + 0.6 * clamp(vr + 0.3, 0.0, 1.2)) * mix(0.9, 1.8, konvektiv);
   return vec2(dens, relief);
 }
 void main() {
@@ -146,7 +147,7 @@ void main() {
   if (hi > 0.01) {
     vec2 q = mat2(0.92, -0.39, 0.39, 0.92) * v_p;
     float v = fbm(q, 3, 17, 0.52, vec2(0.4, 1.25));
-    ah = smoothstep(schwelle(hi) - 0.25, schwelle(hi) + 0.25, v) * (0.38 + 0.22 * hi);
+    ah = smoothstep(schwelle(hi) - 0.25, schwelle(hi) + 0.25, v) * (0.26 + 0.2 * hi);
   }
   // Licht: Relief der tiefen Wolken über Bildschirmableitungen
   float rel = L.y + am * 0.3;
@@ -156,14 +157,14 @@ void main() {
   vec3 sd = normalize(sonne);
   float lam = clamp(dot(nrm, sd), 0.0, 1.0);
   float licht = clamp(0.97 + 0.7 * (lam - max(sd.z, 0.0)), 0.76, 1.08) * mix(1.0, 0.93, abend);
-  vec3 weiss = mix(vec3(0.97, 0.975, 0.985), vec3(1.0, 0.82, 0.62), abend * 0.65);
-  vec3 cLo = min(weiss * licht * (0.93 + 0.07 * clamp(L.y, 0.0, 1.0)), vec3(1.0));
+  vec3 weiss = mix(vec3(0.97, 0.975, 0.985), vec3(1.0, 0.82, 0.62), abend * 0.4);
+  vec3 cLo = min(weiss * licht * (0.76 + 0.24 * smoothstep(0.15, 1.1, L.y)), vec3(1.0));
   vec3 cMi = weiss * mix(0.88, 0.99, lam);
   vec3 cHi = weiss * 0.99;
   // Nacht: Infrarotbild (hohe, kalte Wolken hell, tiefe grau)
   vec3 irLo = vec3(0.50), irMi = vec3(0.68), irHi = vec3(0.90);
   cLo = mix(irLo, cLo, tag); cMi = mix(irMi, cMi, tag); cHi = mix(irHi, cHi, tag);
-  float aLo = pow(L.x, 0.7) * mix(0.82, 0.97, tag), aMi = am * mix(0.8, 1.0, tag), aHi = ah * mix(1.1, 1.0, tag);
+  float aLo = pow(L.x, 0.7) * mix(0.85, 0.985, tag), aMi = am * mix(0.8, 1.0, tag), aHi = ah * mix(1.1, 1.0, tag);
   // Schatten der tiefen und mittleren Wolken auf dem Boden (nur tagsüber)
   float sch = 0.0;
   if (tag > 0.01 && sonne.z > 0.02 && (lo > 0.02 || mi > 0.02)) {
