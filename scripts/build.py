@@ -738,7 +738,7 @@ def main():
 
         # Sturmböen (Modell ICON-D2-RUC): Pfeile auf 0,15°-Raster
         vmax, u10, v10 = field("VMAX_10M", h), field("U_10M", h), field("V_10M", h)
-        pts = boeen_punkte(lat, lon, vmax * 3.6, u10, v10, 0.15) if all(x is not None for x in (vmax, u10, v10)) else []
+        pts = boeen_punkte(lat, lon, vmax * 3.6, u10, v10, 0.15, lambda la, lo: LON0 <= lo <= LON1 and LAT0 <= la <= LAT1) if all(x is not None for x in (vmax, u10, v10)) else []
         json.dump(pts, open(os.path.join(OUT, f"wind_{n}.json"), "w"), separators=(",", ":"))
 
         for o in orte:

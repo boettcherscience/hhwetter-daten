@@ -382,13 +382,17 @@ async function isoLaden(s) {
   map.addSource('iso', { type: 'geojson', data: fc });
   const vis = document.getElementById('e-iso').checked ? 'visible' : 'none';
   const vor = map.getLayer('druck') ? 'druck' : undefined;
-  map.addLayer({ id: 'iso', type: 'line', source: 'iso', layout: { visibility: vis, 'line-join': 'round' },
-    paint: { 'line-color': ['case', ['==', ['%', ['get', 'hpa'], 20], 0], 'rgba(255,255,255,.95)', 'rgba(255,255,255,.7)'],
-      'line-width': ['case', ['==', ['get', 'hpa'], 1015], 1.8, 1.1] } }, vor);
-  map.addLayer({ id: 'iso-txt', type: 'symbol', source: 'iso',
-    layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['to-string', ['get', 'hpa']],
-      'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-keep-upright': true },
-    paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(20,30,45,.9)', 'text-halo-width': 1.4 } }, vor);
+  // Abstand je Zoomstufe: unter 5 alle 5 hPa, Stufe 5–6 alle 2 hPa, ab Stufe 7 jedes hPa
+  for (const [id, zmin, zmax, schritt] of [['iso5', 0, 5, 5], ['iso2', 5, 7, 2], ['iso1', 7, 24, 1]]) {
+    const f = ['==', ['%', ['get', 'hpa'], schritt], 0];
+    map.addLayer({ id, type: 'line', source: 'iso', minzoom: zmin, maxzoom: zmax, filter: f, layout: { visibility: vis, 'line-join': 'round' },
+      paint: { 'line-color': ['case', ['==', ['%', ['get', 'hpa'], 5], 0], 'rgba(255,255,255,.95)', 'rgba(255,255,255,.6)'],
+        'line-width': ['case', ['==', ['%', ['get', 'hpa'], 5], 0], 1.4, 0.9] } }, vor);
+    map.addLayer({ id: id + '-txt', type: 'symbol', source: 'iso', minzoom: zmin, maxzoom: zmax, filter: f,
+      layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['to-string', ['get', 'hpa']],
+        'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-keep-upright': true },
+      paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(20,30,45,.9)', 'text-halo-width': 1.4 } }, vor);
+  }
 }
 async function druckLaden(s) {
   if (DNAMEN === null) {
@@ -682,7 +686,7 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
 }
 document.getElementById('w-var').addEventListener('change', () => meta && wolkenStruktur(meta.schritte[idx]));
 document.getElementById('e-iso').addEventListener('change', ev => {
-  for (const l of ['iso', 'iso-txt']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+  for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
 document.getElementById('e-druck').addEventListener('change', ev => {
   if (map.getLayer('druck')) map.setLayoutProperty('druck', 'visibility', ev.target.checked ? 'visible' : 'none');
