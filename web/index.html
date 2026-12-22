@@ -229,7 +229,7 @@ function marken() {
     else if (s.min < 60) t = '+' + s.min + "'";
     else if (s.min <= 125) t = { 60: '+1 h', 75: '', 90: '+1½ h', 105: '', 120: '+2 h' }[s.min] ?? '';
     else if (new Date(s.zeit).getUTCMinutes() !== 0) t = '';
-    else t = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: 'numeric', timeZone: 'Europe/Berlin' }).replace(/\D+$/, '') + ' Uhr';
+    else t = parseInt(new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', timeZone: 'Europe/Berlin' }), 10) + ' Uhr';
     const titel = i === 0 ? 'jetzt' : zeitTxt(s.zeit) + ' Uhr';
     return '<button class="p' + (i <= idx ? ' an' : '') + (i === idx ? ' akt' : '') + '" data-i="' + i + '" title="' + esc(titel) + '" aria-label="' + esc(titel) + '"><i></i><span>' + esc(t) + '</span></button>';
   }).join('');
