@@ -8,7 +8,8 @@ Cache (Ordner site/eu) stehen. Ergebnis je volle Stunde (UTC) JJJJMMTTHH:
   eu/<h>_wind.json                                        Sturmböen-Pfeile
   eu/orte.json                                            Werte je Ort und Stunde
   eu/meta.json                                            Lauf, Stunden, Ausschnitt
-Im ICON-D2-Gebiet wird ICON-EU über 30 km Randzone ausgeblendet (weicher Übergang).
+Im ICON-D2-Gebiet wird ICON-EU ausgespart; eu/roh/<h>.npz liefert build.py die Rohfelder,
+mit denen ICON-D2 an seinem Rand nahtlos aus ICON-EU hervorgeht.
 """
 import datetime as dt
 import json
@@ -89,7 +90,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 4 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 5 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -113,10 +114,16 @@ def main():
     in_d2 = np.isfinite(dd).reshape(GLAT.shape)
     in_d2 &= (GLON > B.LON0) & (GLON < B.LON1) & (GLAT > B.LAT0) & (GLAT < B.LAT1)  # D2-Kartenbild
     px_km = (LON1 - LON0) / WIDTH * 111.2 * math.cos(math.radians(50))
-    # ICON-D2 blendet über RAND_KM ein; ICON-EU bleibt darunter voll sichtbar und verschwindet erst
-    # danach über weitere 20 km – so entsteht keine hellere Fuge im Übergang
+    # Nahtloser Übergang: ICON-D2 übernimmt am eigenen Gebietsrand die ICON-EU-Werte und blendet
+    # erst nach innen auf seine eigenen Werte über (build.py, Rohfelder unten). ICON-EU wird deshalb
+    # im D2-Gebiet hart ausgespart – nur ein Pixel Überlappung, damit keine Lücke entsteht.
     d_km = distance_transform_edt(in_d2) * px_km
-    w_eu = 1.0 - np.clip((d_km - RAND_KM - 20.0) / 20.0, 0, 1)
+    w_eu = (d_km <= 1.5 * px_km).astype("float32")
+    # Ausschnitt der Rohfelder für build.py (D2-Kartenbild + 1° Rand)
+    rsel = np.where((GLAT[:, 0] > B.LAT0 - 1) & (GLAT[:, 0] < B.LAT1 + 1))[0]
+    csel = np.where((GLON[0, :] > B.LON0 - 1) & (GLON[0, :] < B.LON1 + 1))[0]
+    r0, r1, c0, c1 = rsel[0], rsel[-1] + 1, csel[0], csel[-1] + 1
+    os.makedirs(os.path.join(OUT, "roh"), exist_ok=True)
 
     orte_def = json.load(open(os.path.join(B.HERE, "orte.json"), encoding="utf-8"))
     orte = {}
@@ -194,11 +201,21 @@ def main():
         rgba[..., 3] = (np.where(c < 0.05, 0, np.clip(30 + c ** 0.8 * 205, 0, 235)) * w_eu).astype(np.uint8)
         B.save_png(rgba, f"eu/{key}_clouds.png")
 
-        fog = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5) >= 0.5
+        fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)
+        e = np.clip((fogf - 0.25) / 0.35, 0.0, 1.0)
+        e = e * e * (3 - 2 * e)                                  # wie ICON-D2 (weicher Rand)
         rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
-        rgba[fog] = (255, 214, 10, 175)
-        rgba[..., 3] = (rgba[..., 3] * w_eu).astype(np.uint8)
+        rgba[..., 0], rgba[..., 1], rgba[..., 2] = 255, 214, 10
+        rgba[..., 3] = (e * 175 * w_eu).astype(np.uint8)
         B.save_png(rgba, f"eu/{key}_fog.png")
+
+        # Rohfelder für den nahtlosen Übergang im ICON-D2-Bild
+        np.savez_compressed(os.path.join(OUT, "roh", key + ".npz"),
+                            lat=GLAT[r0:r1, 0].astype("float32"), lon=GLON[0, c0:c1].astype("float32"),
+                            rr=gaussian_filter(np.nan_to_num(RR, nan=0.0).astype("float32"), SIG)[r0:r1, c0:c1].astype("float16"),
+                            typ=typ[r0:r1, c0:c1].astype(np.int8),
+                            cl=c[r0:r1, c0:c1].astype("float16"),
+                            fog=fogf[r0:r1, c0:c1].astype("float16"))
 
         # Hoch- und Tiefkerne aus dem Luftdruck (PMSL)
         try:
@@ -241,9 +258,12 @@ def main():
     for fn in os.listdir(OUT):
         if fn[:10].isdigit() and fn[:10] not in stunden:
             os.remove(os.path.join(OUT, fn))
+    for fn in os.listdir(os.path.join(OUT, "roh")):
+        if fn[:10] not in stunden:
+            os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 4, "stunden": stunden,
+    json.dump({"lauf": run, "version": 5, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

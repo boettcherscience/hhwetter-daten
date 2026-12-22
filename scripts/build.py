@@ -468,6 +468,34 @@ def main():
     # Treppenkanten des D2-Gebietsrands glätten, dann über 30 km einblenden
     w_d2 = np.clip(_gf(np.clip(rand(inside) * px_km / 30.0, 0, 1), 12), 0, 1) * inside
     w_d2c = np.clip(_gf(np.clip(rand(cin) * px_km * CLOUD_DIV / 30.0, 0, 1), 6), 0, 1) * cin
+    # Nahtloser Übergang zu ICON-EU: am D2-Rand gelten die EU-Werte, nach innen wird über
+    # UEBERGANG_KM auf ICON-D2 übergeblendet (Werte mischen, nicht Bilder übereinanderlegen)
+    UEBERGANG_KM = 60.0
+    sstep = lambda x: x * x * (3 - 2 * x)  # noqa: E731
+    w_ue = sstep(np.clip(_gf(np.clip(rand(inside) * px_km / UEBERGANG_KM, 0, 1), 8), 0, 1)) * inside
+    w_uec = sstep(np.clip(_gf(np.clip(rand(cin) * px_km * CLOUD_DIV / UEBERGANG_KM, 0, 1), 4), 0, 1)) * cin
+    eu_roh = {}
+
+    def eu_felder(key):
+        """ICON-EU-Rohfelder (eu.py) auf das D2-Niederschlags- und Wolkengitter; None, wenn nicht da."""
+        if key in eu_roh:
+            return eu_roh[key]
+        res = None
+        try:
+            from scipy.interpolate import RegularGridInterpolator as RGI
+            z = np.load(os.path.join(OUT, "eu", "roh", key + ".npz"))
+            la, lo = z["lat"].astype("float64")[::-1], z["lon"].astype("float64")
+            def auf(a, glat, glon, art="linear"):
+                f = RGI((la, lo), a.astype("float32")[::-1], method=art, bounds_error=False, fill_value=0.0)
+                return f(np.stack([glat.ravel(), glon.ravel()], -1)).reshape(glat.shape).astype("float32")
+            res = {"rr": np.clip(auf(z["rr"], GLAT, GLON), 0, None),
+                   "typ": auf(z["typ"], GLAT, GLON, "nearest").astype(np.int8),
+                   "fog": np.clip(auf(z["fog"], GLAT, GLON), 0, 1),
+                   "cl": np.clip(auf(z["cl"], CLAT_, CLON_), 0, 1)}
+        except Exception as e:  # noqa: BLE001
+            log("EU-Rohfelder", key, "nicht verfügbar:", repr(e))
+        eu_roh[key] = res
+        return res
 
     # ICON-EU-Werte für Orte außerhalb des D2-Gebiets
     try:
@@ -557,17 +585,24 @@ def main():
         WW, T2, RR = G(ww), G(t2m), G(total)
         FR = {v: G(r) for v, r in rates.items()}
 
+        eu_key = (valid + dt.timedelta(minutes=30)).replace(minute=0).strftime("%Y%m%d%H")
+        EU = eu_felder(eu_key)
+
         # Intensität: Radar (Messung bzw. Nowcast bis +120 min), sonst Modell
         quelle = "Modell"
         R = radar.rate(int(round(off / 5.0)) * 5) if (radar and off <= 120) else None
+        if R is not None:
+            # Radar-Abdeckungsrand: über 50 km weich ins Modell übergehen statt harter Kante
+            wr = sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 50.0, 0, 1), 4), 0, 1))
         if R is not None and off == 0:
-            rate = np.where(np.isfinite(R), R, RR)
+            rate = np.where(np.isfinite(R), wr * np.nan_to_num(R, nan=0.0) + (1 - wr) * np.nan_to_num(RR, nan=0.0), RR)
             quelle = "Radar"
         elif R is not None:
             # bis +60 min Radar-Nowcast, dann über +60…+120 min gleitend zum Modell (im Log-Raum)
             wm = float(np.clip((off - 60) / 60.0, 0.0, 1.0))
             lm = np.log(np.nan_to_num(RR, nan=0.0) + 0.01)
             lr = np.where(np.isfinite(R), (1 - wm) * np.log(np.nan_to_num(R, nan=0.0) + 0.01) + wm * lm, lm)
+            lr = wr * lr + (1 - wr) * lm
             # kräftige Schauer/Gewitter im Modell schon ab +15 min einsetzen und weiterführen
             dbz = field("DBZ_CMAX", q)
             konv = (np.nan_to_num(RR, nan=0.0) >= STUFEN[3])
@@ -584,6 +619,8 @@ def main():
         else:
             rate = RR
         rate_roh = np.nan_to_num(rate, nan=0.0).astype("float32")
+        if EU is not None:
+            rate_roh = np.where(inside, w_ue * rate_roh + (1 - w_ue) * EU["rr"], EU["rr"]).astype("float32")
         rate = gaussian_filter(rate_roh, SIG)
 
         # Art: Modell-WW und Ratenanteile, sonst Temperatur
@@ -607,7 +644,12 @@ def main():
             hk = hymec  # Klassen auf dem Zielgitter
             for klassen, name in (((2, 3), "rain"), ((4, 5), "freezing"), ((6,), "sleet"), ((7,), "snow"), ((8, 9, 10), "hail")):
                 typ[np.isin(hk, klassen)] = TYPEN.index(name)
+        if EU is not None:
+            typ = np.where(inside, typ, EU["typ"]).astype(np.int8)
         anteil = np.stack([gaussian_filter((typ == ti).astype("float32"), SIG * 2) for ti in range(len(TYPEN))])
+        if EU is not None:
+            a_eu = np.stack([gaussian_filter((EU["typ"] == ti).astype("float32"), SIG * 2) for ti in range(len(TYPEN))])
+            anteil = w_ue * anteil + (1 - w_ue) * a_eu
         anteil[TYPEN.index("freezing")] *= 2.0
         anteil[TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
@@ -620,7 +662,7 @@ def main():
                 if m.any():
                     rgba[m, :3] = hexrgb(c)
                     rgba[m, 3] = 235
-        rgba[..., 3] = (rgba[..., 3] * w_d2).astype(np.uint8)
+        rgba[..., 3] = (rgba[..., 3] * (inside if EU is not None else w_d2)).astype(np.uint8)
         # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
         try:
             fr = None
@@ -642,22 +684,33 @@ def main():
         save_png(rgba, f"precip_{n}.png")
 
         # Wolken wie WetterOnline: grau, je dichter desto deckender
-        cl = np.clip(gaussian_filter(np.where(cin, np.nan_to_num(clct[cidx], nan=0.0), 0.0), 1.0) / 100.0, 0, 1)
+        cl0 = np.nan_to_num(clct[cidx], nan=0.0) / 100.0
+        if EU is not None:
+            cl0 = np.where(cin, w_uec * cl0 + (1 - w_uec) * EU["cl"], EU["cl"])
+        else:
+            cl0 = np.where(cin, cl0, 0.0)
+        cl = np.clip(gaussian_filter(cl0, 1.0), 0, 1)
         g = (205 - cl * 35).astype(np.uint8)
         rgba = np.zeros(CLAT_.shape + (4,), dtype=np.uint8)
         rgba[..., 0] = g
         rgba[..., 1] = g
         rgba[..., 2] = np.clip(g.astype(int) + 3, 0, 255).astype(np.uint8)
-        rgba[..., 3] = (np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)) * w_d2c).astype(np.uint8)
+        rgba[..., 3] = (np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)) * (cin if EU is not None else w_d2c)).astype(np.uint8)
         save_png(rgba, f"clouds_{n}.png")
 
         # Nebel: Anteil (zeitlich interpoliert) weichzeichnen, weicher Außenrand statt harter Pixelkante
-        ff = gaussian_filter(np.where(inside, fogf[idx], 0.0).astype("float32"), SIG * 1.8)
+        f0 = np.where(inside, fogf[idx], 0.0).astype("float32")
+        if EU is not None:
+            # EU-Nebelanteil ist schon geglättet; D2 erst glätten, dann mischen
+            f0 = np.where(inside, w_ue * gaussian_filter(f0, SIG * 1.8) + (1 - w_ue) * EU["fog"], EU["fog"])
+            ff = gaussian_filter(f0.astype("float32"), 1.0)
+        else:
+            ff = gaussian_filter(f0, SIG * 1.8)
         edge = np.clip((ff - 0.25) / 0.35, 0.0, 1.0)
         edge = edge * edge * (3 - 2 * edge)                     # smoothstep
         rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
         rgba[..., 0], rgba[..., 1], rgba[..., 2] = 255, 214, 10
-        rgba[..., 3] = (edge * 175 * w_d2).astype(np.uint8)
+        rgba[..., 3] = (edge * 175 * (inside if EU is not None else w_d2)).astype(np.uint8)
         save_png(rgba, f"fog_{n}.png")
 
         # Sturmböen (Modell ICON-D2-RUC): Pfeile auf 0,15°-Raster
@@ -665,7 +718,6 @@ def main():
         pts = boeen_punkte(lat, lon, vmax * 3.6, u10, v10, 0.15) if all(x is not None for x in (vmax, u10, v10)) else []
         json.dump(pts, open(os.path.join(OUT, f"wind_{n}.json"), "w"), separators=(",", ":"))
 
-        eu_key = (valid + dt.timedelta(minutes=30)).replace(minute=0).strftime("%Y%m%d%H")
         for o in orte:
             if o["_aussen"]:
                 e = eu_orte.get(o["name"], {})

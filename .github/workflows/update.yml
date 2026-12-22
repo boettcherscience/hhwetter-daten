@@ -58,6 +58,7 @@ jobs:
         run: |
           mkdir -p site
           cp web/* site/
+          rm -rf site/eu/roh
 
       - name: Mondphase und Mondzeiten
         continue-on-error: true

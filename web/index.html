@@ -258,7 +258,7 @@ function randKerne() {
   el.innerHTML = '';
   if (!document.getElementById('e-druck').checked) return;
   const w = el.clientWidth, h = el.clientHeight, mi = map.getCenter();
-  const L = 40, R = 34, O = 60, U = 48;              // Abstand zu Bedienfeldern
+  const L = 40, R = 34, O = 40, U = 40;              // Abstand zu Bedienfeldern
   const cx = w / 2, cy = h / 2;
   for (const f of DKERNE) {
     const [lon, lat] = f.geometry.coordinates;
@@ -270,9 +270,20 @@ function randKerne() {
     if (dy > 0) t = Math.min(t, (h - U - cy) / dy); if (dy < 0) t = Math.min(t, (O - cy) / dy);
     const d = document.createElement('div'); d.className = 'rk';
     let x = cx + dx * t, y = cy + dy * t;
-    const eb = document.getElementById('ebenen').getBoundingClientRect(), rb = el.getBoundingClientRect();
-    if (x < eb.right - rb.left + 30 && y < eb.bottom - rb.top + 30) {   // nicht unter das Ebenen-Feld
-      if (dy < 0 && Math.abs(dy) > Math.abs(dx)) x = eb.right - rb.left + 34; else y = eb.bottom - rb.top + 34;
+    // nicht unter Zeitleiste, Ebenen-Feld, Legende oder Stand-Kasten legen: entlang des Randes verschieben
+    const rb = el.getBoundingClientRect(), seite = Math.abs(x - L) < 1 || Math.abs(x - (w - R)) < 1 ? 'lr' : 'ou';
+    for (let n = 0; n < 4; n++) {
+      let frei = true;
+      for (const id of ['zeit', 'ebenen', 'legende', 'stand']) {
+        const b = document.getElementById(id)?.getBoundingClientRect(); if (!b || !b.width) continue;
+        const l = b.left - rb.left - 26, r = b.right - rb.left + 26, o = b.top - rb.top - 30, u = b.bottom - rb.top + 30;
+        if (x > l && x < r && y > o && y < u) {
+          frei = false;
+          if (seite === 'lr') y = (y - o < u - y && o > O) ? o : u;
+          else x = (x - l < r - x && l > L) ? l : r;
+        }
+      }
+      if (frei) break;
     }
     d.style.left = x + 'px'; d.style.top = y + 'px';
     d.style.color = f.properties.t === 'H' ? '#1e63d6' : '#d3202a';
