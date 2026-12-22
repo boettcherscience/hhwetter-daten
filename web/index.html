@@ -36,7 +36,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #jetzt{white-space:nowrap;font-weight:600;padding-right:4px;border-right:1px solid #c9d1d8;line-height:1.15}
 #jetzt b{display:block;font-size:16px}#jetzt{min-width:92px}#jetzt.vor span{color:#1d3f73}
-#zoom{display:flex;flex-direction:column;align-items:center;gap:3px;padding-left:6px;border-left:1px solid #c9d1d8}#zoom .k{display:flex;gap:4px}#zeit #zoom .k button{font-size:18px;line-height:1;min-width:30px;height:24px}#zstufen{display:flex;align-items:center;gap:1px;font-size:10px;line-height:1}#zstufen b{font-size:9px;letter-spacing:.5px;color:#4b5a66;margin-right:3px}#zeit #zstufen button{font-size:10.5px;min-width:15px;height:16px;padding:0 2px;border-radius:3px;line-height:16px;background:none;border:0;color:#1d3f73;cursor:pointer}#zeit #zstufen button:hover{background:#e6ecf2}#zeit #zstufen button.akt{background:#1d3f73;color:#fff}
+#zoom{display:flex;flex-direction:column;align-items:center;gap:3px;padding-left:6px;border-left:1px solid #c9d1d8}#zoom .k{display:flex;gap:4px}#zeit #zoom .k button{font-size:18px;line-height:1;min-width:30px;height:24px}#zstufen{display:flex;align-items:center;gap:1px;font-size:10px;line-height:1}#zstufen b{font-size:9px;letter-spacing:.5px;color:#4b5a66;margin-right:3px}#zeit #zstufen button{font-size:9.5px;font-weight:600;min-width:13px;height:14px;padding:0 1px;border-radius:3px;line-height:14px;background:none;border:0;color:#1d3f73;cursor:pointer}#zeit #zstufen button:hover{background:#e6ecf2}#zeit #zstufen button.akt{background:#2f6fd6;color:#fff;box-shadow:0 0 0 1px #1d3f73}
 #neu{flex:0 0 46px;border:0;border-radius:6px;background:#1d3f73;color:#fff;font-size:22px;cursor:pointer}
 #neu:hover{background:#2a5596}#neu.dreht{animation:dreh .8s linear infinite}@keyframes dreh{to{transform:rotate(360deg)}}
 .vh .nx{font-weight:600;padding-top:4px}
@@ -164,10 +164,11 @@ function jetztUhr() {
 // Sonne/Mond: feste Punkte auf der Karte, je nach Sonnenstand am gewählten Zeitpunkt
 const HIMMEL_PUNKTE = (() => {
   const f = [];
-  for (let la = 47.25; la <= 55.5; la += 0.5) for (let lo = 5.25; lo <= 15.5; lo += 0.5) {
-    const i = Math.round((la - 47.25) / 0.5), j = Math.round((lo - 5.25) / 0.5);
+  // quadratisches Raster: gleicher Abstand nach allen Seiten (0,25° Breite ≈ 28 km, Länge auf 53,5° N umgerechnet)
+  const dLa = 0.25, dLo = dLa / Math.cos(53.5 * Math.PI / 180);
+  for (let i = 0, la = 47.0; la <= 55.6; i++, la += dLa) for (let j = 0, lo = 5.0; lo <= 15.8; j++, lo += dLo) {
     const stufe = (i % 4 === 0 && j % 4 === 0) ? 1 : (i % 2 === 0 && j % 2 === 0) ? 2 : 3;
-    f.push([lo + (i % 2 ? 0.25 : 0), la + 0.12, stufe]);
+    f.push([+(lo + 0.07).toFixed(3), +(la + 0.06).toFixed(3), stufe]);
   }
   return f;
 })();
@@ -205,7 +206,7 @@ function himmel() {
   if (!map.hasImage('mond')) map.addImage('mond', mondBild(), { pixelRatio: 3 });
   const unter = map.getLayer('eu-clouds') ? 'eu-clouds' : map.getLayer('clouds') ? 'clouds' : 'b6';
   map.addSource('himmel', { type: 'geojson', data: himmelDaten() });
-  for (const [id, minzoom, st] of [['himmel-1', 0, 1], ['himmel-2', 6.5, 2], ['himmel-3', 8, 3]])
+  for (const [id, minzoom, st] of [['himmel-1', 0, 1], ['himmel-2', 7.5, 2], ['himmel-3', 8.5, 3]])
     map.addLayer({ id, type: 'symbol', source: 'himmel', minzoom, filter: ['==', ['get', 'st'], st],
       layout: { 'icon-image': ['get', 'bild'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 9, 1, 12, 1.2],
         'icon-allow-overlap': true, 'icon-ignore-placement': true },
@@ -435,7 +436,7 @@ document.getElementById('e-str').addEventListener('change', ev => {
 jetztUhr(); setInterval(jetztUhr, 15000);
 document.getElementById('zplus').onclick = () => map.zoomIn();
 document.getElementById('zminus').onclick = () => map.zoomOut();
-const ZSTUFEN = [6, 7, 8, 9, 10, 11, 12];
+const ZSTUFEN = [5, 6, 7, 8, 9, 10, 11, 12];
 document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z => '<button data-z="' + z + '" title="Zoomstufe ' + z + '">' + z + '</button>').join(''));
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const z = Math.round(map.getZoom()); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
