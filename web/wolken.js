@@ -104,7 +104,7 @@ void main() {
   // Umgebung (~4 km) mitteln: so reicht die Randzone auch nach außen ins Wolkenlose
   float R = 1.0e-4, cs = c * 0.2;
   for (int i = 0; i < 8; i++) { float w = float(i) * 0.785398; cs += 0.1 * daten(v_m + R * vec2(cos(w), sin(w))).r; }
-  float zone = smoothstep(0.0, 0.12, cs) * (1.0 - smoothstep(0.6, 0.9, cs));
+  float zone = smoothstep(0.0, 0.12, cs) * (1.0 - smoothstep(0.5, 0.97, cs));
   if (zone <= 0.0) { gl_FragColor = basis; return; }
 
   // Quellwolken (Schauer) tagsüber/im Sommer gröber und kräftiger
@@ -143,7 +143,7 @@ void main() {
   float aa = fwidth(ce);
   float a = rasterAlpha(max(ce, 0.051)) * smoothstep(0.05 - aa, 0.05 + aa + 0.03, ce);
   float g = (205.0 - ce * 35.0) / 255.0;
-  g = mix(g, min(1.0, g + 0.12), konv * smoothstep(0.1, 0.5, ce));    // Quellwolken etwas heller
+  g = mix(g, min(1.0, g + 0.04), konv * smoothstep(0.1, 0.5, ce));    // Quellwolken etwas heller
   vec4 fein = vec4(vec3(g, g, g + 3.0 / 255.0) * a, a);
   gl_FragColor = mix(basis, fein, smoothstep(0.0, 0.25, zone));
 }`;
