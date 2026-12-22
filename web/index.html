@@ -9,10 +9,6 @@
 :root{--oben:8px}
 html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36}
 #map{position:absolute;inset:0;background:#5c7630}
-#rand{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}body.mitleiste #rand{top:70px}
-.rk{position:absolute;transform:translate(-50%,-50%);text-align:center;pointer-events:auto;cursor:pointer;font:700 26px/1 'Noto Sans',Arial,sans-serif;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 4px #fff}
-.rk i{display:block;width:0;height:0;margin:0 auto 1px;border:7px solid transparent;border-bottom:11px solid currentColor;border-top:0}
-.rk small{display:block;font-size:10px;font-weight:700;letter-spacing:.3px;white-space:nowrap}.rk em{display:block;font:600 9.5px Arial,sans-serif;color:#33414d;font-style:normal}
 .box{position:absolute;background:rgba(255,255,255,.93);border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.25);padding:6px 9px}
 #stand{left:8px;bottom:26px;font-weight:600}
 #stand small{display:block;font-weight:400;color:#4b5a66}
@@ -55,7 +51,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 </head>
 <body>
 <div id="leiste" hidden></div>
-<div id="map"></div><div id="rand"></div>
+<div id="map"></div>
 <div id="stand" class="box">Wetterkarte wird geladen …<small></small></div>
 <div id="ebenen" class="box">
   <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
@@ -77,6 +73,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <div id="zoom"><div class="k"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div></div>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="sat.js?v=1"></script>
 <script>
 {
 const OFM = 'https://tiles.openfreemap.org';
@@ -148,7 +145,8 @@ function legende(m) {
     '<div class="s">gering … sintflutartig (' + m.stufen_mm_h[0] + ' bis über ' + m.stufen_mm_h[m.stufen_mm_h.length - 1] + ' mm/h)</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd60a"></i></div>' +
     '<div class="z"><span class="n">Böen 75–100</span><b style="color:#e3121b">➤</b> <span class="n" style="width:auto">über 100 km/h</span><b style="color:#8a1fd6">➤</b></div>' +
-    '<div class="z"><span class="n">Wolken</span><i style="background:#cdcdd0;opacity:.45"></i><i style="background:#bdbdc0;opacity:.75"></i><i style="background:#aaaaad"></i></div>';
+    '<div class="z"><span class="n">Wolken</span><i style="background:#cdcdd0;opacity:.45"></i><i style="background:#bdbdc0;opacity:.75"></i><i style="background:#aaaaad"></i></div>' +
+    '<div class="z" style="font-size:10px;color:#556;line-height:1.25;margin-top:3px">Wolkenbild: simulierte Satellitenansicht<br>aus DWD-Modelldaten (keine Messung)</div>';
 }
 
 // mindestens 10 Orte im Ausschnitt: fehlende auf niedrigen Zoomstufen ergänzen
@@ -190,17 +188,22 @@ function jetztUhr() {
   j.querySelector('span').textContent = vor ? 'Vorhersage' : 'Jetzt';
   j.querySelector('b').textContent = (vor ? zeitTxt(meta.schritte[idx].zeit) : uhr(new Date())) + ' Uhr';
 }
-// Sonne/Mond: feste Punkte auf der Karte, je nach Sonnenstand am gewählten Zeitpunkt
-const HIMMEL_PUNKTE = (() => {
+// Sonne/Mond: gleichmäßiges Raster über den ganzen Europa-Ausschnitt. Der Abstand auf dem Bildschirm
+// ist auf jeder Zoomstufe gleich (wie bei Zoom 5); beim Verschieben bleiben die Punkte fest an ihrem Ort.
+const HIMMEL_PX = 76;
+function himmelPunkte() {
+  const z = map.getZoom(), welt = 512 * Math.pow(2, z), st = HIMMEL_PX / welt;   // Schritt in Mercator-Einheiten (0..1)
+  const b = map.getBounds(), eb = meta && meta.eu && meta.eu.bounds;
+  let lo0 = b.getWest() - 1, lo1 = b.getEast() + 1, la0 = Math.max(b.getSouth() - 1, -80), la1 = Math.min(b.getNorth() + 1, 80);
+  if (eb) { lo0 = Math.max(lo0, eb[0][0]); lo1 = Math.min(lo1, eb[1][0]); la0 = Math.max(la0, eb[2][1]); la1 = Math.min(la1, eb[0][1]); }
+  const mx = lo => (lo + 180) / 360, my = la => (1 - Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360)) / Math.PI) / 2;
+  const lon = x => x * 360 - 180, lat = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
   const f = [];
-  // quadratisches Raster: gleicher Abstand nach allen Seiten (0,25° Breite ≈ 28 km, Länge auf 53,5° N umgerechnet)
-  const dLa = 0.25, dLo = dLa / Math.cos(53.5 * Math.PI / 180);
-  for (let i = 0, la = 47.0; la <= 55.6; i++, la += dLa) for (let j = 0, lo = 5.0; lo <= 15.8; j++, lo += dLo) {
-    const stufe = (i % 4 === 0 && j % 4 === 0) ? 1 : (i % 2 === 0 && j % 2 === 0) ? 2 : 3;
-    f.push([+(lo + 0.07).toFixed(3), +(la + 0.06).toFixed(3), stufe]);
-  }
+  for (let j = Math.ceil(my(la1) / st); j * st <= my(la0); j++)
+    for (let i = Math.ceil(mx(lo0) / st - (j % 2) / 2); (i + (j % 2) / 2) * st <= mx(lo1); i++)
+      f.push([lon((i + (j % 2) / 2) * st), lat(j * st)]);       // versetzte Reihen: gleichmäßiger Abstand
   return f;
-})();
+}
 function sonnenhoehe(d, lat, lon) {
   const rad = Math.PI / 180, n = d.getTime() / 864e5 - 10957.5;            // Tage seit J2000
   const L = (280.46 + 0.9856474 * n) % 360, g = (357.528 + 0.9856003 * n) % 360;
@@ -212,9 +215,9 @@ function sonnenhoehe(d, lat, lon) {
 }
 function himmelDaten() {
   const t = idx > 0 && meta ? new Date(meta.schritte[idx].zeit) : new Date();
-  return { type: 'FeatureCollection', features: HIMMEL_PUNKTE.map(([lo, la, st]) => ({ type: 'Feature',
+  return { type: 'FeatureCollection', features: himmelPunkte().map(([lo, la]) => ({ type: 'Feature',
     geometry: { type: 'Point', coordinates: [lo, la] },
-    properties: { st, bild: sonnenhoehe(t, la, lo) > -0.833 ? 'sonne' : 'mond' } })) };
+    properties: { bild: sonnenhoehe(t, la, lo) > -0.833 ? 'sonne' : 'mond' } })) };
 }
 function schildBild() {   // blaues Autobahnschild, dehnbar für icon-text-fit
   const c = document.createElement('canvas'); c.width = 40; c.height = 32; const x = c.getContext('2d');
@@ -251,53 +254,6 @@ async function wasserLaden() {
 // Hoch- und Tiefkerne (ICON-EU) mit Namen aus WordPress (Berliner Wetterkarte, von Hand eingetragen)
 let DNAMEN = null;
 const kmAbst = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r; return 6371 * Math.hypot(x, y); };
-let DKERNE = [];
-// Hochs/Tiefs ausserhalb des Ausschnitts: Hinweis am Kartenrand mit Richtungspfeil
-function randKerne() {
-  const el = document.getElementById('rand'); if (!el) return;
-  el.innerHTML = '';
-  if (!document.getElementById('e-druck').checked) return;
-  const w = el.clientWidth, h = el.clientHeight, mi = map.getCenter();
-  const L = 40, R = 34, O = 40, U = 72;              // Abstand zu Bedienfeldern
-  const cx = w / 2, cy = h / 2;
-  for (const f of DKERNE) {
-    const [lon, lat] = f.geometry.coordinates;
-    const p = map.project([lon, lat]);
-    if (p.x >= 20 && p.x <= w - 20 && p.y >= 20 && p.y <= h - 20) continue;
-    const dx = p.x - cx, dy = p.y - cy;
-    let t = 1;
-    if (dx > 0) t = Math.min(t, (w - R - cx) / dx); if (dx < 0) t = Math.min(t, (L - cx) / dx);
-    if (dy > 0) t = Math.min(t, (h - U - cy) / dy); if (dy < 0) t = Math.min(t, (O - cy) / dy);
-    const d = document.createElement('div'); d.className = 'rk';
-    let x = cx + dx * t, y = cy + dy * t;
-    // nicht unter Zeitleiste, Ebenen-Feld, Legende oder Stand-Kasten legen: entlang des Randes verschieben
-    const rb = el.getBoundingClientRect(), seite = Math.abs(x - L) < 1 || Math.abs(x - (w - R)) < 1 ? 'lr' : 'ou';
-    for (let n = 0; n < 6; n++) {
-      let frei = true;
-      for (const id of ['zeit', 'ebenen', 'legende', 'stand']) {
-        const b = document.getElementById(id)?.getBoundingClientRect(); if (!b || !b.width) continue;
-        const l = b.left - rb.left - 26, r = b.right - rb.left + 26, o = b.top - rb.top - 30, u = b.bottom - rb.top + 30;
-        if (x > l && x < r && y > o && y < u) {
-          frei = false;
-          if (seite === 'lr') y = (y > h * 0.6 && o > O) ? o : u;                         // seitlich: am Kasten vorbei nach unten
-          else if (r - l > w * 0.5) y = (y - o < u - y && o > O) ? o : u;                 // breite Kästen: darunter/darüber
-          else x = (x - l < r - x && l > L) ? l : r;
-        }
-      }
-      if (frei) break;
-    }
-    x = Math.min(Math.max(x, L), w - R); y = Math.min(Math.max(y, O), h - U);
-    d.style.left = x + 'px'; d.style.top = y + 'px';
-    d.style.color = f.properties.t === 'H' ? '#1e63d6' : '#d3202a';
-    const km = Math.round(kmAbst({ lat, lon }, { lat: mi.lat, lon: mi.lng }) / 10) * 10;
-    const wkl = Math.atan2(dx, -dy) * 180 / Math.PI;
-    d.innerHTML = '<i style="transform:rotate(' + wkl.toFixed(0) + 'deg)"></i>' + f.properties.t +
-      (f.properties.name ? '<small>' + f.properties.name.toUpperCase() + '</small>' : '') + '<em>' + km + ' km</em>';
-    d.title = (f.properties.t === 'H' ? 'Hoch' : 'Tief') + (f.properties.name ? ' ' + f.properties.name : '') + ' – anklicken zum Hinzoomen';
-    d.onclick = () => map.flyTo({ center: [lon, lat], zoom: Math.min(map.getZoom(), 4.5) });
-    el.appendChild(d);
-  }
-}
 async function druckLaden(s) {
   if (DNAMEN === null) {
     DNAMEN = [];
@@ -314,7 +270,6 @@ async function druckLaden(s) {
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
       properties: { t: c.t, name: best ? best.name : '' } };
   }) };
-  DKERNE = fc.features; randKerne();
   if (map.getSource('druck')) { map.getSource('druck').setData(fc); return; }
   map.addSource('druck', { type: 'geojson', data: fc });
   map.addLayer({ id: 'druck', type: 'symbol', source: 'druck',
@@ -322,13 +277,15 @@ async function druckLaden(s) {
       'text-field': ['format', ['get', 't'], { 'font-scale': 1 }, '\n', {}, ['upcase', ['get', 'name']], { 'font-scale': 0.36 }],
       'text-font': ['Noto Sans Bold'], 'text-size': 40, 'text-line-height': 0.95,
       'text-allow-overlap': true, 'text-ignore-placement': true },
-    paint: { 'text-color': ['case', ['==', ['get', 't'], 'H'], '#1e63d6', '#d3202a'],
-      'text-halo-color': 'rgba(255,255,255,.92)', 'text-halo-width': 2 } });
+    paint: { 'text-color': '#ffffff',
+      'text-halo-color': ['case', ['==', ['get', 't'], 'H'], 'rgba(20,70,160,.85)', 'rgba(170,20,30,.85)'], 'text-halo-width': 2, 'text-halo-blur': 0.5 } });
 }
-function mondBild() {
+function mondBild() {   // Mondsichel im Farbton der Sonne
   const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d');
-  x.fillStyle = '#f3efc8'; x.strokeStyle = '#d8cf8a'; x.lineWidth = 2;
-  x.beginPath(); x.arc(48, 48, 34, 0, 2 * Math.PI); x.arc(64, 40, 30, 0, 2 * Math.PI, true); x.closePath(); x.fill('evenodd');
+  x.fillStyle = 'rgb(255,225,25)';
+  x.beginPath(); x.arc(46, 50, 30, 0, 2 * Math.PI); x.fill();
+  x.globalCompositeOperation = 'destination-out';
+  x.beginPath(); x.arc(61, 40, 26, 0, 2 * Math.PI); x.fill();
   return x.getImageData(0, 0, 96, 96);
 }
 function himmel() {
@@ -337,11 +294,34 @@ function himmel() {
   if (!map.hasImage('mond')) map.addImage('mond', mondBild(), { pixelRatio: 3 });
   const unter = map.getLayer('eu-clouds') ? 'eu-clouds' : map.getLayer('clouds') ? 'clouds' : 'b6';
   map.addSource('himmel', { type: 'geojson', data: himmelDaten() });
-  for (const [id, minzoom, st] of [['himmel-1', 0, 1], ['himmel-2', 7.5, 2], ['himmel-3', 8.5, 3]])
-    map.addLayer({ id, type: 'symbol', source: 'himmel', minzoom, filter: ['==', ['get', 'st'], st],
-      layout: { 'icon-image': ['get', 'bild'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 9, 1, 12, 1.2],
-        'icon-allow-overlap': true, 'icon-ignore-placement': true },
-      paint: { 'icon-opacity': 0.9 } }, unter);
+  map.addLayer({ id: 'himmel', type: 'symbol', source: 'himmel',
+    layout: { 'icon-image': ['get', 'bild'], 'icon-size': 0.75, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    paint: { 'icon-opacity': 0.9 } }, unter);
+}
+// Simulierte Satellitenansicht ersetzt das Wolkenbild; ohne WebGL oder Daten bleibt das alte Bild
+let sat = null, satAn = false;
+function wolkenRaster(sichtbar) {
+  for (const l of ['clouds', 'eu-clouds']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', sichtbar ? 'visible' : 'none');
+}
+function satZeigen(s) {
+  const an = document.getElementById('e-clouds').checked;
+  if (!sat && window.SatSchicht) {
+    try {
+      sat = SatSchicht(map);
+      const vor = ['eu-fog', 'fog', 'eu-precip', 'precip', 'b6'].find(l => map.getLayer(l));
+      map.addLayer(sat.layer, vor);
+    } catch (e) { console.warn(e); sat = null; }
+  }
+  if (!sat) return;
+  const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
+  const t = idx > 0 ? new Date(s.zeit) : new Date();
+  sat.setze('sat_' + s.n + '.png?v=' + ver, meta.bounds, euOk ? 'eu/' + s.eu + '_sat.png' : null, meta.eu && meta.eu.bounds, t).then(ok => {
+    satAn = !!ok;
+    if (map.getLayer('sat')) map.setLayoutProperty('sat', 'visibility', an && satAn ? 'visible' : 'none');
+    wolkenRaster(an && !satAn);
+  });
+  const nx = meta.schritte[idx + 1];
+  if (nx) sat.vorladen('sat_' + nx.n + '.png?v=' + ver);
 }
 function zeigen(i) {
   idx = i;
@@ -362,10 +342,11 @@ function zeigen(i) {
             paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
         }
       }
-      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked ? 'visible' : 'none');
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked && !(e === 'clouds' && satAn) ? 'visible' : 'none');
     }
   }
   if (map.hasImage('sonne')) himmel();
+  satZeigen(s);
   // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
   if (meta.hh_bounds) {
     const id = 'precip-hh', url = 'precip_hh_' + s.n + '.png?v=' + ver, src = map.getSource(id);
@@ -562,13 +543,13 @@ document.getElementById('leg-kopf').onclick = () => document.getElementById('leg
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
 for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] : [id, 'eu-' + id];
+    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
+      id === 'clouds' ? (satAn ? ['sat'] : ['clouds', 'eu-clouds']) : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
 document.getElementById('e-druck').addEventListener('change', ev => {
   if (map.getLayer('druck')) map.setLayoutProperty('druck', 'visibility', ev.target.checked ? 'visible' : 'none');
-  randKerne();
 });
 document.getElementById('e-wasser').addEventListener('change', ev => {
   for (const l of ['wasser', 'wasser-name']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
@@ -584,8 +565,7 @@ document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const z = Math.round(map.getZoom()); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
-map.on('moveend', () => orteMinimum());
-map.on('move', () => randKerne());
+map.on('moveend', () => { orteMinimum(); if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());
 map.on('load', () => { if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }

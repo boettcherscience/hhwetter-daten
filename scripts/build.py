@@ -492,6 +492,9 @@ def main():
                    "typ": auf(z["typ"], GLAT, GLON, "nearest").astype(np.int8),
                    "fog": np.clip(auf(z["fog"], GLAT, GLON), 0, 1),
                    "cl": np.clip(auf(z["cl"], CLAT_, CLON_), 0, 1)}
+            for k_ in ("lo", "mi", "hi", "kv"):
+                if k_ in z.files:
+                    res[k_] = np.clip(auf(z[k_], CLAT_, CLON_), 0, 1)
         except Exception as e:  # noqa: BLE001
             log("EU-Rohfelder", key, "nicht verfügbar:", repr(e))
         eu_roh[key] = res
@@ -697,6 +700,35 @@ def main():
         rgba[..., 2] = np.clip(g.astype(int) + 3, 0, 255).astype(np.uint8)
         rgba[..., 3] = (np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)) * (cin if EU is not None else w_d2c)).astype(np.uint8)
         save_png(rgba, f"clouds_{n}.png")
+
+        # Datentextur für die simulierte Satellitenansicht (wie eu/<h>_sat.png, im D2-Ausschnitt)
+        def ifeld(var):
+            x1 = field(var, h1)
+            x2 = field(var, h1 + 60) if a > 0.01 else None
+            if x1 is None:
+                return None
+            return (1 - a) * x1 + a * x2 if x2 is not None else x1
+        konv = lambda x: np.where(np.isin(np.nan_to_num(x, nan=-1).astype(int), [95, 96, 97, 98, 99]), 1.0,  # noqa: E731
+                                  np.where(np.isin(np.nan_to_num(x, nan=-1).astype(int), [80, 81, 82, 83, 84, 85, 86]), 0.55, 0.0))
+        lagen = {"lo": ifeld("CLCL"), "mi": ifeld("CLCM"), "hi": ifeld("CLCH")}
+        if lagen["lo"] is None:
+            lagen = {"lo": clct, "mi": np.zeros_like(clct), "hi": np.zeros_like(clct)}
+        lagen = {k_: (np.nan_to_num(v_, nan=0.0) / 100.0) for k_, v_ in lagen.items()}
+        lagen["kv"] = konv(ww1) if (ww2 is None or a <= 0.01) else (1 - a) * konv(ww1) + a * konv(ww2)
+        satk = {}
+        for k_, v_ in lagen.items():
+            x0 = v_[cidx]
+            if EU is not None and k_ in EU:
+                x0 = np.where(cin, w_uec * x0 + (1 - w_uec) * EU[k_], EU[k_])
+            else:
+                x0 = np.where(cin, x0, 0.0)
+            satk[k_] = np.clip(gaussian_filter(x0.astype("float32"), 1.0) * (1.6 if k_ == "kv" else 1.0), 0, 1)
+        ch_, cw_ = satk["lo"].shape
+        sat = np.zeros((ch_ * 2, cw_, 4), dtype=np.uint8)
+        sat[:ch_, :, 0], sat[:ch_, :, 1], sat[:ch_, :, 2] = [(satk[k_] * 255).astype(np.uint8) for k_ in ("lo", "mi", "hi")]
+        sat[ch_:, :, 0] = (satk["kv"] * 255).astype(np.uint8)
+        sat[..., 3] = 255
+        save_png(sat, f"sat_{n}.png")
 
         # Nebel: Anteil (zeitlich interpoliert) weichzeichnen, weicher Außenrand statt harter Pixelkante
         f0 = np.where(inside, fogf[idx], 0.0).astype("float32")

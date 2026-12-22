@@ -90,7 +90,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 5 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 6 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -201,6 +201,25 @@ def main():
         rgba[..., 3] = (np.where(c < 0.05, 0, np.clip(30 + c ** 0.8 * 205, 0, 235)) * w_eu).astype(np.uint8)
         B.save_png(rgba, f"eu/{key}_clouds.png")
 
+        # Datentextur für die simulierte Satellitenansicht (Browser rechnet die Feinstruktur dazu):
+        # obere Hälfte R/G/B = tiefe/mittelhohe/hohe Wolken, untere Hälfte R = Konvektion (Schauer/Gewitter)
+        def schicht(var):
+            x = f(var, lead)
+            return None if x is None else np.clip(gaussian_filter(np.nan_to_num(G(x), nan=0.0), 0.8) / 100.0, 0, 1)
+        s_lo, s_mi, s_hi = schicht("CLCL"), schicht("CLCM"), schicht("CLCH")
+        if s_lo is None:
+            s_lo = c
+        s_mi = np.zeros_like(c) if s_mi is None else s_mi
+        s_hi = np.zeros_like(c) if s_hi is None else s_hi
+        kv = np.where(np.isin(w, [95, 96, 97, 98, 99]), 1.0, np.where(np.isin(w, [80, 81, 82, 83, 84, 85, 86]), 0.55, 0.0))
+        kv = np.clip(gaussian_filter(kv.astype("float32"), 1.0) * 1.6, 0, 1)
+        sat = np.zeros((GLAT.shape[0] * 2, GLAT.shape[1], 4), dtype=np.uint8)
+        hh_ = GLAT.shape[0]
+        sat[:hh_, :, 0], sat[:hh_, :, 1], sat[:hh_, :, 2] = (s_lo * 255).astype(np.uint8), (s_mi * 255).astype(np.uint8), (s_hi * 255).astype(np.uint8)
+        sat[hh_:, :, 0] = (kv * 255).astype(np.uint8)
+        sat[..., 3] = 255
+        B.save_png(sat, f"eu/{key}_sat.png")
+
         fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)
         e = np.clip((fogf - 0.25) / 0.35, 0.0, 1.0)
         e = e * e * (3 - 2 * e)                                  # wie ICON-D2 (weicher Rand)
@@ -215,7 +234,9 @@ def main():
                             rr=gaussian_filter(np.nan_to_num(RR, nan=0.0).astype("float32"), SIG)[r0:r1, c0:c1].astype("float16"),
                             typ=typ[r0:r1, c0:c1].astype(np.int8),
                             cl=c[r0:r1, c0:c1].astype("float16"),
-                            fog=fogf[r0:r1, c0:c1].astype("float16"))
+                            fog=fogf[r0:r1, c0:c1].astype("float16"),
+                            lo=s_lo[r0:r1, c0:c1].astype("float16"), mi=s_mi[r0:r1, c0:c1].astype("float16"),
+                            hi=s_hi[r0:r1, c0:c1].astype("float16"), kv=kv[r0:r1, c0:c1].astype("float16"))
 
         # Hoch- und Tiefkerne aus dem Luftdruck (PMSL)
         try:
@@ -263,7 +284,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 5, "stunden": stunden,
+    json.dump({"lauf": run, "version": 6, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
