@@ -100,8 +100,12 @@ void main() {
   float g0 = (205.0 - c * 35.0) / 255.0;
   vec4 basis = vec4(vec3(g0, g0, g0 + 3.0 / 255.0) * rasterAlpha(c), rasterAlpha(c));
   // Randzone zwischen bewölkt und wolkenlos: nur dort wird verfeinert, das Innere bleibt wie bisher
-  float zone = smoothstep(0.0, 0.08, c) * (1.0 - smoothstep(0.55, 0.85, c));
-  if (u_var == 0 || zone <= 0.0) { gl_FragColor = basis; return; }
+  if (u_var == 0) { gl_FragColor = basis; return; }
+  // Umgebung (~4 km) mitteln: so reicht die Randzone auch nach außen ins Wolkenlose
+  float R = 1.0e-4, cs = c * 0.2;
+  for (int i = 0; i < 8; i++) { float w = float(i) * 0.785398; cs += 0.1 * daten(v_m + R * vec2(cos(w), sin(w))).r; }
+  float zone = smoothstep(0.0, 0.12, cs) * (1.0 - smoothstep(0.6, 0.9, cs));
+  if (zone <= 0.0) { gl_FragColor = basis; return; }
 
   // Quellwolken (Schauer) tagsüber/im Sommer gröber und kräftiger
   float lon = (v_m.x * 360.0 - 180.0) * 0.0174533;
@@ -131,11 +135,11 @@ void main() {
     vec2 gr = normalize(vec2(cx, cy) + 1e-6);
     vec2 tg = vec2(-gr.y, gr.x);
     vec2 q = vec2(dot(v_p, tg) * 0.3, dot(v_p, gr) * 1.6);     // längs der Kante gedehnt
-    n = fbm(q, 5.0, 12.0, 0.6, 0.25, skal) * 0.8 + 0.3 * fbm(v_p, 7.0, 12.0, 0.6, 0.6, skal);
+    n = fbm(q, 4.0, 12.0, 0.62, 0.0, skal) * 1.1 + 0.25 * fbm(v_p, 7.0, 12.0, 0.6, 0.6, skal);
   }
   // Bedeckung an der Kante verschieben (Mittel bleibt gleich), dann wie bisher einfärben
-  float amp = 0.55 * zone * mix(1.0, 1.3, konv);
-  float ce = clamp(c + amp * n, 0.0, 1.0);
+  float amp = 0.75 * zone * mix(1.0, 1.25, konv);
+  float ce = clamp(mix(c, cs, zone) + amp * n, 0.0, 1.0);
   float aa = fwidth(ce);
   float a = rasterAlpha(max(ce, 0.051)) * smoothstep(0.05 - aa, 0.05 + aa + 0.03, ce);
   float g = (205.0 - ce * 35.0) / 255.0;
