@@ -393,7 +393,8 @@ function wasserAuswahl() {
   const abst = Math.max(60, Math.min(110, W / 10)), orteK = ortKaesten();
   // Kasten der Wasser-Beschriftung (Kreis + Name rechts daneben)
   const kasten = (p, name) => [p.x - 15, p.y - 13, p.x + 22 + name.length * 6.6, p.y + 13];
-  const frei = k => orteK.every(o => k[2] < o[0] || k[0] > o[2] || k[3] < o[1] || k[1] > o[3]);
+  const wasserK = [];                              // schon gesetzte Wasser-Beschriftungen
+  const frei = k => orteK.concat(wasserK).every(o => k[2] < o[0] || k[0] > o[2] || k[3] < o[1] || k[1] > o[3]);
   const VERSATZ = [[0, 0], [0, 34], [0, -34], [0, 60], [0, -60], [-50, 0], [-40, 40], [-40, -40], [40, 40], [40, -40]];
   const gew = [], wahl = [];
   // Platz für einen Punkt suchen: notfalls etwas versetzt, damit keine Ortsbeschriftung überdeckt wird
@@ -403,7 +404,9 @@ function wasserAuswahl() {
       const p = { x: p0.x + dx, y: p0.y + dy };
       if (p.x < 10 || p.y < 10 || p.x > W - 60 || p.y > H - 10 || verdeckt(p)) continue;
       if (!gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst * (weit || 1))) continue;
-      if (!frei(kasten(p, name))) continue;
+      const k = kasten(p, name);
+      if (!frei(k)) continue;
+      wasserK.push([k[0] - 4, k[1] - 4, k[2] + 4, k[3] + 4]);
       return p;
     }
     return null;
@@ -448,7 +451,7 @@ function wasserAuswahl() {
       const ll = map.unproject([k.x, k.y]);
       if (k.t === undefined) k.t = wasserSchaetzung(ll.lng, ll.lat, k.art);
       if (k.t == null || k.genommen) continue;
-      if (nimm({ lo: ll.lng, la: ll.lat, t: k.t }, wort[k.art] + ' (interpoliert)', true, weit)) k.genommen = true;
+      if (nimm({ lo: ll.lng, la: ll.lat, t: k.t }, wort[k.art] + ' (interp.)', true, weit)) k.genommen = true;
     }
   }
   map.getSource('wasser').setData({ type: 'FeatureCollection', features: wahl.map(w => ({ type: 'Feature',
