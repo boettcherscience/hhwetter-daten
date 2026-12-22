@@ -107,6 +107,15 @@ const style = {
     { id: 'mw', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 8,
       filter: ['==', ['get', 'class'], 'motorway'],
       paint: { 'line-color': '#f0a35a', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 13, 2.6] } },
+    { id: 'mw-schild', type: 'symbol', source: 'osm', 'source-layer': 'transportation_name', minzoom: 8,
+      filter: ['all', ['==', ['get', 'class'], 'motorway'], ['has', 'ref'], ['==', ['slice', ['get', 'ref'], 0, 2], 'A ']],
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 8, 260, 12, 420],
+        'text-field': ['slice', ['get', 'ref'], 2, ['index-of', ';', ['concat', ['get', 'ref'], ';']]],
+        'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 12, 12],
+        'text-rotation-alignment': 'viewport', 'text-pitch-alignment': 'viewport',
+        'icon-image': 'schild', 'icon-text-fit': 'both', 'icon-text-fit-padding': [2, 4, 1, 4],
+        'icon-rotation-alignment': 'viewport', 'text-padding': 30 },
+      paint: { 'text-color': '#fff' } },
     { id: 'kueste', type: 'line', source: 'osm', 'source-layer': 'water', filter: ['==', ['get', 'class'], 'ocean'],
       paint: { 'line-color': '#000', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 10, 1.8] } },
     { id: 'b2', type: 'line', source: 'osm', 'source-layer': 'boundary',
@@ -176,6 +185,13 @@ function himmelDaten() {
   return { type: 'FeatureCollection', features: HIMMEL_PUNKTE.map(([lo, la, st]) => ({ type: 'Feature',
     geometry: { type: 'Point', coordinates: [lo, la] },
     properties: { st, bild: sonnenhoehe(t, la, lo) > -0.833 ? 'sonne' : 'mond' } })) };
+}
+function schildBild() {   // blaues Autobahnschild, dehnbar für icon-text-fit
+  const c = document.createElement('canvas'); c.width = 40; c.height = 32; const x = c.getContext('2d');
+  const r = (a, b, w, h, q) => { x.beginPath(); x.moveTo(a + q, b); x.arcTo(a + w, b, a + w, b + h, q); x.arcTo(a + w, b + h, a, b + h, q); x.arcTo(a, b + h, a, b, q); x.arcTo(a, b, a + w, b, q); x.closePath(); };
+  x.fillStyle = '#fff'; r(0, 0, 40, 32, 7); x.fill();
+  x.fillStyle = '#1f5bc4'; r(2.5, 2.5, 35, 27, 5); x.fill();
+  return x.getImageData(0, 0, 40, 32);
 }
 function mondBild() {
   const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d');
@@ -414,7 +430,7 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   });
 }
 document.getElementById('e-str').addEventListener('change', ev => {
-  for (const l of ['str-case', 'str', 'mw-case', 'mw']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+  for (const l of ['str-case', 'str', 'mw-case', 'mw', 'mw-schild']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
 jetztUhr(); setInterval(jetztUhr, 15000);
 document.getElementById('zplus').onclick = () => map.zoomIn();
@@ -425,7 +441,7 @@ document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.
 function zoomAnzeige() { const z = Math.round(map.getZoom()); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
 addEventListener('resize', () => meta && marken());
-map.on('load', () => { map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
+map.on('load', () => { if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }
 </script>
 </body>
