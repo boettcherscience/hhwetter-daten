@@ -41,8 +41,10 @@ WIDTH = 2400          # Niederschlag, Nebel
 CLOUD_DIV = 2         # Wolken in halber Auflösung (weich genug, kleinere Dateien)
 
 # Zeitschritte in Minuten ab jetzt
-NAH = [0, 15, 30, 45, 60, 90, 120]                                           # Minuten ab jetzt
-SCHRITTE = [h * 60 for h in range(3, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]  # ab voller Stunde
+NAH = list(range(0, 121, 15))                                                # Minuten ab jetzt
+VIERTEL_BIS = 6 * 60                                                         # danach Viertelstunden bis +6 h
+SCHRITTE = [h * 60 for h in range(7, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]  # ab voller Stunde
+KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
@@ -332,6 +334,30 @@ def hx_regenrate_fein(shape):
     return rate, zeit
 
 
+HYMEC_URL = "https://opendata.dwd.de/weather/radar/composite/hymecng/composite_HymecNG_LATEST_000-hd5"
+
+
+def hymec_klassen():
+    """Radar-Hydrometeorklassifikation HYMEC (1 km) auf dem D2-Zielgitter (nächster Nachbar).
+    Klassen laut Legende: 0 kein Niederschlag, 1 nicht klassifiziert, 2 Niesel, 3 Regen,
+    4 gefr. Niesel, 5 gefr. Regen, 6 Schneeregen, 7 Schnee, 8 Graupel, 9 Hagel, 10 großer Hagel."""
+    import h5py
+    from pyproj import Transformer
+    h5 = h5py.File(io.BytesIO(get(HYMEC_URL)), "r")
+    att = lambda g, k, d=None: (lambda v: v.decode() if isinstance(v, bytes) else v)(h5[g].attrs.get(k, d))  # noqa: E731
+    tr = Transformer.from_crs("EPSG:4326", att("where", "projdef"), always_xy=True)
+    x0, y0 = tr.transform(float(att("where", "UL_lon")), float(att("where", "UL_lat")))
+    xs, ys = float(att("where", "xscale")), float(att("where", "yscale"))
+    data = h5["dataset1/data1/data"][()]
+    gx, gy = tr.transform(GLON, GLAT)
+    col = np.floor((gx - x0) / xs).astype(int)
+    row = np.floor((y0 - gy) / ys).astype(int)
+    ok = (col >= 0) & (col < data.shape[1]) & (row >= 0) & (row < data.shape[0])
+    out = np.full(GLON.shape, 255, dtype=np.uint8)
+    out[ok] = data[row[ok], col[ok]]
+    return out
+
+
 # --------------------------------------------------------------------------- Sturmböen
 BOE_MIN = 75.0  # km/h
 
@@ -468,6 +494,13 @@ def main():
         log("Radar nicht verfügbar:", e)
         radar = None
 
+    try:
+        hymec = hymec_klassen()
+        log("HYMEC Niederschlagsart geladen")
+    except Exception as e:  # noqa: BLE001
+        log("HYMEC nicht verfügbar:", repr(e))
+        hymec = None
+
     orte_def = json.load(open(os.path.join(HERE, "orte.json"), encoding="utf-8"))
     orte = []
     for gruppe, liste in orte_def.items():
@@ -484,8 +517,14 @@ def main():
     schritte = []
     # Zeitschritte: jetzt, +15 … +120 min (Radar-Nowcast), danach volle Stunden
     h0 = now.replace(minute=0)
-    zeiten = [now + dt.timedelta(minutes=m) for m in NAH] + \
-        [z for z in (h0 + dt.timedelta(minutes=m) for m in SCHRITTE) if z > now + dt.timedelta(minutes=NAH[-1] + 5)]
+    zeiten = [now + dt.timedelta(minutes=m) for m in NAH]
+    # danach Viertelstunden (ICON-D2-RUC) bis +6 h, dann volle Stunden
+    v = (now + dt.timedelta(minutes=NAH[-1] + 5))
+    v = v.replace(minute=(v.minute // 15) * 15) + dt.timedelta(minutes=15)
+    while v <= now + dt.timedelta(minutes=VIERTEL_BIS):
+        zeiten.append(v)
+        v += dt.timedelta(minutes=15)
+    zeiten += [z for z in (h0 + dt.timedelta(minutes=m) for m in SCHRITTE) if z > zeiten[-1] + dt.timedelta(minutes=5)]
     for n, valid in enumerate(zeiten):
         off = int(round((valid - now).total_seconds() / 60))
         lead = (valid - t0).total_seconds() / 60
@@ -507,9 +546,27 @@ def main():
         # Intensität: Radar (Messung bzw. Nowcast bis +120 min), sonst Modell
         quelle = "Modell"
         R = radar.rate(int(round(off / 5.0)) * 5) if (radar and off <= 120) else None
-        if R is not None:
+        if R is not None and off == 0:
             rate = np.where(np.isfinite(R), R, RR)
-            quelle = "Radar" if off == 0 else "Radar-Nowcast"
+            quelle = "Radar"
+        elif R is not None:
+            # bis +60 min Radar-Nowcast, dann über +60…+120 min gleitend zum Modell (im Log-Raum)
+            wm = float(np.clip((off - 60) / 60.0, 0.0, 1.0))
+            lm = np.log(np.nan_to_num(RR, nan=0.0) + 0.01)
+            lr = np.where(np.isfinite(R), (1 - wm) * np.log(np.nan_to_num(R, nan=0.0) + 0.01) + wm * lm, lm)
+            # kräftige Schauer/Gewitter im Modell schon ab +15 min einsetzen und weiterführen
+            dbz = field("DBZ_CMAX", q)
+            konv = (np.nan_to_num(RR, nan=0.0) >= STUFEN[3])
+            if dbz is not None:
+                konv |= np.nan_to_num(G(dbz), nan=-99.0) >= KONV_DBZ
+            if konv.any():
+                konv = gaussian_filter(konv.astype("float32"), 1.5) > 0.3
+                lr = np.where(konv, np.maximum(lr, lm), lr)
+            rate = np.exp(lr) - 0.01
+            rate[rate < 0.005] = 0.0
+            quelle = "Radar-Nowcast" if wm == 0 else ("Radar/Modell" if wm < 1 else "Modell")
+            if konv.any():
+                quelle += " + Konvektion"
         else:
             rate = RR
         rate_roh = np.nan_to_num(rate, nan=0.0).astype("float32")
@@ -532,6 +589,10 @@ def main():
         typ[np.isin(w, [71, 73, 75, 77, 85, 86])] = TYPEN.index("snow")
         typ[np.isin(w, [56, 57, 66, 67])] = TYPEN.index("freezing")
         typ[(mp & (grau_f >= 0.5)) | (FR["PRH_GSP"] > 0.05) | np.isin(w, [96, 99])] = TYPEN.index("hail")
+        if off == 0 and hymec is not None:
+            hk = hymec  # Klassen auf dem Zielgitter
+            for klassen, name in (((2, 3), "rain"), ((4, 5), "freezing"), ((6,), "sleet"), ((7,), "snow"), ((8, 9, 10), "hail")):
+                typ[np.isin(hk, klassen)] = TYPEN.index(name)
         anteil = np.stack([gaussian_filter((typ == ti).astype("float32"), SIG * 2) for ti in range(len(TYPEN))])
         anteil[TYPEN.index("freezing")] *= 2.0
         anteil[TYPEN.index("hail")] *= 2.0
