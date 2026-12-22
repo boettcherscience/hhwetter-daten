@@ -36,7 +36,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #jetzt{white-space:nowrap;font-weight:600;padding-right:4px;border-right:1px solid #c9d1d8;line-height:1.15}
 #jetzt b{display:block;font-size:16px}#jetzt{min-width:92px}#jetzt.vor span{color:#1d3f73}
-#zoom{display:flex;gap:4px;padding-left:6px;border-left:1px solid #c9d1d8}#zoom button{font-size:20px;line-height:1;min-width:34px}
+#zoom{display:flex;flex-direction:column;align-items:center;gap:3px;padding-left:6px;border-left:1px solid #c9d1d8}#zoom .k{display:flex;gap:4px}#zoom .k button{font-size:20px;line-height:1;min-width:34px}#zstufen{display:flex;align-items:center;gap:1px;font-size:10px;line-height:1}#zstufen b{font-size:9px;letter-spacing:.5px;color:#4b5a66;margin-right:3px}#zstufen button{font-size:10.5px;min-width:15px;height:16px;padding:0 2px;border-radius:3px;line-height:16px;background:none;border:0;color:#1d3f73;cursor:pointer}#zstufen button:hover{background:#e6ecf2}#zstufen button.akt{background:#1d3f73;color:#fff}
 #neu{flex:0 0 46px;border:0;border-radius:6px;background:#1d3f73;color:#fff;font-size:22px;cursor:pointer}
 #neu:hover{background:#2a5596}#neu.dreht{animation:dreh .8s linear infinite}@keyframes dreh{to{transform:rotate(360deg)}}
 .vh .nx{font-weight:600;padding-top:4px}
@@ -58,6 +58,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
   <label><input type="checkbox" id="e-wind" checked> Sturmböen</label>
+  <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
 </div>
 <div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
@@ -67,7 +68,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <button id="play" aria-label="abspielen">▶</button>
   <button id="vor" aria-label="später">›</button>
   <div id="spur" role="group" aria-label="Zeitschritte"></div>
-  <div id="zoom"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div>
+  <div id="zoom"><div class="k"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div></div>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
@@ -92,6 +93,14 @@ const style = {
     { id: 'b4', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 5,
       filter: ['all', ['==', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]],
       paint: { 'line-color': '#1b1f1a', 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 10, 1.2] } },
+    { id: 'str-case', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 11,
+      filter: ['any', ['in', ['get', 'class'], ['literal', ['trunk', 'primary']]], ['all', ['>=', ['zoom'], 12], ['==', ['get', 'class'], 'secondary']]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#3d3a2c', 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.6, 13, 3.4] } },
+    { id: 'str', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 11,
+      filter: ['any', ['in', ['get', 'class'], ['literal', ['trunk', 'primary']]], ['all', ['>=', ['zoom'], 12], ['==', ['get', 'class'], 'secondary']]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#f3e3a1', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.7, 13, 2.2] } },
     { id: 'mw-case', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 8,
       filter: ['==', ['get', 'class'], 'motorway'],
       paint: { 'line-color': '#5b2a12', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.6, 13, 4] } },
@@ -143,6 +152,49 @@ function jetztUhr() {
   j.querySelector('span').textContent = vor ? 'Vorhersage' : 'Jetzt';
   j.querySelector('b').textContent = (vor ? zeitTxt(meta.schritte[idx].zeit) : uhr(new Date())) + ' Uhr';
 }
+// Sonne/Mond: feste Punkte auf der Karte, je nach Sonnenstand am gewählten Zeitpunkt
+const HIMMEL_PUNKTE = (() => {
+  const f = [];
+  for (let la = 47.25; la <= 55.5; la += 0.5) for (let lo = 5.25; lo <= 15.5; lo += 0.5) {
+    const i = Math.round((la - 47.25) / 0.5), j = Math.round((lo - 5.25) / 0.5);
+    const stufe = (i % 4 === 0 && j % 4 === 0) ? 1 : (i % 2 === 0 && j % 2 === 0) ? 2 : 3;
+    f.push([lo + (i % 2 ? 0.25 : 0), la + 0.12, stufe]);
+  }
+  return f;
+})();
+function sonnenhoehe(d, lat, lon) {
+  const rad = Math.PI / 180, n = d.getTime() / 864e5 - 10957.5;            // Tage seit J2000
+  const L = (280.46 + 0.9856474 * n) % 360, g = (357.528 + 0.9856003 * n) % 360;
+  const lam = L + 1.915 * Math.sin(g * rad) + 0.02 * Math.sin(2 * g * rad), eps = 23.439 - 4e-7 * n;
+  const dek = Math.asin(Math.sin(eps * rad) * Math.sin(lam * rad));
+  const ra = Math.atan2(Math.cos(eps * rad) * Math.sin(lam * rad), Math.cos(lam * rad)) / rad;
+  const gmst = (280.46061837 + 360.98564736629 * n) % 360, ha = (gmst + lon - ra) * rad;
+  return Math.asin(Math.sin(lat * rad) * Math.sin(dek) + Math.cos(lat * rad) * Math.cos(dek) * Math.cos(ha)) / rad;
+}
+function himmelDaten() {
+  const t = idx > 0 && meta ? new Date(meta.schritte[idx].zeit) : new Date();
+  return { type: 'FeatureCollection', features: HIMMEL_PUNKTE.map(([lo, la, st]) => ({ type: 'Feature',
+    geometry: { type: 'Point', coordinates: [lo, la] },
+    properties: { st, bild: sonnenhoehe(t, la, lo) > -0.833 ? 'sonne' : 'mond' } })) };
+}
+function mondBild() {
+  const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d');
+  x.fillStyle = '#f3efc8'; x.strokeStyle = '#d8cf8a'; x.lineWidth = 2;
+  x.beginPath(); x.arc(48, 48, 34, 0, 2 * Math.PI); x.arc(64, 40, 30, 0, 2 * Math.PI, true); x.closePath(); x.fill('evenodd');
+  return x.getImageData(0, 0, 96, 96);
+}
+function himmel() {
+  const src = map.getSource('himmel');
+  if (src) { src.setData(himmelDaten()); return; }
+  if (!map.hasImage('mond')) map.addImage('mond', mondBild(), { pixelRatio: 3 });
+  const unter = map.getLayer('eu-clouds') ? 'eu-clouds' : map.getLayer('clouds') ? 'clouds' : 'b6';
+  map.addSource('himmel', { type: 'geojson', data: himmelDaten() });
+  for (const [id, minzoom, st] of [['himmel-1', 0, 1], ['himmel-2', 6.5, 2], ['himmel-3', 8, 3]])
+    map.addLayer({ id, type: 'symbol', source: 'himmel', minzoom, filter: ['==', ['get', 'st'], st],
+      layout: { 'icon-image': ['get', 'bild'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 9, 1, 12, 1.2],
+        'icon-allow-overlap': true, 'icon-ignore-placement': true },
+      paint: { 'icon-opacity': 0.9 } }, unter);
+}
 function zeigen(i) {
   idx = i;
   document.querySelectorAll('#spur .p').forEach((b, j) => { b.classList.toggle('an', j <= i); b.classList.toggle('akt', j === i); b.setAttribute('aria-pressed', j === i); });
@@ -165,6 +217,7 @@ function zeigen(i) {
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked ? 'visible' : 'none');
     }
   }
+  if (map.hasImage('sonne')) himmel();
   // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
   if (meta.hh_bounds) {
     const id = 'precip-hh', url = 'precip_hh_' + s.n + '.png?v=' + ver, src = map.getSource(id);
@@ -360,11 +413,19 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
+document.getElementById('e-str').addEventListener('change', ev => {
+  for (const l of ['str-case', 'str', 'mw-case', 'mw']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+});
 jetztUhr(); setInterval(jetztUhr, 15000);
 document.getElementById('zplus').onclick = () => map.zoomIn();
 document.getElementById('zminus').onclick = () => map.zoomOut();
+const ZSTUFEN = [6, 7, 8, 9, 10, 11, 12];
+document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z => '<button data-z="' + z + '" title="Zoomstufe ' + z + '">' + z + '</button>').join(''));
+document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
+function zoomAnzeige() { const z = Math.round(map.getZoom()); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
+map.on('zoomend', zoomAnzeige); zoomAnzeige();
 addEventListener('resize', () => meta && marken());
-map.on('load', () => { laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
+map.on('load', () => { map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }
 </script>
 </body>
