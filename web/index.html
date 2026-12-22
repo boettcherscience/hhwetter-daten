@@ -279,12 +279,13 @@ function randKerne() {
         const l = b.left - rb.left - 26, r = b.right - rb.left + 26, o = b.top - rb.top - 30, u = b.bottom - rb.top + 30;
         if (x > l && x < r && y > o && y < u) {
           frei = false;
-          if (seite === 'lr') y = (y - o < u - y && o > O) ? o : u;
+          if (seite === 'lr' || r - l > w * 0.5) y = (y - o < u - y && o > O) ? o : u;   // breite Kästen: darunter/darüber
           else x = (x - l < r - x && l > L) ? l : r;
         }
       }
       if (frei) break;
     }
+    x = Math.min(Math.max(x, L), w - R); y = Math.min(Math.max(y, O), h - U);
     d.style.left = x + 'px'; d.style.top = y + 'px';
     d.style.color = f.properties.t === 'H' ? '#1e63d6' : '#d3202a';
     const km = Math.round(kmAbst({ lat, lon }, { lat: mi.lat, lon: mi.lng }) / 10) * 10;
