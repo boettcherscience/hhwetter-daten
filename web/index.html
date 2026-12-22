@@ -234,6 +234,7 @@ function orteMinimum(erzwingen) {
       if (aktiv.length + neu.size + gaz.length >= MIN_ORTE) break;
       if (eigene.some(e => Math.abs(e[0] - o[1]) < 0.03 && Math.abs(e[1] - o[2]) < 0.045)) continue;   // schon als eigener Ort da
       const p = map.project([o[2], o[1]]);
+      if (verdeckt(p)) continue;
       if (!gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst)) continue;
       const w = wxWert(o[1], o[2]);
       if (!w) continue;
@@ -334,6 +335,15 @@ async function wasserLaden() {
   }
   wasserAuswahl();
 }
+// Bildschirmpunkt liegt unter einem Bedienfeld (Zeitleiste, Ebenen, Legende, Stand)?
+function verdeckt(p) {
+  const r = map.getCanvas().getBoundingClientRect();
+  for (const id of ['zeit', 'ebenen', 'legende', 'stand']) {
+    const b = document.getElementById(id)?.getBoundingClientRect();
+    if (b && b.width && p.x + r.left > b.left - 10 && p.x + r.left < b.right + 10 && p.y + r.top > b.top - 10 && p.y + r.top < b.bottom + 10) return true;
+  }
+  return false;
+}
 function wasserAuswahl() {
   if (!map.getSource('wasser') || !WASSER.length) return;
   const b = map.getBounds(), W = map.getCanvas().clientWidth || 800, abst = Math.max(60, Math.min(110, W / 10));
@@ -349,6 +359,7 @@ function wasserAuswahl() {
       const l = nachArt[k];
       while (l.length) {
         const w = l.shift(), p = map.project([w.lo, w.la]);
+        if (verdeckt(p)) continue;
         if (gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst)) { gew.push(p); wahl.push(w); runde = true; break; }
       }
       if (wahl.length >= 10) break;
