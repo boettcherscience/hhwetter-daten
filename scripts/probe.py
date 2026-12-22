@@ -22,3 +22,4 @@ for k in f:
     print("hymec top", k, a)
 d = f["dataset1/data1/data"][()]
 u, c = np.unique(d, return_counts=True); print("hymec werte", list(zip(u.tolist()[:30], c.tolist()[:30])))
+print("hymec legend", [(k.decode(), v.decode()) for k, v in f["dataset1/data1/legend"][()]])
