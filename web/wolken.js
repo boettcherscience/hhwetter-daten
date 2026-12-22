@@ -93,69 +93,55 @@ vec2 daten(vec2 m) {
     return texture2D(u_eu, (m - u_eubox.xy) / (u_eubox.zw - u_eubox.xy)).rg;
   return vec2(0.0);
 }
+float rasterAlpha(float c) { return c < 0.05 ? 0.0 : clamp(30.0 + pow(c, 0.8) * 205.0, 0.0, 235.0) / 255.0; }
 void main() {
   vec2 d = daten(v_m);
   float c = d.r, kv = d.g;
-  // bisheriges Wolkenbild (Schichtwolken bleiben so)
   float g0 = (205.0 - c * 35.0) / 255.0;
-  float a0 = c < 0.05 ? 0.0 : clamp(30.0 + pow(c, 0.8) * 205.0, 0.0, 235.0) / 255.0;
-  vec4 basis = vec4(vec3(g0, g0, g0 + 3.0 / 255.0) * a0, a0);
-  float wk = smoothstep(0.03, 0.35, kv) * step(0.05, c);
-  if (wk <= 0.0 || u_var == 0) { gl_FragColor = basis; return; }
+  vec4 basis = vec4(vec3(g0, g0, g0 + 3.0 / 255.0) * rasterAlpha(c), rasterAlpha(c));
+  // Randzone zwischen bewölkt und wolkenlos: nur dort wird verfeinert, das Innere bleibt wie bisher
+  float zone = smoothstep(0.0, 0.08, c) * (1.0 - smoothstep(0.55, 0.85, c));
+  if (u_var == 0 || zone <= 0.0) { gl_FragColor = basis; return; }
 
-  // Sonnenstand: Tag und Sommer -> größere, höhere Quellwolken
+  // Quellwolken (Schauer) tagsüber/im Sommer gröber und kräftiger
   float lon = (v_m.x * 360.0 - 180.0) * 0.0174533;
   float yy = 3.14159265 * (1.0 - 2.0 * v_m.y);
   float lat = atan(0.5 * (exp(yy) - exp(-yy)));
-  float H = lon - u_sslon;
-  float sz = sin(lat) * sin(u_dec) + cos(lat) * cos(u_dec) * cos(H);
-  float hoeheSonne = asin(clamp(sz, -1.0, 1.0)) * 57.2958;
-  float mittag = asin(clamp(cos(lat - u_dec), -1.0, 1.0)) * 57.2958;       // Sonnenhöhe am Mittag (Jahreszeit)
-  float tag = smoothstep(-2.0, 25.0, hoeheSonne);
-  float sommer = smoothstep(15.0, 60.0, mittag);
-  float kraft = clamp(0.25 + 0.45 * tag + 0.30 * sommer * tag + 0.25 * smoothstep(0.6, 1.0, kv), 0.15, 1.0);
-  float skal = mix(1.8, 0.6, kraft);            // < 1: größere Zellen
-  float t = 0.62 - 1.32 * c;                    // Schwelle -> Flächenanteil ~ Bedeckung
+  float sz = sin(lat) * sin(u_dec) + cos(lat) * cos(u_dec) * cos(lon - u_sslon);
+  float tag = smoothstep(-0.03, 0.4, sz);
+  float sommer = smoothstep(0.25, 0.85, cos(lat - u_dec));
+  float konv = smoothstep(0.05, 0.5, kv);
+  float skal = mix(1.0, mix(1.4, 0.6, clamp(0.3 + 0.5 * tag + 0.3 * sommer * tag, 0.0, 1.0)), konv);
 
-  float v = 0.0, rel = 0.0;
+  float n = 0.0;
   if (u_var == 1) {
-    // A: Quellwolken-Felder – runde Kuppeln verschiedener Größe, in Gruppen, Blumenkohlrand
-    float z5 = smin(v_p * F0 * 32.0 * skal + u_off[5]);
-    float z6 = smin(v_p * F0 * 64.0 * skal + u_off[6]);
-    float z7 = smin(v_p * F0 * 128.0 * skal + u_off[7]);
-    float m = fbm(v_p, 3.0, 5.0, 0.6, 0.0, 1.0);
-    float det = fbm(v_p, 8.0, 12.0, 0.6, 0.5, skal);
-    float dom = 0.45 * (1.0 - z6 * z6 * 2.2) * fade(F0 * 64.0 * skal) + 0.3 * (1.0 - z7 * z7 * 2.2) * fade(F0 * 128.0 * skal)
-              + 0.3 * kraft * (1.0 - z5 * z5 * 1.9) + 0.4 * m;
-    v = dom + 0.25 * det - 0.68;
-    rel = dom;
+    // 1: fraktale Küstenlinie – verbogenes Mehrstufen-Rauschen, Detail bis ~50 m
+    vec2 w = vec2(fbm(v_p, 5.0, 8.0, 0.55, 0.0, skal), fbm(v_p + 53.0, 5.0, 8.0, 0.55, 0.0, skal));
+    n = fbm(v_p + w * 6.0 / skal, 5.0, 12.0, 0.58, 0.35, skal);
   } else if (u_var == 2) {
-    // B: turbulente Türme – „Billow“-Rauschen mit scharfen, gezackten Rändern
-    float grob = fbm(v_p, 4.0, 7.0, 0.55, 0.85, skal);
-    float fein = fbm(v_p, 7.0, 12.0, 0.6, 0.9, skal);
-    float m = fbm(v_p, 2.0, 4.0, 0.6, 0.0, 1.0);
-    v = 0.55 * grob + 0.3 * fein + 0.45 * m - 0.36;
-    rel = grob + 0.4 * fein;
+    // 2: ausgefranster Rand – kleine abgelöste Wolkenfetzen vor der Kante
+    float z7 = smin(v_p * F0 * 128.0 * skal + u_off[7]);
+    float z9 = smin(v_p * F0 * 512.0 * skal + u_off[9]);
+    float bl = 0.55 * (1.0 - z7 * z7 * 2.6) * fade(F0 * 128.0 * skal) + 0.35 * (1.0 - z9 * z9 * 2.6) * fade(F0 * 512.0 * skal);
+    n = bl - 0.45 + 0.45 * fbm(v_p, 5.0, 12.0, 0.6, 0.5, skal);
   } else {
-    // C: Konvektionszellen – Zellränder (F2 - F1) als Wolkenbänder, dazu Türme in den Zellknoten
-    vec2 warp = vec2(fbm(v_p, 4.0, 7.0, 0.55, 0.0, skal), fbm(v_p + 37.0, 4.0, 7.0, 0.55, 0.0, skal));   // Zellen verbiegen
-    vec2 w6 = worley2(v_p * F0 * 48.0 * skal + u_off[6] + 0.45 * warp);
-    float rand = (1.0 - smoothstep(0.0, 0.45, w6.y - w6.x)) * (0.75 + 0.5 * fbm(v_p, 6.0, 9.0, 0.6, 0.7, skal));
-    float knoten = 1.0 - w6.x * 1.6;
-    float det = fbm(v_p, 8.0, 12.0, 0.6, 0.6, skal);
-    float m = fbm(v_p, 3.0, 5.0, 0.6, 0.0, 1.0);
-    v = 0.55 * rand * fade(F0 * 48.0 * skal) + 0.25 * kraft * knoten + 0.35 * m + 0.25 * det - 0.32;
-    rel = rand + 0.5 * knoten;
+    // 3: Fasern entlang der Wolkenkante – Rauschen längs der Kante gestreckt
+    float cx = daten(v_m + vec2(4e-5, 0.0)).r - daten(v_m - vec2(4e-5, 0.0)).r;
+    float cy = daten(v_m + vec2(0.0, 4e-5)).r - daten(v_m - vec2(0.0, 4e-5)).r;
+    vec2 gr = normalize(vec2(cx, cy) + 1e-6);
+    vec2 tg = vec2(-gr.y, gr.x);
+    vec2 q = vec2(dot(v_p, tg) * 0.3, dot(v_p, gr) * 1.6);     // längs der Kante gedehnt
+    n = fbm(q, 5.0, 12.0, 0.6, 0.25, skal) * 0.8 + 0.3 * fbm(v_p, 7.0, 12.0, 0.6, 0.6, skal);
   }
-  float aa = fwidth(v) * 0.8;
-  float e = mix(0.05, 0.025, kraft);
-  float dens = smoothstep(t - e - aa, t + e + aa, v);
-  // Helligkeit: höhere Türme heller, Ränder etwas grauer (keine Schatten auf dem Boden)
-  float hell = 0.80 + 0.20 * clamp((rel - t) * 1.5 * (0.6 + 0.6 * kraft), 0.0, 1.0);
-  vec3 farbe = vec3(hell, hell, hell + 0.01);
-  float a = dens * mix(0.82, 0.95, kraft);
-  vec4 konv = vec4(farbe * a, a);
-  gl_FragColor = mix(basis, konv, wk);
+  // Bedeckung an der Kante verschieben (Mittel bleibt gleich), dann wie bisher einfärben
+  float amp = 0.55 * zone * mix(1.0, 1.3, konv);
+  float ce = clamp(c + amp * n, 0.0, 1.0);
+  float aa = fwidth(ce);
+  float a = rasterAlpha(max(ce, 0.051)) * smoothstep(0.05 - aa, 0.05 + aa + 0.03, ce);
+  float g = (205.0 - ce * 35.0) / 255.0;
+  g = mix(g, min(1.0, g + 0.12), konv * smoothstep(0.1, 0.5, ce));    // Quellwolken etwas heller
+  vec4 fein = vec4(vec3(g, g, g + 3.0 / 255.0) * a, a);
+  gl_FragColor = mix(basis, fein, smoothstep(0.0, 0.25, zone));
 }`;
 
   function fuer(gl, src, frag) {
