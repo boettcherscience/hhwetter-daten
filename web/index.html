@@ -790,6 +790,7 @@ document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const z = Math.round(map.getZoom()); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
+window.karte = map;
 map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl();
   map.once('idle', () => { orteMinimum(); map.once('idle', wasserAuswahl); });
   if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
