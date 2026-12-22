@@ -97,7 +97,7 @@ vec2 tief(vec2 p, float c, float kv) {
   float n = fbm(p, 2, 17, 0.55, vec2(1.0));
   // Schichtwolken/Stratocumulus: geschlossene Zellen (~15 km) als Textur
   float sc = n + 0.28 * (1.0 - zellen(p, 4) * 1.3);
-  float v = sc;
+  float v = sc, vr = sc;
   if (konvektiv > 0.01) {
     // Quellwolken: verschieden große Zellen, in Gruppen gehäuft, mit Blumenkohlrand
     float m = fbm(p, 3, 5, 0.6, vec2(1.0));
@@ -106,12 +106,13 @@ vec2 tief(vec2 p, float c, float kv) {
     float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.25 * det - 0.32;
     float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.2 * det - 0.15;                 // Gewitter: große Türme
     v = mix(sc, mix(cu, cb, smoothstep(0.6, 1.0, kv)), konvektiv);
+    vr = v - konvektiv * mix(0.25, 0.2, smoothstep(0.6, 1.0, kv)) * det;   // Relief ohne Feinstruktur: ruhigere Schattierung
   }
   float t = schwelle(c);
   float e = mix(0.09, 0.04, konvektiv);
   float aa = fwidth(v) * 0.8;
   float dens = smoothstep(t - e - aa, t + e + aa, v);
-  float relief = dens * (0.3 + 0.7 * clamp((v - t) * 1.8, 0.0, 1.0)) * mix(0.8, 2.4, konvektiv);
+  float relief = dens * (0.3 + 0.7 * clamp((vr - t) * 1.8, 0.0, 1.0)) * mix(0.8, 2.0, konvektiv);
   return vec2(dens, relief);
 }
 void main() {
@@ -148,8 +149,8 @@ void main() {
   // Licht: Relief der tiefen Wolken über Bildschirmableitungen
   float rel = L.y + am * 0.3;
   vec2 g = vec2(dFdx(rel), -dFdy(rel)) / max(u_pk, 1e-4);
-  g = clamp(g, -3.0, 3.0);
-  vec3 nrm = normalize(vec3(-g * 0.6, 1.0));
+  g = clamp(g * 0.6, -1.5, 1.5);
+  vec3 nrm = normalize(vec3(-g, 1.0));
   vec3 sd = normalize(sonne);
   float lam = clamp(dot(nrm, sd), 0.0, 1.0);
   float licht = clamp(0.96 + 0.9 * (lam - max(sd.z, 0.0)), 0.62, 1.08) * mix(1.0, 0.93, abend);
