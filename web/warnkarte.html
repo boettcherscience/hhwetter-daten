@@ -12,6 +12,9 @@ html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;col
 #map{position:absolute;left:0;right:0;top:30px;bottom:50px}
 #info{position:absolute;left:4px;right:4px;bottom:54px;max-height:58%;overflow:auto;background:rgba(255,255,255,.97);border-radius:6px;box-shadow:0 1px 5px rgba(0,0,0,.3);padding:6px 8px;z-index:5;pointer-events:none}
 #info[hidden]{display:none}
+#unw{position:absolute;left:0;right:0;top:30px;height:22px;line-height:22px;padding:0 8px;background:#c62828;color:#fff;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#unw[hidden]{display:none}
+body.unw #map{top:52px}
 #leg{position:absolute;left:0;right:0;bottom:0;height:50px;padding:3px 6px;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:1px 8px;align-content:center;font-size:10.5px;background:#f4f6f8;border-top:1px solid #d9e0e6}
 #leg i{display:inline-block;width:12px;height:10px;margin-right:3px;border:1px solid rgba(0,0,0,.25);vertical-align:-1px}
 .maplibregl-popup-content{padding:7px 9px;max-height:260px;overflow:auto}
@@ -24,6 +27,7 @@ html,body{margin:0;height:100%;font:12.5px/1.35 "Noto Sans",Arial,sans-serif;col
 </head>
 <body>
 <div id="kopf"><b>DWD-Warnungen</b><span id="stand">lädt …</span></div>
+<div id="unw" hidden>Bitte die aktuellen Unwetterwarnungen beachten</div>
 <div id="map"></div>
 <div id="info" class="pw" hidden></div>
 <div id="leg">
@@ -89,6 +93,12 @@ function einfaerben() {
     f.properties.stufe = l.reduce((s, p) => Math.max(s, STUFE[p.SEVERITY] || 1), 0);
   }
   map.getSource('kreise').setData(kreise);
+  // Unwetter (DWD-Stufe 3/4) in einem der Kreise: Hinweiszeile unter dem Kopf
+  const unw = kreise.features.some(f => f.properties.stufe >= 3);
+  const war = document.body.classList.contains('unw');
+  document.getElementById('unw').hidden = !unw;
+  document.body.classList.toggle('unw', unw);
+  if (war !== unw) map.resize();
 }
 function inhalt(name) {
   const l = warnBeiName.get(name) || [];

@@ -223,14 +223,13 @@ async function windLaden(s) {
 }
 function marken() {
   const n = meta.schritte.length;
-  let ersteStunde = true;
   document.getElementById('spur').innerHTML = meta.schritte.map((s, i) => {
     let t;
     if (i === 0) t = 'jetzt';
-    else if (s.min < 60) t = s.min + "'";
-    else if (s.min <= 120) t = { 60: '1 h', 90: '1½ h', 120: '2 h' }[s.min] || '';
-    else if (new Date(s.zeit).getUTCMinutes() !== 0) t = '';   // Viertelstunden ohne Beschriftung
-    else { const h = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', timeZone: 'Europe/Berlin' }).replace(/\D+$/, ''); t = ersteStunde ? h + ' Uhr' : h; ersteStunde = false; }
+    else if (s.min < 60) t = '+' + s.min + "'";
+    else if (s.min <= 125) t = { 60: '+1 h', 75: '', 90: '+1½ h', 105: '', 120: '+2 h' }[s.min] ?? '';
+    else if (new Date(s.zeit).getUTCMinutes() !== 0) t = '';
+    else t = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: 'numeric', timeZone: 'Europe/Berlin' }).replace(/\D+$/, '') + ' Uhr';
     const titel = i === 0 ? 'jetzt' : zeitTxt(s.zeit) + ' Uhr';
     return '<button class="p' + (i <= idx ? ' an' : '') + (i === idx ? ' akt' : '') + '" data-i="' + i + '" title="' + esc(titel) + '" aria-label="' + esc(titel) + '"><i></i><span>' + esc(t) + '</span></button>';
   }).join('');

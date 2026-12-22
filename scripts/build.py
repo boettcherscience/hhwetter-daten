@@ -42,8 +42,8 @@ CLOUD_DIV = 2         # Wolken in halber Auflösung (weich genug, kleinere Datei
 
 # Zeitschritte in Minuten ab jetzt
 NAH = list(range(0, 121, 15))                                                # Minuten ab jetzt
-VIERTEL_BIS = 6 * 60                                                         # danach Viertelstunden bis +6 h
-SCHRITTE = [h * 60 for h in range(7, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]  # ab voller Stunde
+VIERTEL_BIS = 2 * 60                                                         # Viertelstunden nur bis +2 h
+SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]  # ab +2 h volle Stunden
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
@@ -536,6 +536,19 @@ def main():
         if ww is None or clct is None or t2m is None:
             log("Schritt", off, "übersprungen")
             continue
+        # Wolken und Nebel liegen nur stündlich vor: zwischen den vollen Stunden linear interpolieren
+        h1 = max(60, int(math.floor(lead / 60.0)) * 60)
+        a = float(np.clip((lead - h1) / 60.0, 0.0, 1.0))
+        ww1, ww2 = field("WW", h1), (field("WW", h1 + 60) if a > 0.01 else None)
+        c1, c2 = field("CLCT", h1), (field("CLCT", h1 + 60) if a > 0.01 else None)
+        if ww1 is None:
+            ww1, a = ww, 0.0
+        if c1 is not None and c2 is not None:
+            clct = (1 - a) * c1 + a * c2
+        elif c1 is not None:
+            clct = c1
+        nebel = lambda x: np.isin(np.nan_to_num(x, nan=-1).astype(int), [45, 48]).astype("float32")  # noqa: E731
+        fogf = nebel(ww1) if (ww2 is None or a <= 0.01) else (1 - a) * nebel(ww1) + a * nebel(ww2)
         t2m = t2m - 273.15
         hsnow = field("H_SNOW", h)   # Schneehöhe (m), stündlich
         rates = {v: field(v, q) for v in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP")}
@@ -638,10 +651,13 @@ def main():
         rgba[..., 3] = (np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)) * w_d2c).astype(np.uint8)
         save_png(rgba, f"clouds_{n}.png")
 
-        fog = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5) >= 0.5
+        # Nebel: Anteil (zeitlich interpoliert) weichzeichnen, weicher Außenrand statt harter Pixelkante
+        ff = gaussian_filter(np.where(inside, fogf[idx], 0.0).astype("float32"), SIG * 1.8)
+        edge = np.clip((ff - 0.25) / 0.35, 0.0, 1.0)
+        edge = edge * edge * (3 - 2 * edge)                     # smoothstep
         rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
-        rgba[fog] = (255, 214, 10, 175)
-        rgba[..., 3] = (rgba[..., 3] * w_d2).astype(np.uint8)
+        rgba[..., 0], rgba[..., 1], rgba[..., 2] = 255, 214, 10
+        rgba[..., 3] = (edge * 175 * w_d2).astype(np.uint8)
         save_png(rgba, f"fog_{n}.png")
 
         # Sturmböen (Modell ICON-D2-RUC): Pfeile auf 0,15°-Raster
@@ -663,8 +679,7 @@ def main():
             r_here = float(rate[j, i])
             if r_here >= STARK and t > 0:
                 t = max(t - 1.0, 0.0)
-            wk = int(ww[k]) if np.isfinite(ww[k]) else -1
-            if wk in (45, 48):
+            if float(fogf[k]) >= 0.5:
                 z = "Nebel"
             elif r_here >= STUFEN[0]:
                 z = WORT[TYPEN[int(typ[j, i])]]
