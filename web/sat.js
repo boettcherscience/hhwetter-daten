@@ -1,25 +1,3 @@
-vec2 tief(vec2 p, float c, float kv) {
-  if (c < 0.01) return vec2(0.0);
-  float konvektiv = clamp(kv * 1.4, 0.0, 1.0);
-  float n = fbm(p, 2, 17, 0.55, vec2(1.0));
-  // Schichtwolken/Stratocumulus: geschlossene Zellen (~15 km) als Textur
-  float sc = n + 0.28 * (1.0 - zellen(p, 4) * 1.3);
-  float v = sc;
-  if (konvektiv > 0.01) {
-    // Quellwolken: verschieden große Zellen, in Gruppen gehäuft, mit Blumenkohlrand
-    float m = fbm(p, 3, 5, 0.6, vec2(1.0));
-    float c6 = 1.0 - zellen(p, 6) * 1.45, c7 = 1.0 - zellen(p, 7) * 1.45, c5 = 1.0 - zellen(p, 5) * 1.3;
-    float det = fbm(p, 8, 17, 0.58, vec2(1.0));
-    float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.3 * det - 0.1;
-    float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.25 * det;                 // Gewitter: große Türme
-    v = mix(sc, mix(cu, cb, smoothstep(0.6, 1.0, kv)), konvektiv);
-  }
-  float t = schwelle(c);
-  float e = mix(0.09, 0.04, konvektiv);
-  float dens = smoothstep(t - e, t + e, v);
-  float relief = dens * (0.3 + 0.7 * clamp((v - t) * 1.8, 0.0, 1.0)) * mix(0.45, 2.4, konvektiv);
-  return vec2(dens, relief);
-}
 // Simulierte Satellitenansicht (WebGL-Kartenebene für MapLibre)
 // Grundlage: DWD-Modelldaten (ICON-D2 im Mitteleuropa-Ausschnitt, sonst ICON-EU) als Datentextur:
 //   obere Hälfte R/G/B = Bedeckung tiefer / mittelhoher / hoher Wolken, untere Hälfte R = Konvektion.
@@ -115,16 +93,24 @@ float schwelle(float c) { return 0.62 - 1.32 * c; }
 // tiefe Wolken: Dichte und Höhe (Relief) am Ort p
 vec2 tief(vec2 p, float c, float kv) {
   if (c < 0.01) return vec2(0.0);
-  float n = fbm(p, 2, 17, 0.55, vec2(1.0));
-  // Quellwolken: Zellen mit Blumenkohlrand, je mehr Konvektion desto kräftiger
-  float cu = 1.0 - zellen(p, 6) * 1.55 + 0.45 * fbm(p, 7, 17, 0.6, vec2(1.0));
-  float cb = 1.0 - zellen(p, 4) * 1.35 + 0.35 * fbm(p, 6, 17, 0.6, vec2(1.0));
   float konvektiv = clamp(kv * 1.4, 0.0, 1.0);
-  float v = mix(n, mix(cu, cb, smoothstep(0.6, 1.0, kv)) * 0.9 + n * 0.25, konvektiv);
+  float n = fbm(p, 2, 17, 0.55, vec2(1.0));
+  // Schichtwolken/Stratocumulus: geschlossene Zellen (~15 km) als Textur
+  float sc = n + 0.28 * (1.0 - zellen(p, 4) * 1.3);
+  float v = sc;
+  if (konvektiv > 0.01) {
+    // Quellwolken: verschieden große Zellen, in Gruppen gehäuft, mit Blumenkohlrand
+    float m = fbm(p, 3, 5, 0.6, vec2(1.0));
+    float c6 = 1.0 - zellen(p, 6) * 1.45, c7 = 1.0 - zellen(p, 7) * 1.45, c5 = 1.0 - zellen(p, 5) * 1.3;
+    float det = fbm(p, 8, 17, 0.58, vec2(1.0));
+    float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.3 * det - 0.1;
+    float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.25 * det;                 // Gewitter: große Türme
+    v = mix(sc, mix(cu, cb, smoothstep(0.6, 1.0, kv)), konvektiv);
+  }
   float t = schwelle(c);
-  float e = mix(0.09, 0.045, konvektiv);
+  float e = mix(0.09, 0.04, konvektiv);
   float dens = smoothstep(t - e, t + e, v);
-  float relief = dens * (0.35 + 0.65 * clamp((v - t) * 1.6, 0.0, 1.0)) * mix(0.35, 2.2, konvektiv);
+  float relief = dens * (0.3 + 0.7 * clamp((v - t) * 1.8, 0.0, 1.0)) * mix(0.45, 2.4, konvektiv);
   return vec2(dens, relief);
 }
 void main() {
