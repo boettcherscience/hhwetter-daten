@@ -48,13 +48,14 @@ float gnoise(vec2 x) {
 }
 // Zellenrauschen (Abstand zum nächsten Zellkern) für Quell- und Schäfchenwolken
 float worley(vec2 x) {
-  vec2 i = floor(x), f = fract(x); float d = 9.0;
+  // weiches Zellenrauschen (glattes Minimum) -> runde Kuppeln statt Kanten
+  vec2 i = floor(x), f = fract(x); float acc = 0.0;
   for (int yy = -1; yy <= 1; yy++) for (int xx = -1; xx <= 1; xx++) {
     vec2 g = vec2(float(xx), float(yy));
     vec2 o = vec2(hash(i + g), hash(i + g + vec2(17.0, 31.0)));
-    vec2 r = g + o - f; d = min(d, dot(r, r));
+    vec2 r = g + o - f; acc += exp(-9.0 * length(r));
   }
-  return sqrt(d);
+  return -log(acc) / 9.0;
 }
 // Mehrstufiges Rauschen ab Stufe k0; feinere Stufen werden unterhalb der Pixelgröße ausgeblendet
 float fbm(vec2 p, int k0, int k1, float gain, vec2 streck) {
@@ -101,7 +102,8 @@ vec2 tief(vec2 p, float c, float kv) {
   if (konvektiv > 0.01) {
     // Quellwolken: verschieden große Zellen, in Gruppen gehäuft, mit Blumenkohlrand
     float m = fbm(p, 3, 5, 0.6, vec2(1.0));
-    float c6 = 1.0 - zellen(p, 6) * 1.45, c7 = 1.0 - zellen(p, 7) * 1.45, c5 = 1.0 - zellen(p, 5) * 1.3;
+    float z6 = zellen(p, 6), z7 = zellen(p, 7), z5 = zellen(p, 5);
+    float c6 = 1.0 - z6 * z6 * 2.2, c7 = 1.0 - z7 * z7 * 2.2, c5 = 1.0 - z5 * z5 * 1.9;
     float det = fbm(p, 8, 17, 0.58, vec2(1.0));
     float cu = 0.5 * c6 + 0.3 * c7 + 0.45 * m + 0.25 * det - 0.32;
     float cb = 0.75 * c5 + 0.3 * c6 + 0.35 * m + 0.2 * det - 0.15;                 // Gewitter: große Türme
