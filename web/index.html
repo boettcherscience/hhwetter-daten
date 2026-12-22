@@ -47,6 +47,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #legende h4{margin:0;font-size:12px;cursor:pointer}
 .vh{border-collapse:collapse;font-size:12px}.vh td{padding:1px 5px;white-space:nowrap}.vh td.t{font-weight:700;text-align:right;text-shadow:0 0 2px #000,0 0 2px #000}.vh caption{font-weight:700;text-align:left;padding-bottom:3px}
 @media(max-width:600px){#zeit output{min-width:96px;font-size:12px}}
+#ebenen .wstr{padding-left:22px;font-size:11.5px}#ebenen .wstr select{font-size:11.5px;padding:0 2px}
 </style>
 </head>
 <body>
@@ -57,6 +58,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
+  <label class="wstr">Struktur <select id="w-var"><option value="0">Standard</option><option value="1">A Kuppeln</option><option value="2">B Türme</option><option value="3">C Zellen</option></select></label>
   <label><input type="checkbox" id="e-wind" checked> Sturmböen</label>
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
@@ -74,6 +76,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <div id="zoom"><div class="k"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div></div>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="wolken.js?v=1"></script>
 <script>
 {
 const OFM = 'https://tiles.openfreemap.org';
@@ -420,6 +423,25 @@ function himmel() {
     layout: { 'icon-image': ['get', 'bild'], 'icon-size': 0.75, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
     paint: { 'icon-opacity': 0.9 } }, unter);
 }
+// Wolkenstruktur-Varianten (A/B/C): Ebene aus wolken.js ersetzt das Wolkenbild, solange gewählt
+let wst = null, wstAn = false;
+function wolkenStruktur(s) {
+  const v = +document.getElementById('w-var').value, an = document.getElementById('e-clouds').checked;
+  if (v && !wst && window.WolkenSchicht) {
+    try { wst = WolkenSchicht(map); map.addLayer(wst.layer, ['eu-fog', 'fog', 'eu-precip', 'precip', 'b6'].find(l => map.getLayer(l))); }
+    catch (e) { console.warn(e); wst = null; }
+  }
+  const raster = ok => { for (const l of ['clouds', 'eu-clouds']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', an && !ok ? 'visible' : 'none'); };
+  if (!wst || !v) { wstAn = false; if (map.getLayer('wolken-struktur')) map.setLayoutProperty('wolken-struktur', 'visibility', 'none'); raster(false); return; }
+  wst.variante(v);
+  const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
+  wst.setze('konv_' + s.n + '.png?v=' + ver, meta.bounds, euOk ? 'eu/' + s.eu + '_konv.png?v=' + ver : null, meta.eu && meta.eu.bounds,
+    idx > 0 ? new Date(s.zeit) : new Date()).then(ok => {
+    wstAn = !!ok;
+    map.setLayoutProperty('wolken-struktur', 'visibility', an && wstAn ? 'visible' : 'none');
+    raster(wstAn);
+  });
+}
 function zeigen(i) {
   idx = i;
   document.querySelectorAll('#spur .p').forEach((b, j) => { b.classList.toggle('an', j <= i); b.classList.toggle('akt', j === i); b.setAttribute('aria-pressed', j === i); });
@@ -439,7 +461,7 @@ function zeigen(i) {
             paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
         }
       }
-      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked ? 'visible' : 'none');
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked && !(e === 'clouds' && wstAn) ? 'visible' : 'none');
     }
   }
   if (map.hasImage('sonne')) himmel();
@@ -459,6 +481,7 @@ function zeigen(i) {
   windLaden(s);
   druckLaden(s);
   isoLaden(s);
+  wolkenStruktur(s);
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
   wxLaden(s);
   const nx = meta.schritte[i + 1];
@@ -641,10 +664,12 @@ document.getElementById('leg-kopf').onclick = () => document.getElementById('leg
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
 for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] : [id, 'eu-' + id];
+    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
+      id === 'clouds' ? (wstAn ? ['wolken-struktur'] : ['clouds', 'eu-clouds']) : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   });
 }
+document.getElementById('w-var').addEventListener('change', () => meta && wolkenStruktur(meta.schritte[idx]));
 document.getElementById('e-iso').addEventListener('change', ev => {
   for (const l of ['iso', 'iso-txt']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });

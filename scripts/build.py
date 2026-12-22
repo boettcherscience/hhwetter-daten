@@ -492,6 +492,8 @@ def main():
                    "typ": auf(z["typ"], GLAT, GLON, "nearest").astype(np.int8),
                    "fog": np.clip(auf(z["fog"], GLAT, GLON), 0, 1),
                    "cl": np.clip(auf(z["cl"], CLAT_, CLON_), 0, 1)}
+            if "kv" in z.files:
+                res["kv"] = np.clip(auf(z["kv"], CLAT_, CLON_), 0, 1)
         except Exception as e:  # noqa: BLE001
             log("EU-Rohfelder", key, "nicht verfügbar:", repr(e))
         eu_roh[key] = res
@@ -697,6 +699,26 @@ def main():
         rgba[..., 2] = np.clip(g.astype(int) + 3, 0, 255).astype(np.uint8)
         rgba[..., 3] = (np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)) * (cin if EU is not None else w_d2c)).astype(np.uint8)
         save_png(rgba, f"clouds_{n}.png")
+
+        # Datentextur für die Wolkenstruktur-Varianten im Browser: R = Bedeckung (wie oben), G = Konvektion
+        try:
+            def konv(x):
+                xi = np.nan_to_num(x, nan=-1).astype(int)
+                return np.where(np.isin(xi, [95, 96, 97, 98, 99]), 1.0, np.where(np.isin(xi, [80, 81, 82, 83, 84, 85, 86]), 0.55, 0.0))
+            kv = konv(ww1) if (ww2 is None or a <= 0.01) else (1 - a) * konv(ww1) + a * konv(ww2)
+            kv0 = kv[cidx]
+            if EU is not None and "kv" in EU:
+                kv0 = np.where(cin, w_uec * kv0 + (1 - w_uec) * EU["kv"], EU["kv"])
+            else:
+                kv0 = np.where(cin, kv0, 0.0)
+            kv0 = np.clip(gaussian_filter(kv0.astype("float32"), 1.0) * 1.5, 0, 1)
+            kt = np.zeros(CLAT_.shape + (4,), dtype=np.uint8)
+            kt[..., 0] = (cl * 255).astype(np.uint8)
+            kt[..., 1] = (kv0 * 255).astype(np.uint8)
+            kt[..., 3] = np.where(cin | (EU is not None), 255, 0).astype(np.uint8)
+            save_png(kt, f"konv_{n}.png")
+        except Exception as e:  # noqa: BLE001
+            log("Konvektionstextur fehlgeschlagen:", repr(e))
 
 
         # Nebel: Anteil (zeitlich interpoliert) weichzeichnen, weicher Außenrand statt harter Pixelkante
