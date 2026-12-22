@@ -264,7 +264,12 @@ function leiste() {
 function naechsterText(o) {
   if (!('naechster' in o)) return null;
   const n = o.naechster;
-  if (!n) return 'kein Niederschlag bis ' + uhr(new Date(Date.now() + 6 * 3600e3)) + ' Uhr';
+  // Vorschau reicht bis zur letzten vollen Stunde innerhalb der nächsten 6 Stunden
+  const ende = new Date(Math.floor((Date.now() + 6 * 3600e3) / 3600e3) * 3600e3);
+  if (!n || new Date(n.zeit) > ende) {
+    const h = ende.toLocaleTimeString('de-DE', { hour: 'numeric', timeZone: 'Europe/Berlin' }).replace(/\D+$/, '');
+    return 'Kein Niederschlag bis ' + h + ' Uhr erwartet';
+  }
   if (n.min <= 5) return n.art + ' jetzt';
   const z = new Date(Math.round(new Date(n.zeit).getTime() / 300000) * 300000);
   return 'nächster ' + n.art + ': ' + uhr(z) + ' Uhr';
@@ -274,16 +279,22 @@ function vorschau(name) {
   const s0 = meta.schritte[idx], tab = document.createElement('table'); tab.className = 'vh';
   const cap = document.createElement('caption'); cap.textContent = o.name; tab.appendChild(cap);
   const t0 = new Date(s0.zeit).getTime();
-  meta.schritte.forEach((s, i) => {
-    const tz = new Date(s.zeit), d = (tz.getTime() - t0) / 60000;
-    if (!(i === idx || (d > 0 && d <= 360 && (s.min <= 120 ? s.min % 30 === 0 : tz.getUTCMinutes() === 0)))) return;
+  const zeile = (i, text) => {
     const t = o.temp[i]; if (t === undefined || t === null) return;
     const tr = tab.insertRow();
-    tr.insertCell().textContent = new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
+    tr.insertCell().textContent = text;
     tr.insertCell().textContent = o.zustand[i] || '';
     const c = tr.insertCell(); c.className = 't'; c.textContent = Math.round(t) + '°'; c.style.color = tfarbe(t);
-    if (i === 0) tr.cells[0].textContent = uhr(new Date());
-  });
+  };
+  // gewählter Zeitpunkt, dann die kommenden 6 vollen Stunden (jeweils nächster Zeitschritt, max. ±8 Min.)
+  zeile(idx, idx === 0 ? uhr(new Date()) : uhr(new Date(s0.zeit)));
+  const h0 = Math.floor(t0 / 3600e3) * 3600e3;
+  for (let k = 1; k <= 6; k++) {
+    const ziel = h0 + k * 3600e3;
+    let best = -1, bd = 8 * 60e3 + 1;
+    meta.schritte.forEach((s, i) => { const dd = Math.abs(new Date(s.zeit).getTime() - ziel); if (dd < bd) { bd = dd; best = i; } });
+    if (best >= 0) zeile(best, uhr(new Date(ziel)));
+  }
   const nx = naechsterText(o);
   if (nx) { const tr = tab.insertRow(), c = tr.insertCell(); c.colSpan = 3; c.className = 'nx'; c.textContent = nx; }
   return tab;
