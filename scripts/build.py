@@ -511,7 +511,7 @@ def main():
             i = int(np.clip((lo - LON0) / (LON1 - LON0) * WIDTH, 0, WIDTH - 1))
             orte.append({"name": o[0], "gruppe": gruppe, "prio": int(o[3]) if len(o) > 3 else 3,
                          "lat": la, "lon": lo, "_k": int(k), "_ji": (j, i), "_aussen": dk * 6371.0 > 5.0,
-                         "temp": [], "zustand": []})
+                         "temp": [], "zustand": [], "schnee": []})
 
     SIG = 2.2
     schritte = []
@@ -537,6 +537,7 @@ def main():
             log("Schritt", off, "übersprungen")
             continue
         t2m = t2m - 273.15
+        hsnow = field("H_SNOW", h)   # Schneehöhe (m), stündlich
         rates = {v: field(v, q) for v in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP")}
         rates = {v: (r * 3600.0 if r is not None else np.zeros_like(t2m)) for v, r in rates.items()}
         total = sum(rates.values())
@@ -654,6 +655,7 @@ def main():
                 e = eu_orte.get(o["name"], {})
                 o["temp"].append(e.get("temp", {}).get(eu_key))
                 o["zustand"].append(e.get("zustand", {}).get(eu_key))
+                o["schnee"].append(None)
                 continue
             k = o["_k"]
             j, i = o["_ji"]
@@ -671,6 +673,8 @@ def main():
                 z = "wolkenlos" if c < 10 else "heiter" if c < 40 else "wolkig" if c < 80 else "bedeckt"
             o["temp"].append(round(t, 1))
             o["zustand"].append(z)
+            sh = float(hsnow[k]) * 100.0 if hsnow is not None and np.isfinite(hsnow[k]) else None   # m -> cm
+            o["schnee"].append(int(round(sh)) if sh is not None and sh >= 0.5 else 0)
 
         schritte.append({"hh": hh_ok, "n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))

@@ -129,9 +129,10 @@ function legende(m) {
 
 function orteDaten() {
   return { type: 'FeatureCollection', features: orte.map(o => {
-    const t = o.temp[idx], z = o.zustand[idx];
+    const t = o.temp[idx], z = o.zustand[idx], sn = o.schnee ? o.schnee[idx] : 0;
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
       properties: { name: o.name, z: z || '', t: (t == null ? '' : Math.round(t) + '°'), tc: t == null ? '#fff' : tfarbe(t),
+        s: sn > 0 ? sn : 0, sc: sn > 0 ? ' ' + sn + ' cm' : '',
         stufe: o.gruppe === 'hamburg' ? 4 : o.prio } };
   }) };
 }
@@ -184,6 +185,18 @@ function zeigen(i) {
   if (nx && nx.hh) { const im = new Image(); im.src = 'precip_hh_' + nx.n + '.png?v=' + ver; }
 }
 
+function flockeBild() {
+  // hellblaue Schneeflocke, 26 px (13 px bei pixelRatio 2)
+  const n = 26, c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'); x.strokeStyle = '#9fdcff'; x.lineWidth = 2.2; x.lineCap = 'round';
+  x.translate(n / 2, n / 2);
+  for (let k = 0; k < 6; k++) {
+    x.beginPath(); x.moveTo(0, 0); x.lineTo(0, -11);
+    x.moveTo(0, -7); x.lineTo(-3.5, -10); x.moveTo(0, -7); x.lineTo(3.5, -10);
+    x.stroke(); x.rotate(Math.PI / 3);
+  }
+  return x.getImageData(0, 0, n, n);
+}
 function pfeilBild() {
   const n = 48, c = document.createElement('canvas'); c.width = c.height = n;
   const x = c.getContext('2d'); x.fillStyle = '#000';
@@ -294,11 +307,18 @@ async function laden() {
     // Hamburger Stadtteile zuletzt: sie haben beim Platzieren Vorrang vor Umlandorten
     const STUFE = [['orte-3', 8.3, ['==', ['get', 'stufe'], 3]], ['orte-2', 7, ['==', ['get', 'stufe'], 2]],
                    ['orte-1', 4.5, ['==', ['get', 'stufe'], 1]], ['orte-hh', 9, ['==', ['get', 'stufe'], 4]]];
+    if (!map.hasImage('flocke')) map.addImage('flocke', flockeBild(), { pixelRatio: 2 });
     for (const [id, minzoom, filter] of STUFE) map.addLayer({ id, type: 'symbol', source: 'orte', minzoom, filter,
-      layout: { 'text-field': ['format',
-          ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
-          ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '  ', {},
-          ['get', 't'], { 'font-scale': 1.15, 'text-color': ['get', 'tc'] }],
+      layout: { 'text-field': ['case', ['>', ['get', 's'], 0],
+          ['format',
+            ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '  ', {},
+            ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.92, 'text-color': '#9fdcff' }, '\n', {},
+            ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '  ', {},
+            ['get', 't'], { 'font-scale': 1.15, 'text-color': ['get', 'tc'] }],
+          ['format',
+            ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
+            ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '  ', {},
+            ['get', 't'], { 'font-scale': 1.15, 'text-color': ['get', 'tc'] }]],
         'text-font': ['Noto Sans Bold'], 'text-size': 12.5, 'text-line-height': 1.15,
         'text-allow-overlap': false, 'text-padding': 1 },
       paint: { 'text-halo-color': 'rgba(15,22,30,.92)', 'text-halo-width': 1.8 } });
