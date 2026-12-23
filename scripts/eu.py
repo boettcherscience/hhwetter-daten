@@ -151,8 +151,8 @@ def fronten(t850, rh850, u850, v850, p=None, kerne=None):
     else:
         P = np.full(G.shape, 1010.0); LAP = np.zeros(G.shape); PG = np.ones(G.shape)
     rinne = np.clip(LAP / 0.6, 0, 1)                        # 0 .. 1 je nach Stärke der Rinne
-    MIN_G = 3.4 - 1.4 * rinne                               # in Rinnen reicht eine schwächere Zone
-    zul = (LAP > -0.15) & (P < 1027) & ((PG > 0.35) | (LAP > 0.3))
+    MIN_G = 3.2 - 1.2 * rinne                               # in Rinnen reicht eine schwächere Zone
+    zul = (LAP > -0.3) & (P < 1030) & ((PG > 0.25) | (LAP > 0.2))
     feats = []
 
     def linie(xs, ys, art, mx, my):
@@ -211,18 +211,29 @@ def fronten(t850, rh850, u850, v850, p=None, kerne=None):
             vn = smp(U) * smp(ex) + smp(V) * smp(ey)
             return gut.astype(int), (smp(ex), smp(ey), vn)
 
+        # je Tief höchstens eine Okklusion: die Achse, die am nächsten am Kern beginnt (< 350 km), bei
+        # Gleichstand die längere
+        beste = {}
         for seg in gen2.lines(0.0):
             if len(seg) < 4:
                 continue
             for _, xs, ys, sl, (sex, sey, svn) in stuecke(seg, typ_okkl, 250.0):
-                sgn = 1 if np.mean(svn[sl]) >= 0 else -1      # Zugrichtung mit dem Wind quer zur Achse
-                linie(xs, ys, "okkl", sgn * np.mean(sex[sl]), sgn * np.mean(sey[sl]))
-                rr_, cc_ = np.clip(seg[sl, 1].astype(int), 0, G.shape[0] - 1), np.clip(seg[sl, 0].astype(int), 0, G.shape[1] - 1)
-                okkl_achse[rr_, cc_] = True
+                for ti, k in enumerate(tiefs):
+                    dk = np.hypot((xs - k["lon"]) * 111.32 * np.cos(np.radians(ys)), (ys - k["lat"]) * 111.32)
+                    if dk.min() > 350:
+                        continue
+                    wert = dk.min() - 0.3 * laenge(xs, ys)
+                    if ti not in beste or wert < beste[ti][0]:
+                        beste[ti] = (wert, xs, ys, seg[sl], np.mean(sex[sl]), np.mean(sey[sl]), np.mean(svn[sl]))
+        for wert, xs, ys, sg, mex, mey, mvn in beste.values():
+            sgn = 1 if mvn >= 0 else -1                       # Zugrichtung mit dem Wind quer zur Achse
+            linie(xs, ys, "okkl", sgn * mex, sgn * mey)
+            rr_, cc_ = np.clip(sg[:, 1].astype(int), 0, G.shape[0] - 1), np.clip(sg[:, 0].astype(int), 0, G.shape[1] - 1)
+            okkl_achse[rr_, cc_] = True
     # --- Kalt-, Warm-, stationäre Fronten
     gen = contourpy.contour_generator(np.arange(D.shape[1]), np.arange(D.shape[0]), np.where(ok, D, np.nan), line_type="Separate")
     # Flanken der Warmluftzunge sind Teil der Okklusion, keine eigenen Kalt-/Warmfronten
-    bei_okkl = (distance_transform_edt(~okkl_achse) * km_px < 230) if okkl_achse.any() else np.zeros(G.shape, bool)
+    bei_okkl = (distance_transform_edt(~okkl_achse) * km_px < 180) if okkl_achse.any() else np.zeros(G.shape, bool)
 
     def typ_front(smp):
         g, dd, mg, zz = smp(G), smp(DD), smp(MIN_G), smp(zul.astype(float))
@@ -253,7 +264,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 12 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 13 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -472,7 +483,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 12, "stunden": stunden,
+    json.dump({"lauf": run, "version": 13, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
