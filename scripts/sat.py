@@ -162,7 +162,40 @@ def modellnebel(t, w, h):
 STRECKUNG = {}                                                # gemeinsame Helligkeitsstreckung für alle Bereiche
 
 
-def textur(a_geo, vis, fog, zeit, lat, lon):
+def nacht_75(ir, fog, km_px):
+    """Nachtwolken wie Testbild 7.5: Maximum aus Nebel-RGB-Signal (Empfindlichkeit wie 2.2) und Infrarot 10,5 µm
+    (Wolke ab 1 Graustufe unter, voll ab 31 über dem örtlichen Klarhimmel), plus Infrarot-Feinstruktur."""
+    import cv2
+    v = ir.mean(-1).astype(np.float32)
+    # örtlicher Klarhimmel: 12-%-Wert in Kacheln von ca. 60 km, weich geglättet
+    k = max(8, int(round(60 / km_px)))
+    h, w = v.shape
+    ref = np.zeros_like(v)
+    for y0 in range(0, h, k):
+        for x0 in range(0, w, k):
+            blk = v[y0:y0 + k:2, x0:x0 + k:2]
+            ref[y0:y0 + k, x0:x0 + k] = np.percentile(blk, 12)
+    sg = 45 * 60 / 90 / km_px                                   # wie im Testbild (2 x 45 px bei 0,67 km/px)
+    ref = cv2.GaussianBlur(ref, (0, 0), sg)
+    t_ir = np.clip((v - ref + 1) / 32, 0, 1)
+    px = 1.0 / km_px * 0.66                                     # Testbild: 1 px ≈ 0,66 km
+    irs = cv2.GaussianBlur(t_ir, (0, 0), max(0.5, 2 * px))
+    ir_l = cv2.GaussianBlur(irs, (0, 0), max(1.0, 10 * px))
+    if fog is not None:
+        r, g, b = fog[..., 0], fog[..., 1], fog[..., 2]
+        m = np.maximum(np.maximum(r, g), b)
+        tief = np.clip((np.minimum(g, b) - 88) / 80, 0, 1) * np.clip((g - r + 50) / 60, 0, 1)
+        hoch = np.clip((105 - m) / 50, 0, 1)
+        dick = np.clip((r - b - 8) / 70, 0, 1)
+        sv = np.maximum(np.maximum(0.6 * tief, 0.8 * hoch), dick).astype(np.float32)
+        sv = cv2.GaussianBlur(sv, (0, 0), max(0.8, 3 * px))
+    else:
+        sv = 0.0
+    basis = cv2.GaussianBlur(np.maximum(0.75 * sv, irs).astype(np.float32), (0, 0), max(0.5, 3 * px))
+    return np.clip(basis + 0.35 * (irs - ir_l), 0, 1)
+
+
+def textur(a_geo, vis, fog, zeit, lat, lon, ir=None, km_px=2.0):
     """Helligkeit 0..1 für die Darstellung "Wolken echt".
     Tags: Sichtkanal 0,6 µm, durch den Sonnenstand geteilt (sonst wirkt tiefstehende Sonne wie wolkenfrei),
     gestreckt vom dunkelsten Boden (3 %) bis 99,5 %; die Streckung wird vom ersten Bereich (Mitteleuropa)
@@ -175,7 +208,14 @@ def textur(a_geo, vis, fog, zeit, lat, lon):
     tag = np.clip((hoehe - 3) / 7, 0, 1)                      # Sichtkanal ab ca. 3–10° Sonnenhöhe
     warm = np.clip((r - b) / 25.0, 0, 1)
     nacht = np.clip((L - 42) / 105.0, 0, 1) * (1 - warm)
-    tw = tiefe_wolken(fog)
+    if ir is not None:
+        try:
+            nacht = nacht_75(ir, fog, km_px)
+            tw = 0.0
+        except Exception as e:  # noqa: BLE001
+            print("sat: Nachtwolken 7.5 fehlgeschlagen:", repr(e)); tw = tiefe_wolken(fog)
+    else:
+        tw = tiefe_wolken(fog)
     if not np.isscalar(tw):
         nachtgueltig = np.clip((-hoehe - 1) / 4, 0, 1)        # Nebel-RGB nur bei Sonne unter dem Horizont
         nacht = np.maximum(nacht, 0.55 * tw * nachtgueltig)
@@ -238,10 +278,15 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         print(f"sat[{name}]: Nebel-RGB fehlt:", repr(e)); fog0 = None
     import cv2 as _cv
     nebel0 = nebel_aus_rgb(fog0, zeit, lat, lon)
-    t0_ = textur(geo0, vis0, fog0, zeit, lat, lon).astype(np.float32)
-    # Einzelne helle/dunkle Pixel (Rauschen im Nebel-RGB, Stadtlichter) entfernen: Median, bevor geglättet wird
     km_px = (LON1 - LON0) / w * 111.32 * math.cos(math.radians(50))
-    t0_ = _cv.medianBlur((t0_ * 255).astype(np.uint8), 5 if km_px < 1.2 else 3).astype(np.float32) / 255
+    try:
+        ir0 = bild(zeit, w, h, box, "ir105_hrfi", VIS_WMS) if tagant < 0.98 else None
+    except Exception as e:  # noqa: BLE001
+        print(f"sat[{name}]: Infrarot fehlt:", repr(e)); ir0 = None
+    t0_ = textur(geo0, vis0, fog0, zeit, lat, lon, ir=ir0, km_px=km_px).astype(np.float32)
+    if ir0 is None:
+        # Einzelne helle/dunkle Pixel (Rauschen im Nebel-RGB, Stadtlichter) entfernen: Median, bevor geglättet wird
+        t0_ = _cv.medianBlur((t0_ * 255).astype(np.uint8), 5 if km_px < 1.2 else 3).astype(np.float32) / 255
     # Bedeckung für die Zugbahn auch um tiefe Wolken ergänzen
     c0g = c0.copy()                                           # nur GeoColour: für die Zugbahn (vergleichbar mit T-30)
     c0 = np.maximum(c0, np.clip((t0_ - 0.10) / 0.30, 0, 1) * ok0)
@@ -297,11 +342,11 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         alpha = alpha * aussen
         # "Wolken 2" (Vorschlag A): echte Helligkeit als Wolke, Alpha aus der Helligkeit
         tk = cv2.remap(t0_, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        a2 = np.power(np.clip((tk - 0.10) / 0.30, 0, 1), 0.7) * 255 * (gk > 0.5)
+        a2 = np.power(np.clip((tk - 0.08) / 0.55, 0, 1), 0.85) * 255 * 0.94 * (gk > 0.5)   # Optik wie Testbild 7.5
         if vor:
             a2 = a2 * rampe
         a2 = a2 * aussen
-        L2 = 150 + 70 * np.power(tk, 0.8)                        # Grautöne wie bei WetterOnline: Niederschlag hebt sich ab
+        L2 = 165 + 70 * np.power(np.clip(tk, 0, 1), 0.7)          # dünn = durchscheinend grau, dicht = deckend hell
         Image.fromarray(np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8), "RGBA").save(
             os.path.join(ZIEL, f"{vor}w2_f{k}.png"), compress_level=6)
         if nebel0 is not None:
