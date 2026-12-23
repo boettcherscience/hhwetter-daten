@@ -62,6 +62,42 @@ TYPEN = ["rain", "sleet", "snow", "freezing", "hail"]  # aufsteigende Priorität
 WORT = {"rain": "Regen", "sleet": "Schneeregen", "snow": "Schnee",
         "freezing": "gefrierender Regen", "hail": "Hagel/Graupel"}
 
+# Wetterzustandstexte: nachts "klar" statt "heiter"/"wolkenlos", Niederschlag mit Stärke,
+# Schnee mit Sturmböen als Schneesturm (ab 65 km/h), starker Schneesturm (ab 80), Blizzard (ab 100)
+STAERKE_WORT = {"rain": ("leichter Regen", "mäßiger Regen", "starker Regen"),
+                "sleet": ("leichter Schneeregen", "mäßiger Schneeregen", "starker Schneeregen"),
+                "snow": ("leichter Schneefall", "mäßiger Schneefall", "starker Schneefall"),
+                "freezing": ("leichter gefrierender Regen", "gefrierender Regen", "starker gefrierender Regen"),
+                "hail": ("Graupel", "Hagel/Graupel", "Hagel/Graupel")}
+ZUSTAENDE = ["wolkenlos", "heiter", "wolkig", "bedeckt", "Nebel", "klar"] + \
+    [w for t in TYPEN for w in STAERKE_WORT[t]] + ["Schneesturm", "starker Schneesturm", "Blizzard"]
+
+
+def sonnenhoehe_grad(lat, lon, zeit):
+    lat, lon = np.radians(np.asarray(lat, float)), np.radians(np.asarray(lon, float))
+    dekl = np.radians(-23.44) * np.cos(2 * np.pi * (zeit.timetuple().tm_yday + 10) / 365)
+    stw = np.radians(15 * (zeit.hour + zeit.minute / 60 - 12)) + lon
+    return np.degrees(np.arcsin(np.sin(lat) * np.sin(dekl) + np.cos(lat) * np.cos(dekl) * np.cos(stw)))
+
+
+def zustand_index(typ, rate, wolken, nebel, boe_kmh, nacht):
+    """Index in ZUSTAENDE (arrays oder Zahlen). typ: Index in TYPEN oder -1; rate mm/h; wolken %."""
+    typ, rate, wolken = np.asarray(typ), np.asarray(rate, float), np.asarray(wolken, float)
+    nebel, boe, nacht = np.asarray(nebel, bool), np.asarray(boe_kmh, float), np.asarray(nacht, bool)
+    z = np.where(wolken < 10, 0, np.where(wolken < 40, 1, np.where(wolken < 80, 2, 3)))
+    z = np.where(nacht & (z <= 1), 5, z)                                   # nachts klar
+    schnee = typ == TYPEN.index("snow")
+    grenzen = np.where(schnee, 0.5, 1.0), np.where(schnee, 2.0, 4.0)
+    stufe = np.where(rate < grenzen[0], 0, np.where(rate < grenzen[1], 1, 2))
+    nied = (rate >= STUFEN[0]) & (typ >= 0)
+    z = np.where(nied, 6 + 3 * np.clip(typ, 0, len(TYPEN) - 1) + stufe, z)
+    basis = 6 + 3 * len(TYPEN)
+    z = np.where(nied & schnee & (boe >= 65), basis, z)
+    z = np.where(nied & schnee & (boe >= 80), basis + 1, z)
+    z = np.where(nied & schnee & (boe >= 100), basis + 2, z)
+    z = np.where(nebel & ~nied, 4, z)
+    return z.astype(int)
+
 STATIONEN = [
     ("10147", "Hamburg-Fuhlsbüttel", 53.633, 9.988),
     ("10146", "Quickborn", 53.733, 9.877),
@@ -412,6 +448,37 @@ def hh_niederschlag(rate_roh, anteil, fein_rate=None):
     return lut[code]
 
 
+def niederschlag_rgba(rate, typ, gewicht=None, up=2.0):
+    """Niederschlagsbild feiner gerechnet: Rate kubisch hochgerechnet und leicht geglättet, Art mitgeführt,
+    äußerer Rand weich auslaufend. So verschwinden die Pixeltreppen an den Farbgrenzen."""
+    import cv2
+    r = np.nan_to_num(np.asarray(rate, np.float32), nan=0.0)
+    H, W = r.shape
+    Wn, Hn = int(round(W * up)), int(round(H * up))
+    ru = np.clip(cv2.resize(r, (Wn, Hn), interpolation=cv2.INTER_CUBIC), 0, None)
+    ru = cv2.GaussianBlur(ru, (0, 0), 0.6 * up)
+    tu = cv2.resize(np.asarray(typ, np.uint8), (Wn, Hn), interpolation=cv2.INTER_NEAREST)
+    st = np.digitize(ru, STUFEN) - 1
+    rgba = np.zeros((Hn, Wn, 4), dtype=np.uint8)
+    for ti, name in enumerate(TYPEN):
+        for si, c in enumerate(PALETTE[name]):
+            m = (tu == ti) & (st == si)
+            if m.any():
+                rgba[m, :3] = hexrgb(c)
+    # Farbe der schwächsten Stufe auch knapp darunter, damit der Rand weich auslaufen kann
+    unter = (st < 0) & (ru > STUFEN[0] * 0.6)
+    for ti, name in enumerate(TYPEN):
+        m = unter & (tu == ti)
+        if m.any():
+            rgba[m, :3] = hexrgb(PALETTE[name][0])
+    x = np.clip((ru - STUFEN[0] * 0.6) / (STUFEN[0] * 0.6), 0, 1)
+    a = 235 * x * x * (3 - 2 * x)
+    if gewicht is not None:
+        a = a * cv2.resize(np.asarray(gewicht, np.float32), (Wn, Hn), interpolation=cv2.INTER_LINEAR)
+    rgba[..., 3] = a.astype(np.uint8)
+    return rgba
+
+
 def wolken_echt(c, gewicht=None, up=1.0, kv=None):
     """Modellwolken im Stil der Satellitendarstellung "Wolken echt" (RGBA, uint8).
 
@@ -440,7 +507,7 @@ def wolken_echt(c, gewicht=None, up=1.0, kv=None):
     if gewicht is not None:
         gw = cv2.resize(np.asarray(gewicht, np.float32), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_LINEAR)
         a = a * gw
-    L = 160 + 95 * np.power(t, 0.8)
+    L = 150 + 70 * np.power(t, 0.8)                                # Grautöne wie die Satellitenwolken
     return np.dstack([L, L, np.minimum(255, L + 4), a]).astype(np.uint8)
 
 
@@ -709,15 +776,7 @@ def main():
         anteil[TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
-        st = np.digitize(rate, STUFEN) - 1
-        rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
-        for ti, name in enumerate(TYPEN):
-            for si, c in enumerate(PALETTE[name]):
-                m = (typ == ti) & (st == si)
-                if m.any():
-                    rgba[m, :3] = hexrgb(c)
-                    rgba[m, 3] = 235
-        rgba[..., 3] = (rgba[..., 3] * (inside if EU is not None else w_d2)).astype(np.uint8)
+        rgba = niederschlag_rgba(rate, typ, (inside if EU is not None else w_d2).astype("float32"), up=2.0)
         # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
         try:
             fr = None
@@ -731,7 +790,7 @@ def main():
             hh = hh_niederschlag(rate_roh, anteil, fr)
             save_png(hh, f"precip_hh_{n}.png")
             j0, j1, i0, i1 = HH_SL
-            rgba[j0:j1, i0:i1, 3] = 0
+            rgba[2 * j0:2 * j1, 2 * i0:2 * i1, 3] = 0
             hh_ok = True
         except Exception as e:  # noqa: BLE001
             log("Feinausschnitt fehlgeschlagen:", repr(e))
@@ -753,7 +812,11 @@ def main():
                 cl0 = wk * SAT["cl"] + (1 - wk) * cl0
         cl = np.clip(gaussian_filter(cl0, 1.0), 0, 1)
         # Darstellung wie die Satellitenwolken: doppelte Auflösung, geschärfte Ränder
-        save_png(wolken_echt(cl, (cin if EU is not None else w_d2c).astype("float32"), up=2.0), f"clouds_{n}.png")
+        gw_ = (cin if EU is not None else w_d2c).astype("float32")
+        save_png(wolken_echt(cl, gw_, up=2.0), f"clouds_{n}.png")
+        # nur Gebiete mit mehr als 6/8 Bewölkung: ergänzen das Satellitenbild ("jetzt"), wo es Wolken übersieht
+        ov = np.clip((cl - 0.70) / 0.10, 0, 1)
+        save_png(wolken_echt(cl, gw_ * ov, up=2.0), f"clouds_ov_{n}.png")
 
         # Datentextur für die Wolkenstruktur-Varianten im Browser: R = Bedeckung (wie oben), G = Konvektion
         try:
@@ -809,13 +872,9 @@ def main():
             r_here = float(rate[j, i])
             if r_here >= STARK and t > 0:
                 t = max(t - 1.0, 0.0)
-            if float(fogf[k]) >= 0.5:
-                z = "Nebel"
-            elif r_here >= STUFEN[0]:
-                z = WORT[TYPEN[int(typ[j, i])]]
-            else:
-                c = float(clct[k])
-                z = "wolkenlos" if c < 10 else "heiter" if c < 40 else "wolkig" if c < 80 else "bedeckt"
+            boe = float(vmax[k]) * 3.6 if vmax is not None and np.isfinite(vmax[k]) else 0.0
+            z = ZUSTAENDE[int(zustand_index(int(typ[j, i]), r_here, float(np.nan_to_num(clct[k])), float(fogf[k]) >= 0.5,
+                                            boe, sonnenhoehe_grad(o["lat"], o["lon"], valid) < -1))]
             o["temp"].append(round(t, 1))
             o["zustand"].append(z)
             sh = float(hsnow[k]) * 100.0 if hsnow is not None and np.isfinite(hsnow[k]) else None   # m -> cm
@@ -830,9 +889,9 @@ def main():
             rr4 = rate[sl]
             tt = np.where((rr4 >= STARK) & (tt > 0), np.maximum(tt - 1.0, 0.0), tt)
             cc = np.nan_to_num(clct[k4], nan=0.0)
-            zc = np.where(cc < 10, 0, np.where(cc < 40, 1, np.where(cc < 80, 2, 3)))
-            zc = np.where(rr4 >= STUFEN[0], 5 + typ[sl].astype(int), zc)
-            zc = np.where(np.nan_to_num(fogf[k4], nan=0.0) >= 0.5, 4, zc)
+            bo4 = np.nan_to_num(vmax[k4], nan=0.0) * 3.6 if vmax is not None else np.zeros(k4.shape)
+            zc = zustand_index(typ[sl].astype(int), rr4, cc, np.nan_to_num(fogf[k4], nan=0.0) >= 0.5, bo4,
+                               sonnenhoehe_grad(GLAT[sl], GLON[sl], valid) < -1)
             wx = np.zeros(k4.shape + (4,), dtype=np.uint8)
             wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
             wx[..., 1] = zc.astype(np.uint8)
@@ -924,7 +983,7 @@ def main():
         "hh_bounds": HH_BOUNDS,
         "stufen_mm_h": STUFEN,
         "stufen_namen": STUFEN_NAMEN,
-        "zustaende": ["wolkenlos", "heiter", "wolkig", "bedeckt", "Nebel"] + [WORT[t] for t in TYPEN],
+        "zustaende": ZUSTAENDE,
         "palette": PALETTE,
         "pruefung": {"bias_K": bias, "mae_K": mae, "stationen": pruef},
         "eu": json.load(open(os.path.join(OUT, "eu", "meta.json"), encoding="utf-8")) if os.path.exists(os.path.join(OUT, "eu", "meta.json")) else None,

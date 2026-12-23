@@ -264,7 +264,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 14 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 15 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -355,22 +355,16 @@ def main():
         anteil[B.TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
-        st = np.digitize(rate, B.STUFEN) - 1
-        rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
-        for ti, name in enumerate(B.TYPEN):
-            for si, c in enumerate(B.PALETTE[name]):
-                m = (typ == ti) & (st == si)
-                if m.any():
-                    rgba[m, :3] = B.hexrgb(c)
-                    rgba[m, 3] = 235
-        rgba[..., 3] = (rgba[..., 3] * w_eu).astype(np.uint8)
-        B.save_png(rgba, f"eu/{key}_precip.png")
+        B.save_png(B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
 
         c = np.clip(gaussian_filter(np.nan_to_num(G(cl), nan=0.0), 0.8) / 100.0, 0, 1)
         kv = np.where(np.isin(w, [95, 96, 97, 98, 99]), 1.0, np.where(np.isin(w, [80, 81, 82, 83, 84, 85, 86]), 0.55, 0.0))
         kv = np.clip(gaussian_filter(kv.astype("float32"), 1.0) * 1.5, 0, 1)
         # Darstellung wie die Satellitenwolken: 1,5-fache Auflösung, geschärfte Ränder, Schauerwolken heller
         B.save_png(B.wolken_echt(c, w_eu.astype("float32"), up=1.5, kv=kv), f"eu/{key}_clouds.png")
+        if s <= 10:                                     # Ergänzung > 6/8 nur für die ersten Stunden (Satellitenzeitraum)
+            B.save_png(B.wolken_echt(c, w_eu.astype("float32") * np.clip((c - 0.70) / 0.10, 0, 1), up=1.5, kv=kv),
+                       f"eu/{key}_clouds_ov.png")
         kt = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
         kt[..., 0] = (c * 255).astype(np.uint8)
         kt[..., 1] = (kv * 255).astype(np.uint8)
@@ -456,14 +450,11 @@ def main():
             r_here = float(rr[k])
             if r_here >= B.STARK and t > 0:
                 t = max(t - 1.0, 0.0)
-            if wk in (45, 48):
-                z = "Nebel"
-            elif r_here >= B.STUFEN[0]:
-                z = "Schnee" if wk in (71, 73, 75, 77, 85, 86) else "Schneeregen" if wk in (68, 69, 83, 84) else \
-                    "gefrierender Regen" if wk in (56, 57, 66, 67) else "Regen"
-            else:
-                cc = float(cl[k])
-                z = "wolkenlos" if cc < 10 else "heiter" if cc < 40 else "wolkig" if cc < 80 else "bedeckt"
+            ti = B.TYPEN.index("snow") if wk in (71, 73, 75, 77, 85, 86) else B.TYPEN.index("sleet") if wk in (68, 69, 83, 84) else \
+                B.TYPEN.index("freezing") if wk in (56, 57, 66, 67) else B.TYPEN.index("hail") if wk in (96, 99) else B.TYPEN.index("rain")
+            boe = float(vmax[k]) * 3.6 if vmax is not None and np.isfinite(vmax[k]) else 0.0
+            z = B.ZUSTAENDE[int(B.zustand_index(ti, r_here, float(np.nan_to_num(cl[k])), wk in (45, 48), boe,
+                                                B.sonnenhoehe_grad(float(lat[k]), float(lon[k]), valid) < -1))]
             o["temp"][key] = round(t, 1)
             o["zustand"][key] = z
         stunden.append(key)
@@ -478,7 +469,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 14, "stunden": stunden,
+    json.dump({"lauf": run, "version": 15, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

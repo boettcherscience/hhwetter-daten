@@ -99,8 +99,14 @@ def tiefe_wolken(fog):
     """Nebel-/Tiefe-Wolken-RGB (nachts): tiefe Wolken und Nebel sind grün, freier Boden violett/rot."""
     if fog is None:
         return 0.0
+    import cv2
     r, g, b = fog[..., 0], fog[..., 1], fog[..., 2]
-    return np.clip((g - np.maximum(r, b) - 15) / 60.0, 0, 1)
+    tw = np.clip((g - np.maximum(r, b) - 15) / 60.0, 0, 1).astype(np.float32)
+    # Das Nebel-RGB rauscht nachts stark (3,9-µm-Kanal): nur zusammenhängende Flächen zählen
+    tw = cv2.GaussianBlur(tw, (0, 0), 2.0)
+    tw = cv2.morphologyEx(tw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    flaeche = cv2.blur((tw > 0.4).astype(np.float32), (25, 25))
+    return tw * np.clip((flaeche - 0.25) / 0.25, 0, 1)
 
 
 STRECKUNG = {}                                                # gemeinsame Helligkeitsstreckung für alle Bereiche
@@ -182,6 +188,9 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         print(f"sat[{name}]: Nebel-RGB fehlt:", repr(e)); fog0 = None
     import cv2 as _cv
     t0_ = textur(geo0, vis0, fog0, zeit, lat, lon).astype(np.float32)
+    # Einzelne helle/dunkle Pixel (Rauschen im Nebel-RGB, Stadtlichter) entfernen: Median, bevor geglättet wird
+    km_px = (LON1 - LON0) / w * 111.32 * math.cos(math.radians(50))
+    t0_ = _cv.medianBlur((t0_ * 255).astype(np.uint8), 5 if km_px < 1.2 else 3).astype(np.float32) / 255
     # Bedeckung für die Zugbahn auch um tiefe Wolken ergänzen
     c0g = c0.copy()                                           # nur GeoColour: für die Zugbahn (vergleichbar mit T-30)
     c0 = np.maximum(c0, np.clip((t0_ - 0.10) / 0.30, 0, 1) * ok0)
@@ -240,7 +249,7 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         if vor:
             a2 = a2 * rampe
         a2 = a2 * aussen
-        L2 = 160 + 95 * np.power(tk, 0.8)
+        L2 = 150 + 70 * np.power(tk, 0.8)                        # Grautöne wie bei WetterOnline: Niederschlag hebt sich ab
         Image.fromarray(np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8), "RGBA").save(
             os.path.join(ZIEL, f"{vor}w2_f{k}.png"), compress_level=6)
         zeiten.append((zeit + dt.timedelta(minutes=k * SCHRITT_MIN)).isoformat())
