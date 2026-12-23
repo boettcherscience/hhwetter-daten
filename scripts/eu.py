@@ -100,7 +100,7 @@ def isobaren(p, abstand=5):
     return {"type": "FeatureCollection", "features": f}
 
 
-def fronten(t850, rh850, u850, v850, p=None, kerne=None):
+def fronten(t850, rh850, u850, v850, p=None, kerne=None, rr=None):
     """Objektive Frontenanalyse (nach Hewson 1998) aus ICON-EU 850 hPa, als GeoJSON-Linien.
 
     Thermischer Parameter ist die äquivalentpotentielle Temperatur theta_e. Kalt-/Warmfronten liegen dort,
@@ -151,8 +151,13 @@ def fronten(t850, rh850, u850, v850, p=None, kerne=None):
     else:
         P = np.full(G.shape, 1010.0); LAP = np.zeros(G.shape); PG = np.ones(G.shape)
     rinne = np.clip(LAP / 0.6, 0, 1)                        # 0 .. 1 je nach Stärke der Rinne
-    MIN_G = 3.2 - 1.2 * rinne                               # in Rinnen reicht eine schwächere Zone
-    zul = (LAP > -0.3) & (P < 1030) & ((PG > 0.25) | (LAP > 0.2))
+    if rr is not None:                                      # großflächiger Niederschlag gehört meist zu einer Front
+        R8 = gaussian_filter(np.nan_to_num(rr[::st, ::st], nan=0.0), 3.0)
+        regen = np.clip(R8 / 0.8, 0, 1)
+    else:
+        regen = np.zeros(G.shape)
+    MIN_G = 3.2 - 1.2 * rinne - 1.0 * regen                 # in Rinnen und Regengebieten reicht eine schwächere Zone
+    zul = (LAP > -0.3) & (P < 1030) & ((PG > 0.25) | (LAP > 0.2) | (regen > 0.5))
     feats = []
 
     def linie(xs, ys, art, mx, my):
@@ -249,7 +254,78 @@ def fronten(t850, rh850, u850, v850, p=None, kerne=None):
             f = -1 if art == "warm" else 1
             linie(xs, ys, art, f * np.mean(snx[sl]), f * np.mean(sny[sl]))
 
-    return {"type": "FeatureCollection", "features": feats}
+    return {"type": "FeatureCollection", "features": nachbearbeiten(feats, tiefs)}
+
+
+def nachbearbeiten(feats, tiefs):
+    """Fronten wie in einer Analysekarte: gleichartige Stücke mit kleinen Lücken verbinden, kurze Reste
+    weglassen, Linien glätten; die Okklusion bis in den Tiefkern verlängern und Kalt- und Warmfront am
+    anderen Ende der Okklusion (Okklusionspunkt) zusammenführen."""
+    km = lambda a, b: math.hypot((a[0] - b[0]) * 111.32 * math.cos(math.radians((a[1] + b[1]) / 2)), (a[1] - b[1]) * 111.32)  # noqa: E731
+    linien = [(f["properties"]["typ"], [list(c) for c in f["geometry"]["coordinates"]]) for f in feats]
+    # 1) verbinden (Richtung bleibt erhalten: Ende an Anfang)
+    geaendert = True
+    while geaendert:
+        geaendert = False
+        for i in range(len(linien)):
+            for j in range(len(linien)):
+                if i == j or linien[i][0] != linien[j][0]:
+                    continue
+                if km(linien[i][1][-1], linien[j][1][0]) < 220:
+                    linien[i] = (linien[i][0], linien[i][1] + linien[j][1])
+                    del linien[j]
+                    geaendert = True
+                    break
+            if geaendert:
+                break
+
+    def laenge(c):
+        return sum(km(c[k], c[k + 1]) for k in range(len(c) - 1))
+
+    def glatt(c, n=5):
+        if len(c) < 5:
+            return c
+        a = np.array(c, float)
+        for _ in range(2):
+            b = a.copy()
+            for k in range(1, len(a) - 1):
+                lo_, hi_ = max(0, k - n // 2), min(len(a), k + n // 2 + 1)
+                b[k] = a[lo_:hi_].mean(0)
+            a = b
+        return a.tolist()
+
+    linien = [(t, glatt(c)) for t, c in linien if laenge(c) >= (250 if t == "okkl" else 500)]
+    # 2) Okklusion ins Tief verlängern, Kalt-/Warmfront am Okklusionspunkt treffen lassen
+    for i, (t, c) in enumerate(linien):
+        if t != "okkl" or not tiefs:
+            continue
+        tief = min(tiefs, key=lambda k: min(km(c[0], (k["lon"], k["lat"])), km(c[-1], (k["lon"], k["lat"]))))
+        tp = (tief["lon"], tief["lat"])
+        if km(c[-1], tp) < km(c[0], tp):
+            c.append([tp[0], tp[1]]); punkt = c[0]
+        else:
+            c.insert(0, [tp[0], tp[1]]); punkt = c[-1]
+        for art in ("kalt", "warm"):
+            beste = None
+            for j, (t2, c2) in enumerate(linien):
+                if t2 != art:
+                    continue
+                for ende in (0, -1):
+                    d = km(c2[ende], punkt)
+                    if d < 600 and (beste is None or d < beste[0]):
+                        beste = (d, j, ende)
+            if beste:
+                _, j, ende = beste
+                c2 = linien[j][1]
+                if ende == 0:
+                    c2.insert(0, [punkt[0], punkt[1]])
+                else:
+                    c2.append([punkt[0], punkt[1]])
+    out = []
+    for t, c in linien:
+        out.append({"type": "Feature", "properties": {"typ": t},
+                    "geometry": {"type": "LineString", "coordinates": [[round(float(x), 2), round(float(y), 2)] for x, y in c]}})
+    return out
 
 def main():
     from scipy.ndimage import distance_transform_edt, gaussian_filter
@@ -425,7 +501,7 @@ def main():
             pl = lambda var: f(f"{var}/lvt1/100/lv1/85000", lead)  # noqa: E731
             t8, r8, u8, v8 = pl("T"), pl("RELHUM"), pl("U"), pl("V")
             if all(x is not None for x in (t8, r8, u8, v8)):
-                fr = fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0 if pm is not None else None, kerne)
+                fr = fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0 if pm is not None else None, kerne, RR)
                 json.dump(fr, open(os.path.join(OUT, f"{key}_fronten.json"), "w"), separators=(",", ":"))
                 if s == 1:
                     B.log("Fronten:", len(fr["features"]), "Linien")
@@ -442,6 +518,8 @@ def main():
                                  float(w_eu[min(GLAT.shape[0] - 1, max(0, int(np.searchsorted(-GLAT[:, 0], -la)))),
                                             min(WIDTH - 1, max(0, int((lo - LON0) / (LON1 - LON0) * WIDTH)))]) > 0.5)
         json.dump(pts, open(os.path.join(OUT, f"{key}_wind.json"), "w"), separators=(",", ":"))
+        if vmax is not None:
+            B.save_png(B.boeen_rgba(np.nan_to_num(G(vmax), nan=0.0) * 3.6, w_eu.astype("float32")), f"eu/{key}_boeen.png")
 
         for name, o in orte.items():
             k = o["k"]

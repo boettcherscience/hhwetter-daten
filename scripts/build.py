@@ -479,6 +479,29 @@ def niederschlag_rgba(rate, typ, gewicht=None, up=2.0):
     return rgba
 
 
+BOE_STUFEN = [50, 65, 75, 90, 105, 120]
+BOE_FARBEN = [(246, 224, 94), (242, 163, 58), (234, 106, 43), (214, 40, 40), (157, 11, 58), (123, 44, 191)]
+
+
+def boeen_rgba(kmh, gewicht=None):
+    """Sturmböen als halbtransparente Farbflächen (ab 50 km/h), Ränder weich."""
+    import cv2
+    v = cv2.GaussianBlur(np.nan_to_num(np.asarray(kmh, np.float32), nan=0.0), (0, 0), 1.2)
+    k = np.digitize(v, BOE_STUFEN) - 1
+    rgba = np.zeros(v.shape + (4,), np.uint8)
+    for i, c in enumerate(BOE_FARBEN):
+        m = k == i
+        rgba[m, :3] = c
+    unter = (k < 0) & (v > BOE_STUFEN[0] - 6)
+    rgba[unter, :3] = BOE_FARBEN[0]
+    x = np.clip((v - (BOE_STUFEN[0] - 6)) / 6.0, 0, 1)
+    a = 120 * x * x * (3 - 2 * x)
+    if gewicht is not None:
+        a = a * np.asarray(gewicht, np.float32)
+    rgba[..., 3] = a.astype(np.uint8)
+    return rgba
+
+
 def wolken_echt(c, gewicht=None, up=1.0, kv=None):
     """Modellwolken im Stil der Satellitendarstellung "Wolken echt" (RGBA, uint8).
 
@@ -858,6 +881,13 @@ def main():
         vmax, u10, v10 = field("VMAX_10M", h), field("U_10M", h), field("V_10M", h)
         pts = boeen_punkte(lat, lon, vmax * 3.6, u10, v10, 0.15, lambda la, lo: LON0 <= lo <= LON1 and LAT0 <= la <= LAT1) if all(x is not None for x in (vmax, u10, v10)) else []
         json.dump(pts, open(os.path.join(OUT, f"wind_{n}.json"), "w"), separators=(",", ":"))
+        try:                                               # Böen als Farbflächen (halbe Auflösung reicht)
+            if vmax is not None:
+                sl2 = (slice(None, None, 2), slice(None, None, 2))
+                gw2 = (inside if EU is not None else w_d2)[sl2].astype("float32")
+                save_png(boeen_rgba(np.nan_to_num(vmax[idx[sl2]], nan=0.0) * 3.6, gw2), f"boeen_{n}.png")
+        except Exception as e:  # noqa: BLE001
+            log("Böenflächen fehlgeschlagen:", repr(e))
 
         for o in orte:
             if o["_aussen"]:

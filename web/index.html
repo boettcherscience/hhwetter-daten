@@ -59,7 +59,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
   <input type="hidden" id="w-var" value="w2">
-  <label><input type="checkbox" id="e-wind" checked> Sturmböen</label>
+  <label><input type="checkbox" id="e-wind"> Wind/Böen</label>
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
   <label><input type="checkbox" id="e-druck" checked> Hoch/Tief</label>
@@ -703,22 +703,46 @@ function pfeilBild() {
   x.lineTo(n / 2 - 5, n - 4); x.lineTo(n / 2 - 5, 20); x.lineTo(9, 22); x.closePath(); x.fill();
   return x.getImageData(0, 0, n, n);
 }
+// Wind: Böen als halbtransparente Farbflächen; an den stärksten Stellen das Windsymbol mit dem Spitzenwert
+// (Pfeil in der Farbe der Böenstärke, zeigt in Zugrichtung, weißer Kreis mit km/h)
+const BOE_GRENZEN = [50, 65, 75, 90, 105, 120];
 async function windLaden(s) {
+  const an = document.getElementById('e-wind').checked;
+  const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
+  for (const [id, url, coords, ok] of [['eu-boeen', 'eu/' + s.eu + '_boeen.png?v=' + ver, meta.eu && meta.eu.bounds, euOk],
+                                       ['boeen', 'boeen_' + s.n + '.png?v=' + ver, meta.bounds, true]]) {
+    if (!coords) continue;
+    if (an && ok) {
+      const src = map.getSource(id);
+      if (src) src.updateImage({ url, coordinates: coords });
+      else {
+        map.addSource(id, { type: 'image', url, coordinates: coords });
+        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } },
+          map.getLayer('eu-precip') ? 'eu-precip' : 'b6');
+      }
+    }
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an && ok ? 'visible' : 'none');
+  }
   const holen = async u => { try { const r = await fetch(u); return r.ok ? await r.json() : []; } catch (e) { return []; } };
-  const [d2, eu] = await Promise.all([holen('wind_' + s.n + '.json?v=' + ver),
-    meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu) ? holen('eu/' + s.eu + '_wind.json') : []]);
+  const [d2, eu] = await Promise.all([holen('wind_' + s.n + '.json?v=' + ver), euOk ? holen('eu/' + s.eu + '_wind.json') : []]);
+  const stufe = g => Math.max(0, BOE_GRENZEN.filter(x => g >= x).length - 1);
   const fc = { type: 'FeatureCollection', features: d2.concat(eu).map(p => ({ type: 'Feature',
-    geometry: { type: 'Point', coordinates: [p[0], p[1]] }, properties: { g: p[2], r: p[3] } })) };
+    geometry: { type: 'Point', coordinates: [p[0], p[1]] }, properties: { g: p[2], r: p[3] - 90, k: stufe(p[2]) } })) };
   if (map.getSource('wind')) { map.getSource('wind').setData(fc); return; }
   if (windStart) return; windStart = true;
-  if (!map.hasImage('pfeil')) map.addImage('pfeil', pfeilBild(), { sdf: true });
+  for (let k = 0; k < 6; k++) if (!map.hasImage('wsym' + k)) {
+    const im = new Image(); im.src = 'wind/sym' + k + '.png'; await im.decode();
+    if (!map.hasImage('wsym' + k)) map.addImage('wsym' + k, im, { pixelRatio: 2 });
+  }
   map.addSource('wind', { type: 'geojson', data: fc });
   map.addLayer({ id: 'wind', type: 'symbol', source: 'wind',
-    layout: { 'icon-image': 'pfeil', 'icon-rotate': ['get', 'r'], 'icon-rotation-alignment': 'map',
-      'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.32, 8, 0.5, 11, 0.7],
-      'visibility': document.getElementById('e-wind').checked ? 'visible' : 'none' },
-    paint: { 'icon-color': ['case', ['>=', ['get', 'g'], 100], '#8a1fd6', '#e3121b'],
-      'icon-halo-color': 'rgba(255,255,255,.85)', 'icon-halo-width': 1.2 } }, 'orte-3');
+    layout: { 'icon-image': ['concat', 'wsym', ['to-string', ['get', 'k']]], 'icon-rotate': ['get', 'r'], 'icon-rotation-alignment': 'map',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.7, 8, 0.9, 11, 1.0], 'symbol-sort-key': ['-', 0, ['get', 'g']],
+      'icon-allow-overlap': false, 'text-allow-overlap': false, 'icon-padding': 6,
+      'text-field': ['to-string', ['get', 'g']], 'text-font': ['Noto Sans Bold'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 4, 9, 8, 11, 11, 12], 'text-rotation-alignment': 'viewport',
+      'visibility': an ? 'visible' : 'none' },
+    paint: { 'text-color': '#333' } }, 'orte-3');
 }
 function marken() {
   const n = meta.schritte.length;
@@ -864,10 +888,11 @@ document.getElementById('leg-kopf').onclick = () => document.getElementById('leg
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
 for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
+    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind', 'boeen', 'eu-boeen'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
       id === 'clouds' ? (wstAn ? ['wolken-struktur'] : ['clouds', 'eu-clouds']) : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
     if (id === 'clouds' && meta) satZeigen(meta.schritte[idx]);
+    if (id === 'wind' && meta && ev.target.checked) windLaden(meta.schritte[idx]);
   });
 }
 
