@@ -667,10 +667,11 @@ function satZeigen(s) {
     }
     if (map.getLayer(id)) {
       map.setLayoutProperty(id, 'visibility', M && ws > 0 ? 'visible' : 'none');
-      map.setPaintProperty(id, 'raster-opacity', ws);
+      map.setPaintProperty(id, 'raster-opacity', Math.min(1, 2 * ws));
     }
   }
-  for (const l of ['clouds', 'eu-clouds']) if (map.getLayer(l)) map.setPaintProperty(l, 'raster-opacity', 1 - ws);
+  // Übergang zugunsten der Wolken: in der Mitte beide Bilder voll deckend (Wolke, wo eines von beiden Wolke zeigt)
+  for (const l of ['clouds', 'eu-clouds']) if (map.getLayer(l)) map.setPaintProperty(l, 'raster-opacity', Math.min(1, 2 * (1 - ws)));
   // Modellgebiete mit mehr als 6/8 Bewölkung ergänzen das Satellitenbild (gleiche Farbwelt), liegen darunter
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const [id, url, coords, ok] of [['clouds-ov', 'clouds_ov_' + s.n + '.png?v=' + ver, meta.bounds, true],
@@ -685,7 +686,7 @@ function satZeigen(s) {
           map.getLayer('sat') ? 'sat' : (map.getLayer('eu-fog') ? 'eu-fog' : 'b6'));
       }
     }
-    if (map.getLayer(id)) { map.setLayoutProperty(id, 'visibility', ws > 0 && ok ? 'visible' : 'none'); map.setPaintProperty(id, 'raster-opacity', ws); }
+    if (map.getLayer(id)) { map.setLayoutProperty(id, 'visibility', ws > 0 && ok ? 'visible' : 'none'); map.setPaintProperty(id, 'raster-opacity', Math.min(1, 2 * ws)); }
   }
 }
 
