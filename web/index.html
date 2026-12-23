@@ -716,7 +716,8 @@ async function laden() {
   } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }
   const zt = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '–';
   document.getElementById('stand').innerHTML = 'Stand ' + zt(meta.radarzeit || meta.erstellt) + ' Uhr' +
-    '<small>Radar ' + zt(meta.radarzeit) + ' · ICON-D2-RUC-Lauf ' + zt(meta.modelllauf) + ' Uhr</small>';
+    '<small>Radar ' + zt(meta.radarzeit) + ' · ICON-D2-RUC-Lauf ' + zt(meta.modelllauf) + ' Uhr' +
+    (meta.sat ? '<br>Wolken jetzt: Satellit ' + zt(meta.sat.zeit) + ' Uhr (enthält veränderte EUMETSAT-Meteosat-Daten ' + new Date(meta.sat.zeit).getUTCFullYear() + ')' : '') + '</small>';
   legende(meta);
   marken();
   leiste();

@@ -51,6 +51,11 @@ jobs:
           path: site/eu
           key: eu-${{ steps.eu.outputs.eu_run }}
 
+      - name: Satelliten-Wolkenmaske (EUMETSAT)
+        timeout-minutes: 3
+        continue-on-error: true
+        run: python scripts/sat.py
+
       - name: DWD-Daten aufbereiten
         run: python scripts/build.py
 

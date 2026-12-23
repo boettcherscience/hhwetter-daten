@@ -476,6 +476,27 @@ def main():
     w_uec = sstep(np.clip(_gf(np.clip(rand(cin) * px_km * CLOUD_DIV / UEBERGANG_KM, 0, 1), 4), 0, 1)) * cin
     eu_roh = {}
 
+    # Satelliten-Wolkenmaske (sat.py): "jetzt" aus Messung, über 2 Stunden ins Modell überblenden
+    SAT = None
+    try:
+        from scipy.interpolate import RegularGridInterpolator as RGI
+        z = np.load(os.path.join(HERE, "..", "sat_roh", "clm.npz"))
+        la, lo = z["lat"][::-1], z["lon"]
+        auf = lambda a: RGI((la, lo), a[::-1].astype("float32"), bounds_error=False, fill_value=0.0)(
+            np.stack([CLAT_.ravel(), CLON_.ravel()], -1)).reshape(CLAT_.shape)
+        g_ok = auf(z["gueltig"])
+        s_cl = auf(z["wolke"] * z["gueltig"]) / np.maximum(g_ok, 1e-3)
+        s_cl = np.clip(_gf(s_cl, 1.2), 0, 1)                      # Pixeltreppen (3–4 km) weich machen
+        rand_s = np.ones(CLAT_.shape, bool)
+        w_s = sstep(np.clip(rand(rand_s) * px_km * CLOUD_DIV / 60.0, 0, 1)) * np.clip((g_ok - 0.5) * 2, 0, 1)
+        SAT = {"cl": s_cl.astype("float32"), "w": w_s.astype("float32"),
+               "zeit": dt.datetime.fromisoformat(str(z["zeit"]))}
+        log("Satellit (EUMETSAT Wolkenmaske):", SAT["zeit"].isoformat())
+    except FileNotFoundError:
+        log("Satellit: keine Daten, nur Modell")
+    except Exception as e:  # noqa: BLE001
+        log("Satellit: nicht verwendet:", repr(e))
+
     def eu_felder(key):
         """ICON-EU-Rohfelder (eu.py) auf das D2-Niederschlags- und Wolkengitter; None, wenn nicht da."""
         if key in eu_roh:
@@ -691,6 +712,13 @@ def main():
             cl0 = np.where(cin, w_uec * cl0 + (1 - w_uec) * EU["cl"], EU["cl"])
         else:
             cl0 = np.where(cin, cl0, 0.0)
+        if SAT is not None:
+            # bis 30 min nach der Satellitenzeit ganz Messung, dann bis +150 min linear ins Modell
+            alt = (valid - SAT["zeit"]).total_seconds() / 60
+            ws = float(np.clip((150 - alt) / 120, 0, 1))
+            if ws > 0:
+                wk = ws * SAT["w"]
+                cl0 = wk * SAT["cl"] + (1 - wk) * cl0
         cl = np.clip(gaussian_filter(cl0, 1.0), 0, 1)
         g = (205 - cl * 35).astype(np.uint8)
         rgba = np.zeros(CLAT_.shape + (4,), dtype=np.uint8)
@@ -873,6 +901,7 @@ def main():
         "palette": PALETTE,
         "pruefung": {"bias_K": bias, "mae_K": mae, "stationen": pruef},
         "eu": json.load(open(os.path.join(OUT, "eu", "meta.json"), encoding="utf-8")) if os.path.exists(os.path.join(OUT, "eu", "meta.json")) else None,
+        "sat": {"zeit": SAT["zeit"].isoformat(), "quelle": "EUMETSAT Meteosat Cloud Mask"} if SAT is not None else None,
         "log": LOG[-60:],
     }
     json.dump(meta, open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
