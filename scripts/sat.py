@@ -88,29 +88,52 @@ def bedeckung(a, zeit, lat, lon):
 VIS_WMS = "https://view.eumetsat.int/geoserver/mtg_fd/wms"
 
 
-def textur(a_geo, vis, zeit, lat, lon):
-    """Helligkeit 0..1 für die Darstellung "Wolken 2": echte Wolkenstruktur aus dem Satelliten.
-    Tags Sichtkanal 0,6 µm (fein), nachts Helligkeit des GeoColour-Infrarotbilds; Bezug für
-    "wolkenfrei" ist der dunkelste Boden (3 %-Wert), damit möglichst viel Wolke erhalten bleibt."""
-    r, g, b = a_geo[..., 0], a_geo[..., 1], a_geo[..., 2]
-    L = (r + g + b) / 3
+def sonnenhoehe(zeit, lat, lon):
     LA, LO = np.meshgrid(np.radians(lat), np.radians(lon), indexing="ij")
     dekl = np.radians(-23.44) * np.cos(2 * np.pi * (zeit.timetuple().tm_yday + 10) / 365)
     stw = np.radians(15 * (zeit.hour + zeit.minute / 60 - 12)) + LO
-    hoehe = np.degrees(np.arcsin(np.sin(LA) * np.sin(dekl) + np.cos(LA) * np.cos(dekl) * np.cos(stw)))
-    tag = np.clip((hoehe - 2) / 6, 0, 1)                      # Sichtkanal erst ab ca. 2–8° Sonnenhöhe brauchbar
+    return np.degrees(np.arcsin(np.sin(LA) * np.sin(dekl) + np.cos(LA) * np.cos(dekl) * np.cos(stw)))
+
+
+def tiefe_wolken(fog):
+    """Nebel-/Tiefe-Wolken-RGB (nachts): tiefe Wolken und Nebel sind grün, freier Boden violett/rot."""
+    if fog is None:
+        return 0.0
+    r, g, b = fog[..., 0], fog[..., 1], fog[..., 2]
+    return np.clip((g - np.maximum(r, b) - 15) / 60.0, 0, 1)
+
+
+STRECKUNG = {}                                                # gemeinsame Helligkeitsstreckung für alle Bereiche
+
+
+def textur(a_geo, vis, fog, zeit, lat, lon):
+    """Helligkeit 0..1 für die Darstellung "Wolken echt".
+    Tags: Sichtkanal 0,6 µm, durch den Sonnenstand geteilt (sonst wirkt tiefstehende Sonne wie wolkenfrei),
+    gestreckt vom dunkelsten Boden (3 %) bis 99,5 %; die Streckung wird vom ersten Bereich (Mitteleuropa)
+    übernommen, damit am Übergang zu Europa keine Kante entsteht.
+    Nachts und in der Dämmerung: Helligkeit des GeoColour-Bildes, ergänzt um tiefe Wolken/Hochnebel aus dem
+    Nebel-RGB (im Infrarot-GeoColour oft unsichtbar, z. B. Stratus mit Sprühregen)."""
+    r, g, b = a_geo[..., 0], a_geo[..., 1], a_geo[..., 2]
+    L = (r + g + b) / 3
+    hoehe = sonnenhoehe(zeit, lat, lon)
+    tag = np.clip((hoehe - 3) / 7, 0, 1)                      # Sichtkanal ab ca. 3–10° Sonnenhöhe
     warm = np.clip((r - b) / 25.0, 0, 1)
     nacht = np.clip((L - 42) / 105.0, 0, 1) * (1 - warm)
+    tw = tiefe_wolken(fog)
+    if not np.isscalar(tw):
+        nachtgueltig = np.clip((-hoehe - 1) / 4, 0, 1)        # Nebel-RGB nur bei Sonne unter dem Horizont
+        nacht = np.maximum(nacht, 0.55 * tw * nachtgueltig)
     t_tag = np.zeros_like(L)
     if vis is not None and (tag > 0.5).mean() > 0.02:
-        v = vis.mean(-1)
-        hell = (tag > 0.5) & (v > 2)
-        lo, hi = np.percentile(v[hell], 3), np.percentile(v[hell], 99.5)
+        v = vis.mean(-1) / np.maximum(np.sin(np.radians(np.maximum(hoehe, 3))), 0.05)
+        hell = (tag > 0.5) & (vis.mean(-1) > 2)
+        if "lo" not in STRECKUNG:
+            STRECKUNG["lo"], STRECKUNG["hi"] = float(np.percentile(v[hell], 3)), float(np.percentile(v[hell], 99.5))
+        lo, hi = STRECKUNG["lo"], STRECKUNG["hi"]
         t_tag = np.clip((v - lo) / max(hi - lo, 1), 0, 1)
     else:
         tag = np.zeros_like(tag)
     return np.clip(tag * t_tag + (1 - tag) * nacht, 0, 1)
-
 
 def main():
     import cv2
@@ -153,8 +176,15 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         vis0 = bild(zeit, w, h, box, "vis06_hrfi", VIS_WMS) if tagant > 0.02 else None
     except Exception as e:  # noqa: BLE001
         print(f"sat[{name}]: Sichtkanal fehlt:", repr(e)); vis0 = None
+    try:
+        fog0 = bild(zeit, w, h, box, "rgb_fog", VIS_WMS) if tagant < 0.98 else None
+    except Exception as e:  # noqa: BLE001
+        print(f"sat[{name}]: Nebel-RGB fehlt:", repr(e)); fog0 = None
     import cv2 as _cv
-    t0_ = textur(geo0, vis0, zeit, lat, lon).astype(np.float32)
+    t0_ = textur(geo0, vis0, fog0, zeit, lat, lon).astype(np.float32)
+    # Bedeckung für die Zugbahn auch um tiefe Wolken ergänzen
+    c0g = c0.copy()                                           # nur GeoColour: für die Zugbahn (vergleichbar mit T-30)
+    c0 = np.maximum(c0, np.clip((t0_ - 0.10) / 0.30, 0, 1) * ok0)
     t0_ = _cv.GaussianBlur(t0_, (0, 0), 0.8)
     print(f"sat[{name}]: {w}x{h} Pixel, mittlere Bedeckung {c0[ok0].mean():.0%}, gültig {ok0.mean():.0%}, Tag-Anteil {tagant:.0%}")
     if ok0.mean() < 0.5:
@@ -167,7 +197,7 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         c1, ok1, _ = bedeckung(bild(zv, w, h, box), zv, lat, lon)
         f = 4
         a1 = cv2.resize((c1 * 255).astype(np.uint8), (w // f, h // f), interpolation=cv2.INTER_AREA)
-        a0 = cv2.resize((c0 * 255).astype(np.uint8), (w // f, h // f), interpolation=cv2.INTER_AREA)
+        a0 = cv2.resize((c0g * 255).astype(np.uint8), (w // f, h // f), interpolation=cv2.INTER_AREA)
         fl = cv2.calcOpticalFlowFarneback(a1, a0, None, 0.5, 4, 25, 5, 7, 1.5, 0)   # Pixel je 30 min
         fl = cv2.GaussianBlur(fl, (0, 0), 6)
         betrag = np.hypot(fl[..., 0], fl[..., 1])
@@ -189,7 +219,7 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         sx = w / (LON1 - LON0); sy = h / (merc(LAT1) - merc(LAT0))
         innen = np.minimum.reduce([(px - dl0) * sx, (dl1 - px) * sx, (py - merc(db0)) * sy, (merc(db1) - py) * sy])
         rand_eu = 40.0 * (D2_BOX[1] - D2_BOX[0]) / BEREICHE["d2"][1] * sx    # gleiche Breite wie die Rampe des feinen Bildes
-        aussen = 1 - np.clip(innen / rand_eu, 0, 1)
+        aussen = (innen < rand_eu * 1.05).astype(np.float32)          # unter der Randrampe des feinen Bildes bleibt Europa voll
     else:
         aussen = 1.0
     zeiten = []
@@ -204,8 +234,6 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         if vor:                                    # feines Bild am Rand weich ins Europabild übergehen lassen
             alpha = alpha * rampe
         alpha = alpha * aussen
-        rgba = np.dstack([grau, grau, grau + 3, alpha]).astype(np.uint8)
-        Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, f"{vor}f{k}.png"), compress_level=6)
         # "Wolken 2" (Vorschlag A): echte Helligkeit als Wolke, Alpha aus der Helligkeit
         tk = cv2.remap(t0_, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         a2 = np.power(np.clip((tk - 0.10) / 0.30, 0, 1), 0.7) * 255 * (gk > 0.5)

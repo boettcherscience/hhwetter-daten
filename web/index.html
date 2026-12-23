@@ -58,7 +58,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
-  <label class="wstr">Darstellung <select id="w-var"><option value="0">Wolken (bisher)</option><option value="w2">Wolken 2 (Satellit echt)</option></select></label>
+  <input type="hidden" id="w-var" value="w2">
   <label><input type="checkbox" id="e-wind" checked> Sturmböen</label>
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
@@ -149,7 +149,7 @@ function legende(m) {
     '<div class="s">gering … sintflutartig (' + m.stufen_mm_h[0] + ' bis über ' + m.stufen_mm_h[m.stufen_mm_h.length - 1] + ' mm/h)</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd60a"></i></div>' +
     '<div class="z"><span class="n">Böen 75–100</span><b style="color:#e3121b">➤</b> <span class="n" style="width:auto">über 100 km/h</span><b style="color:#8a1fd6">➤</b></div>' +
-    '<div class="z"><span class="n">Wolken</span><i style="background:#cdcdd0;opacity:.45"></i><i style="background:#bdbdc0;opacity:.75"></i><i style="background:#aaaaad"></i></div>';
+    '<div class="z"><span class="n">Wolken</span><i style="background:#c8c8cc;opacity:.5"></i><i style="background:#e2e2e6;opacity:.85"></i><i style="background:#f8f8fc"></i></div>';
 }
 
 // mindestens 10 Orte im Ausschnitt: fehlende auf niedrigen Zoomstufen ergänzen
@@ -854,7 +854,7 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
     if (id === 'clouds' && meta) satZeigen(meta.schritte[idx]);
   });
 }
-document.getElementById('w-var').addEventListener('change', () => { if (meta) { wolkenStruktur(meta.schritte[idx]); satZeigen(meta.schritte[idx]); } });
+
 document.getElementById('e-iso').addEventListener('change', ev => {
   for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt', ...FRONT_EBENEN]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });

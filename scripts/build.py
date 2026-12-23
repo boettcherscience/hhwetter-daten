@@ -412,6 +412,38 @@ def hh_niederschlag(rate_roh, anteil, fein_rate=None):
     return lut[code]
 
 
+def wolken_echt(c, gewicht=None, up=1.0, kv=None):
+    """Modellwolken im Stil der Satellitendarstellung "Wolken echt" (RGBA, uint8).
+
+    Die Bedeckung 0..1 wird feiner hochgerechnet (kubisch, Faktor `up`), die Ränder werden nachgeschärft und
+    die Übergänge steiler gemacht. Daraus entsteht eine Helligkeit wie im Satellitenbild: dichte Wolken hell
+    und deckend, dünne grau und durchscheinend; dazu eine leichte, feste Helligkeitsstruktur in der Wolke.
+    Helligkeit und Deckkraft folgen denselben Formeln wie die Satellitenbilder (sat.py)."""
+    import cv2
+    c = np.nan_to_num(np.asarray(c, dtype=np.float32), nan=0.0)
+    if up != 1.0:
+        c = cv2.resize(c, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC)
+    c = np.clip(c, 0, 1)
+    bl = cv2.GaussianBlur(c, (0, 0), 2.0 * up)
+    c = np.clip(c + 0.6 * (c - bl), 0, 1)                         # Ränder schärfen
+    x = np.clip((c - 0.18) / (0.78 - 0.18), 0, 1)
+    cs = x * x * (3 - 2 * x)                                       # steilere Übergänge
+    t = 0.10 + 0.30 * cs + 0.45 * cs * cs
+    if kv is not None:
+        k = cv2.resize(np.asarray(kv, np.float32), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_LINEAR)
+        t = t + 0.15 * k * cs
+    rng = np.random.default_rng(3)                                 # feste Textur: flimmert nicht zwischen Bildern
+    n = cv2.GaussianBlur(rng.standard_normal(c.shape).astype(np.float32), (0, 0), 3.0 * up)
+    n /= max(float(n.std()), 1e-6)
+    t = np.clip(t * (1 + 0.05 * n * cs), 0, 1)
+    a = np.power(np.clip((t - 0.10) / 0.30, 0, 1), 0.7) * 255
+    if gewicht is not None:
+        gw = cv2.resize(np.asarray(gewicht, np.float32), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_LINEAR)
+        a = a * gw
+    L = 160 + 95 * np.power(t, 0.8)
+    return np.dstack([L, L, np.minimum(255, L + 4), a]).astype(np.uint8)
+
+
 def save_png(rgba, name):
     from PIL import Image
     Image.fromarray(rgba, "RGBA").save(os.path.join(OUT, name), optimize=False)
@@ -720,13 +752,8 @@ def main():
                 wk = ws * SAT["w"]
                 cl0 = wk * SAT["cl"] + (1 - wk) * cl0
         cl = np.clip(gaussian_filter(cl0, 1.0), 0, 1)
-        g = (205 - cl * 35).astype(np.uint8)
-        rgba = np.zeros(CLAT_.shape + (4,), dtype=np.uint8)
-        rgba[..., 0] = g
-        rgba[..., 1] = g
-        rgba[..., 2] = np.clip(g.astype(int) + 3, 0, 255).astype(np.uint8)
-        rgba[..., 3] = (np.where(cl < 0.05, 0, np.clip(30 + cl ** 0.8 * 205, 0, 235)) * (cin if EU is not None else w_d2c)).astype(np.uint8)
-        save_png(rgba, f"clouds_{n}.png")
+        # Darstellung wie die Satellitenwolken: doppelte Auflösung, geschärfte Ränder
+        save_png(wolken_echt(cl, (cin if EU is not None else w_d2c).astype("float32"), up=2.0), f"clouds_{n}.png")
 
         # Datentextur für die Wolkenstruktur-Varianten im Browser: R = Bedeckung (wie oben), G = Konvektion
         try:
