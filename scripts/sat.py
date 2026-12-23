@@ -32,8 +32,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ZIEL = os.path.join(HERE, "..", "site", "sat")
 WMS = "https://view.eumetsat.int/geoserver/mtg_fd/rgb_geocolour/wms"
 EBENE = "rgb_geocolour"
-LON0, LON1, LAT0, LAT1 = -23.5, 45.0, 29.5, 70.5      # wie ICON-EU auf der Karte
-BREITE = 2400                                          # ca. 1,5–2 km je Pixel
+# Europa (wie ICON-EU) mit ca. 2 km und Mitteleuropa (wie ICON-D2) mit ca. 0,7 km je Pixel
+BEREICHE = {"d2": ((-3.9, 20.3, 43.3, 58.0), 2400, "d2_"), "eu": ((-23.5, 45.0, 29.5, 70.5), 2400, "")}
+D2_BOX = BEREICHE["d2"][0]
 SCHRITT_MIN, SCHRITTE = 15, 12                         # bis +3 h
 R = 6378137.0
 
@@ -48,8 +49,9 @@ def holen(url, timeout=90):
         return r.read()
 
 
-def bild(zeit, w, h):
+def bild(zeit, w, h, box):
     """GeoColour für den ganzen Ausschnitt in 2x2 Kacheln (kleinere Anfragen sind robuster)."""
+    LON0, LON1, LAT0, LAT1 = box
     x0, x1 = R * math.radians(LON0), R * math.radians(LON1)
     y0, y1 = R * merc(LAT0), R * merc(LAT1)
     out = np.zeros((h, w, 3), np.float32)
@@ -94,23 +96,40 @@ def main():
     print(f"sat: GeoColour {zeit.isoformat()} ({alter:.0f} min alt)")
     if alter > 90:
         print("sat: zu alt, nicht verwendet"); return
-    w = BREITE
-    h = int(round(BREITE * (merc(LAT1) - merc(LAT0)) / math.radians(LON1 - LON0)))
+    d2_ok = False
+    for name, (box, breite, vor) in BEREICHE.items():
+        try:
+            ok = bereich(zeit, box, breite, vor, name, loch=(name == "eu" and d2_ok))
+            d2_ok = d2_ok or (name == "d2" and ok)
+        except Exception as e:  # noqa: BLE001
+            print(f"sat[{name}]: fehlgeschlagen:", repr(e))
+    if not d2_ok:
+        try:
+            os.remove(os.path.join(ZIEL, "d2_meta.json"))
+        except OSError:
+            pass
+
+
+def bereich(zeit, box, breite, vor, name, loch=False):
+    import cv2
+    LON0, LON1, LAT0, LAT1 = box
+    w = breite
+    h = int(round(breite * (merc(LAT1) - merc(LAT0)) / math.radians(LON1 - LON0)))
     h -= h % 2
     ys = merc(LAT1) - (np.arange(h) + 0.5) / h * (merc(LAT1) - merc(LAT0))
     lat = np.degrees(np.arctan(np.sinh(ys)))
     lon = LON0 + (np.arange(w) + 0.5) / w * (LON1 - LON0)
 
-    c0, ok0, tagant = bedeckung(bild(zeit, w, h), zeit, lat, lon)
-    print(f"sat: {w}x{h} Pixel, mittlere Bedeckung {c0[ok0].mean():.0%}, gültig {ok0.mean():.0%}, Tag-Anteil {tagant:.0%}")
+    c0, ok0, tagant = bedeckung(bild(zeit, w, h, box), zeit, lat, lon)
+    print(f"sat[{name}]: {w}x{h} Pixel, mittlere Bedeckung {c0[ok0].mean():.0%}, gültig {ok0.mean():.0%}, Tag-Anteil {tagant:.0%}")
     if ok0.mean() < 0.5:
-        print("sat: zu wenig gültige Pixel"); return
+        print(f"sat[{name}]: zu wenig gültige Pixel"); return
 
     # Zugbewegung aus dem Bild 30 min vorher (optischer Fluss auf 1/4-Auflösung, stark geglättet)
     fluss = np.zeros((h, w, 2), np.float32)
     try:
         zv = zeit - dt.timedelta(minutes=30)
-        c1, ok1, _ = bedeckung(bild(zv, w, h), zv, lat, lon)
+        c1, ok1, _ = bedeckung(bild(zv, w, h, box), zv, lat, lon)
         f = 4
         a1 = cv2.resize((c1 * 255).astype(np.uint8), (w // f, h // f), interpolation=cv2.INTER_AREA)
         a0 = cv2.resize((c0 * 255).astype(np.uint8), (w // f, h // f), interpolation=cv2.INTER_AREA)
@@ -120,12 +139,24 @@ def main():
         fl *= np.minimum(1, 15 / np.maximum(betrag, 1e-6))[..., None]              # max. ca. 80 km/30 min
         fluss = cv2.resize(fl, (w, h), interpolation=cv2.INTER_LINEAR) * f
         km_px = (LON1 - LON0) / w * 111.32 * math.cos(math.radians(50))
-        print(f"sat: Zugbewegung im Mittel {np.hypot(fluss[...,0], fluss[...,1]).mean() * km_px * 2:.0f} km/h")
+        print(f"sat[{name}]: Zugbewegung im Mittel {np.hypot(fluss[...,0], fluss[...,1]).mean() * km_px * 2:.0f} km/h")
     except Exception as e:  # noqa: BLE001
-        print("sat: keine Zugbewegung (nur Standbild):", repr(e))
+        print(f"sat[{name}]: keine Zugbewegung (nur Standbild):", repr(e))
 
     os.makedirs(ZIEL, exist_ok=True)
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    rampe = np.clip(np.minimum.reduce([gx, gy, w - 1 - gx, h - 1 - gy]) / 40.0, 0, 1)
+    if loch:
+        # Im Mitteleuropa-Ausschnitt liegt das feine Bild darüber: dort das Europabild aussparen (weicher Rand)
+        dl0, dl1, db0, db1 = D2_BOX
+        px = (gx + 0.5) / w * (LON1 - LON0) + LON0
+        py = merc(LAT1) - (gy + 0.5) / h * (merc(LAT1) - merc(LAT0))
+        sx = w / (LON1 - LON0); sy = h / (merc(LAT1) - merc(LAT0))
+        innen = np.minimum.reduce([(px - dl0) * sx, (dl1 - px) * sx, (py - merc(db0)) * sy, (merc(db1) - py) * sy])
+        rand_eu = 40.0 * (D2_BOX[1] - D2_BOX[0]) / BEREICHE["d2"][1] * sx    # gleiche Breite wie die Rampe des feinen Bildes
+        aussen = 1 - np.clip(innen / rand_eu, 0, 1)
+    else:
+        aussen = 1.0
     zeiten = []
     for k in range(SCHRITTE + 1):
         s = k * SCHRITT_MIN / 30.0
@@ -135,14 +166,18 @@ def main():
         # gleicher Stil wie die Modellwolken (build.py)
         grau = np.clip(205 - 35 * ck, 0, 255)
         alpha = np.where(ck < 0.05, 0, np.clip(30 + np.power(ck, 0.8) * 205, 0, 235)) * (gk > 0.5)
+        if vor:                                    # feines Bild am Rand weich ins Europabild übergehen lassen
+            alpha = alpha * rampe
+        alpha = alpha * aussen
         rgba = np.dstack([grau, grau, grau + 3, alpha]).astype(np.uint8)
-        Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, f"f{k}.png"), compress_level=6)
+        Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, f"{vor}f{k}.png"), compress_level=6)
         zeiten.append((zeit + dt.timedelta(minutes=k * SCHRITT_MIN)).isoformat())
     json.dump({"zeit": zeit.isoformat(), "zeiten": zeiten,
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]],
                "quelle": "EUMETSAT Meteosat-12 GeoColour"},
-              open(os.path.join(ZIEL, "meta.json"), "w", encoding="utf-8"))
-    print(f"sat: {SCHRITTE + 1} Bilder geschrieben")
+              open(os.path.join(ZIEL, vor + "meta.json"), "w", encoding="utf-8"))
+    print(f"sat[{name}]: {SCHRITTE + 1} Bilder geschrieben")
+    return True
 
 
 if __name__ == "__main__":
