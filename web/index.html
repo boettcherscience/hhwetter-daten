@@ -63,8 +63,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
   <label><input type="checkbox" id="e-druck" checked> Hoch/Tief</label>
-  <label><input type="checkbox" id="e-iso"> Isobaren</label>
-  <label><input type="checkbox" id="e-front"> Fronten</label>
+  <label><input type="checkbox" id="e-iso"> Luftdruck &amp; Fronten</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
 </div>
 <div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
@@ -463,12 +462,19 @@ const kmAbst = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Ma
 // Isobaren (ICON-EU, alle 5 hPa), standardmäßig aus
 // Wetterfronten (objektiv aus ICON-EU 850 hPa berechnet): Kaltfront blau mit Dreiecken, Warmfront rot mit
 // Halbkreisen, quasistationär beides; die Symbole zeigen in Zugrichtung (links der Linienrichtung)
+function okklSymbol() {
+  const c = document.createElement('canvas'); c.width = 112; c.height = 64;
+  const x = c.getContext('2d'); x.fillStyle = '#8e3cc8';
+  x.beginPath(); x.moveTo(6, 32); x.lineTo(42, 32); x.lineTo(24, 8); x.closePath(); x.fill();
+  x.beginPath(); x.arc(80, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill();
+  return x.getImageData(0, 0, 112, 64);
+}
 function frontSymbol(art) {
   const n = 64, c = document.createElement('canvas'); c.width = c.height = n;
   const x = c.getContext('2d');
   if (art === 'dreieck') { x.fillStyle = '#1e5bd8'; x.beginPath(); x.moveTo(14, 32); x.lineTo(50, 32); x.lineTo(32, 8); x.closePath(); x.fill(); }
   else if (art === 'halb') { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(32, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill(); }
-  else { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(32, 32, 16, 0, Math.PI); x.closePath(); x.fill(); }
+  else if (art === 'halb-unten') { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(32, 32, 16, 0, Math.PI); x.closePath(); x.fill(); }
   return x.getImageData(0, 0, n, n);
 }
 async function frontLaden(s) {
@@ -479,10 +485,11 @@ async function frontLaden(s) {
   if (map.getSource('front')) { map.getSource('front').setData(fc); return; }
   map.addSource('front', { type: 'geojson', data: fc });
   for (const a of ['dreieck', 'halb', 'halb-unten']) if (!map.hasImage('f-' + a)) map.addImage('f-' + a, frontSymbol(a), { pixelRatio: 2 });
-  const vis = document.getElementById('e-front').checked ? 'visible' : 'none';
+  if (!map.hasImage('f-okkl')) map.addImage('f-okkl', okklSymbol(), { pixelRatio: 2 });
+  const vis = document.getElementById('e-iso').checked ? 'visible' : 'none';
   const vor = map.getLayer('druck') ? 'druck' : undefined;
   map.addLayer({ id: 'front-linie', type: 'line', source: 'front', layout: { visibility: vis, 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#d81e1e', '#1e5bd8'], 'line-width': 3 } }, vor);
+    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#d81e1e', 'okkl', '#8e3cc8', '#1e5bd8'], 'line-width': 3 } }, vor);
   map.addLayer({ id: 'front-stat', type: 'line', source: 'front', filter: ['==', ['get', 'typ'], 'stat'], layout: { visibility: vis },
     paint: { 'line-color': '#d81e1e', 'line-width': 2.6, 'line-dasharray': [3, 3] } }, vor);
   const sym = (id, filter, bild, abstand) => map.addLayer({ id, type: 'symbol', source: 'front', filter,
@@ -491,8 +498,9 @@ async function frontLaden(s) {
   sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 60);
   sym('front-warm', ['==', ['get', 'typ'], 'warm'], 'f-halb', 60);
   sym('front-stat-w', ['==', ['get', 'typ'], 'stat'], 'f-halb-unten', 60);
+  sym('front-okkl', ['==', ['get', 'typ'], 'okkl'], 'f-okkl', 80);
 }
-const FRONT_EBENEN = ['front-linie', 'front-stat', 'front-kalt', 'front-warm', 'front-stat-w'];
+const FRONT_EBENEN = ['front-linie', 'front-stat', 'front-kalt', 'front-warm', 'front-stat-w', 'front-okkl'];
 async function isoLaden(s) {
   let fc = { type: 'FeatureCollection', features: [] };
   if (s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu)) {
@@ -845,11 +853,8 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   });
 }
 document.getElementById('w-var').addEventListener('change', () => meta && wolkenStruktur(meta.schritte[idx]));
-document.getElementById('e-front').addEventListener('change', ev => {
-  for (const l of FRONT_EBENEN) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
-});
 document.getElementById('e-iso').addEventListener('change', ev => {
-  for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+  for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt', ...FRONT_EBENEN]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
 document.getElementById('e-druck').addEventListener('change', ev => {
   if (map.getLayer('druck')) map.setLayoutProperty('druck', 'visibility', ev.target.checked ? 'visible' : 'none');

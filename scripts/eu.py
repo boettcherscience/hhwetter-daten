@@ -100,17 +100,20 @@ def isobaren(p, abstand=5):
     return {"type": "FeatureCollection", "features": f}
 
 
-def fronten(t850, rh850, u850, v850):
+def fronten(t850, rh850, u850, v850, p=None, kerne=None):
     """Objektive Frontenanalyse (nach Hewson 1998) aus ICON-EU 850 hPa, als GeoJSON-Linien.
 
-    Thermischer Parameter ist die äquivalentpotentielle Temperatur theta_e. Die Front liegt dort, wo der
-    Betrag des theta_e-Gradienten quer zur Frontalzone sein Maximum hat (d|grad|/dn = 0), und nur dort,
-    wo die Zone kräftig genug ist. Die Art folgt aus dem Wind quer zur Front: weht er von der kalten
-    zur warmen Seite, schiebt sich Kaltluft vor (Kaltfront), umgekehrt Warmfront; ist er schwach,
-    quasistationär. Die Linien sind so orientiert, dass die Zugrichtung links liegt (für die Symbole).
-    Okklusionen werden nicht gesondert erkannt."""
+    Thermischer Parameter ist die äquivalentpotentielle Temperatur theta_e. Kalt-/Warmfronten liegen dort,
+    wo der Betrag des theta_e-Gradienten quer zur Frontalzone sein Maximum hat (d|grad|/dn = 0) und die
+    Zone kräftig genug ist. Zusätzlich zählt das Bodendruckfeld: Fronten liegen in Tiefdruckrinnen, wo die
+    Isobaren zyklonal geknickt sind (Laplace des Drucks > 0). Dort reicht eine schwächere Frontalzone, in
+    Hochdruckrücken und bei sehr hohem Druck wird nichts gezeichnet.
+    Art: weht der Wind von der kalten zur warmen Seite, schiebt sich Kaltluft vor (Kaltfront), umgekehrt
+    Warmfront; ist er schwach, quasistationär.
+    Okklusion: Achse der Warmluftzunge (theta_e-Rücken) in einer Tiefdruckrinne nahe einem Tiefkern.
+    Die Linien sind so orientiert, dass die Zugrichtung links liegt (für die Symbole)."""
     import contourpy
-    from scipy.ndimage import gaussian_filter, map_coordinates
+    from scipy.ndimage import gaussian_filter, map_coordinates, distance_transform_edt
     GLON, GLAT = gitter()
     st = 8                                                  # ca. 22 km Raster
     la, lo = GLAT[::st, ::st], GLON[::st, ::st]
@@ -123,31 +126,52 @@ def fronten(t850, rh850, u850, v850):
     the = (tc + 273.15 + 2.5e6 * r / 1004.0) * (1000.0 / 850.0) ** 0.2854
     the = gaussian_filter(the, 2.5)                        # Frontalzonen, keine Kleinstrukturen
     U = gaussian_filter(np.nan_to_num(U), 2.0); V = gaussian_filter(np.nan_to_num(V), 2.0)
-    # Gitterabstände in km (Mercator: Zeilenabstand je nach Breite verschieden)
     dx = np.radians(lo[0, 1] - lo[0, 0]) * 6371.0 * np.cos(np.radians(la))
     dy = np.abs(np.gradient(la, axis=0)) * np.pi / 180 * 6371.0
-    gy_, gx_ = np.gradient(the)
-    gx, gy = gx_ / dx, -gy_ / dy                            # K/km, y nach Norden
+
+    def grad(a):
+        gy_, gx_ = np.gradient(a)
+        return gx_ / dx, -gy_ / dy                          # je km, y nach Norden
+
+    gx, gy = grad(the)
     G = np.hypot(gx, gy) * 100                              # K je 100 km
     nx, ny = gx / np.maximum(G / 100, 1e-9), gy / np.maximum(G / 100, 1e-9)   # zeigt zur warmen Seite
-    Gy_, Gx_ = np.gradient(G)
-    D = (Gx_ / dx) * nx + (-Gy_ / dy) * ny                  # Änderung von |grad| quer zur Zone
-    Dy_, Dx_ = np.gradient(D)
-    DD = (Dx_ / dx) * nx + (-Dy_ / dy) * ny                 # < 0: Maximum, nicht Minimum
-    gen = contourpy.contour_generator(np.arange(D.shape[1]), np.arange(D.shape[0]), np.where(ok, D, np.nan), line_type="Separate")
+    Gx, Gy = grad(G)
+    D = Gx * nx + Gy * ny
+    Dx, Dy = grad(D)
+    DD = Dx * nx + Dy * ny                                  # < 0: Maximum, nicht Minimum
+    # Bodendruck: Rinnen (zyklonale Krümmung) und Gradient
+    if p is not None:
+        P = p[::st, ::st]
+        P = gaussian_filter(np.where(np.isfinite(P), P, np.nanmean(P)), 2.0)
+        px_, py_ = grad(P)
+        pxx, _ = grad(px_); _, pyy = grad(py_)
+        LAP = (pxx + pyy) * 1e4                             # hPa je (100 km)^2
+        PG = np.hypot(px_, py_) * 100                       # hPa je 100 km
+    else:
+        P = np.full(G.shape, 1010.0); LAP = np.zeros(G.shape); PG = np.ones(G.shape)
+    rinne = np.clip(LAP / 0.6, 0, 1)                        # 0 .. 1 je nach Stärke der Rinne
+    MIN_G = 3.4 - 1.4 * rinne                               # in Rinnen reicht eine schwächere Zone
+    zul = (LAP > -0.15) & (P < 1027) & ((PG > 0.35) | (LAP > 0.3))
     feats = []
-    MIN_G, MIN_KM = 3.2, 350.0
-    for seg in gen.lines(0.0):
-        if len(seg) < 4:
-            continue
+
+    def linie(xs, ys, art, mx, my):
+        dxs, dys = xs[-1] - xs[0], ys[-1] - ys[0]
+        if (-dys) * mx + dxs * my < 0:
+            xs, ys = xs[::-1], ys[::-1]
+        k = max(1, len(xs) // 60)
+        feats.append({"type": "Feature", "properties": {"typ": art},
+                      "geometry": {"type": "LineString",
+                                   "coordinates": [[round(float(x), 2), round(float(y), 2)] for x, y in zip(xs[::k], ys[::k])]}})
+
+    def laenge(xs, ys):
+        return float(np.sum(np.hypot(np.diff(xs) * 111.32 * np.cos(np.radians(ys[1:])), np.diff(ys) * 111.32)))
+
+    def stuecke(seg, typ_fn, min_km):
         cc, rr = seg[:, 0], seg[:, 1]
         smp = lambda a: map_coordinates(a, [rr, cc], order=1, mode="nearest")  # noqa: E731
-        g, dd = smp(G), smp(DD)
-        vn = smp(U) * smp(nx) + smp(V) * smp(ny)           # Wind zur warmen Seite (m/s)
+        typ, extra = typ_fn(smp)
         lon_s, lat_s = smp(lo), smp(la)
-        gut = (g > MIN_G) & (dd < 0)
-        typ = np.where(vn > 1.5, 1, np.where(vn < -1.5, 2, 3)) * gut   # 1 kalt, 2 warm, 3 stationär, 0 keine
-        # in Stücke gleicher Art zerlegen
         i = 0
         while i < len(typ):
             j = i
@@ -155,22 +179,66 @@ def fronten(t850, rh850, u850, v850):
                 j += 1
             if typ[i] and j - i >= 2:
                 xs, ys = lon_s[i:j + 1], lat_s[i:j + 1]
-                km = np.sum(np.hypot(np.diff(xs) * 111.32 * np.cos(np.radians(ys[1:])), np.diff(ys) * 111.32))
-                if km >= MIN_KM:
-                    art = {1: "kalt", 2: "warm", 3: "stat"}[int(typ[i])]
-                    # Zugrichtung: Kaltfront zur warmen Seite, Warmfront zur kalten; stationär: warme Seite links
-                    mxs = np.mean(smp(nx)[i:j + 1]) * (-1 if art == "warm" else 1)
-                    mys = np.mean(smp(ny)[i:j + 1]) * (-1 if art == "warm" else 1)
-                    dxs, dys = xs[-1] - xs[0], ys[-1] - ys[0]
-                    if (-dys) * mxs + dxs * mys < 0:
-                        xs, ys = xs[::-1], ys[::-1]
-                    k = max(1, len(xs) // 60)
-                    feats.append({"type": "Feature", "properties": {"typ": art},
-                                  "geometry": {"type": "LineString",
-                                               "coordinates": [[round(float(x), 2), round(float(y), 2)] for x, y in zip(xs[::k], ys[::k])]}})
+                if laenge(xs, ys) >= min_km:
+                    yield int(typ[i]), xs, ys, slice(i, j + 1), extra
             i = j + 1
-    return {"type": "FeatureCollection", "features": feats}
 
+    # --- Okklusionen (zuerst): theta_e-Rücken (Warmluftzunge) in einer Rinne nahe einem Tiefkern
+    tiefs = [k for k in (kerne or []) if k.get("t") == "T"]
+    okkl_achse = np.zeros(G.shape, bool)
+    km_px = float(np.median(dy))
+    if tiefs:
+        nah = np.full(G.shape, np.inf)
+        for k in tiefs:
+            d = np.hypot((lo - k["lon"]) * 111.32 * np.cos(np.radians(la)), (la - k["lat"]) * 111.32)
+            nah = np.minimum(nah, d)
+        th3 = gaussian_filter(the, 1.5)
+        tx, ty = grad(th3)
+        txx, txy = grad(tx); _, tyy = grad(ty)
+        # kleinster Eigenwert der Hesse-Matrix (stärkste Krümmung quer zum Rücken) und seine Richtung
+        sp = (txx + tyy) / 2
+        wurz = np.sqrt(((txx - tyy) / 2) ** 2 + txy ** 2)
+        lam = sp - wurz                                     # K/km^2, < 0 am Rücken
+        ang = 0.5 * np.arctan2(2 * txy, txx - tyy) + np.pi / 2
+        ex, ey = np.cos(ang), np.sin(ang)
+        R_ = tx * ex + ty * ey                              # = 0 auf der Rückenachse
+        LAM = lam * 1e4                                     # K je (100 km)^2
+        zul_o = (LAM < -0.25) & (nah < 900) & (LAP > 0.15)
+        gen2 = contourpy.contour_generator(np.arange(R_.shape[1]), np.arange(R_.shape[0]), np.where(ok, R_, np.nan), line_type="Separate")
+
+        def typ_okkl(smp):
+            gut = smp(zul_o.astype(float)) > 0.5
+            vn = smp(U) * smp(ex) + smp(V) * smp(ey)
+            return gut.astype(int), (smp(ex), smp(ey), vn)
+
+        for seg in gen2.lines(0.0):
+            if len(seg) < 4:
+                continue
+            for _, xs, ys, sl, (sex, sey, svn) in stuecke(seg, typ_okkl, 250.0):
+                sgn = 1 if np.mean(svn[sl]) >= 0 else -1      # Zugrichtung mit dem Wind quer zur Achse
+                linie(xs, ys, "okkl", sgn * np.mean(sex[sl]), sgn * np.mean(sey[sl]))
+                rr_, cc_ = np.clip(seg[sl, 1].astype(int), 0, G.shape[0] - 1), np.clip(seg[sl, 0].astype(int), 0, G.shape[1] - 1)
+                okkl_achse[rr_, cc_] = True
+    # --- Kalt-, Warm-, stationäre Fronten
+    gen = contourpy.contour_generator(np.arange(D.shape[1]), np.arange(D.shape[0]), np.where(ok, D, np.nan), line_type="Separate")
+    # Flanken der Warmluftzunge sind Teil der Okklusion, keine eigenen Kalt-/Warmfronten
+    bei_okkl = (distance_transform_edt(~okkl_achse) * km_px < 230) if okkl_achse.any() else np.zeros(G.shape, bool)
+
+    def typ_front(smp):
+        g, dd, mg, zz = smp(G), smp(DD), smp(MIN_G), smp(zul.astype(float))
+        vn = smp(U) * smp(nx) + smp(V) * smp(ny)            # Wind zur warmen Seite (m/s)
+        gut = (g > mg) & (dd < 0) & (zz > 0.5) & (smp(bei_okkl.astype(float)) < 0.5)
+        return np.where(vn > 1.5, 1, np.where(vn < -1.5, 2, 3)) * gut, (smp(nx), smp(ny))
+
+    for seg in gen.lines(0.0):
+        if len(seg) < 4:
+            continue
+        for t, xs, ys, sl, (snx, sny) in stuecke(seg, typ_front, 350.0):
+            art = {1: "kalt", 2: "warm", 3: "stat"}[t]
+            f = -1 if art == "warm" else 1
+            linie(xs, ys, art, f * np.mean(snx[sl]), f * np.mean(sny[sl]))
+
+    return {"type": "FeatureCollection", "features": feats}
 
 def main():
     from scipy.ndimage import distance_transform_edt, gaussian_filter
@@ -185,7 +253,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 11 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 12 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -357,7 +425,7 @@ def main():
             pl = lambda var: f(f"{var}/lvt1/100/lv1/85000", lead)  # noqa: E731
             t8, r8, u8, v8 = pl("T"), pl("RELHUM"), pl("U"), pl("V")
             if all(x is not None for x in (t8, r8, u8, v8)):
-                fr = fronten(G(t8), G(r8), G(u8), G(v8))
+                fr = fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0 if pm is not None else None, kerne)
                 json.dump(fr, open(os.path.join(OUT, f"{key}_fronten.json"), "w"), separators=(",", ":"))
                 if s == 1:
                     B.log("Fronten:", len(fr["features"]), "Linien")
@@ -404,7 +472,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 11, "stunden": stunden,
+    json.dump({"lauf": run, "version": 12, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
