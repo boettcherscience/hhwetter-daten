@@ -49,8 +49,8 @@ def holen(url, timeout=90):
         return r.read()
 
 
-def bild(zeit, w, h, box):
-    """GeoColour für den ganzen Ausschnitt in 2x2 Kacheln (kleinere Anfragen sind robuster)."""
+def bild(zeit, w, h, box, ebene=None, wms=None):
+    """Satellitenbild (Standard: GeoColour) für den ganzen Ausschnitt in 2x2 Kacheln (kleinere Anfragen sind robuster)."""
     LON0, LON1, LAT0, LAT1 = box
     x0, x1 = R * math.radians(LON0), R * math.radians(LON1)
     y0, y1 = R * merc(LAT0), R * merc(LAT1)
@@ -60,7 +60,7 @@ def bild(zeit, w, h, box):
             cw, ch = w // 2, h // 2
             bx0 = x0 + (x1 - x0) * i / 2; bx1 = x0 + (x1 - x0) * (i + 1) / 2
             by1 = y1 - (y1 - y0) * j / 2; by0 = y1 - (y1 - y0) * (j + 1) / 2
-            url = (WMS + f"?service=WMS&version=1.3.0&request=GetMap&layers={EBENE}&styles=&crs=EPSG:3857"
+            url = ((wms or WMS) + f"?service=WMS&version=1.3.0&request=GetMap&layers={ebene or EBENE}&styles=&crs=EPSG:3857"
                    f"&bbox={bx0:.1f},{by0:.1f},{bx1:.1f},{by1:.1f}&width={cw}&height={ch}&format=image/jpeg"
                    f"&time={zeit.strftime('%Y-%m-%dT%H:%M:%SZ')}")
             a = np.asarray(Image.open(io.BytesIO(holen(url))).convert("RGB"), np.float32)
@@ -83,6 +83,33 @@ def bedeckung(a, zeit, lat, lon):
     satt = (mx - mn) / np.maximum(mx, 1)
     tags = np.clip((L - 115) / 75.0, 0, 1) * np.clip(1 - (satt - 0.12) / 0.25, 0, 1)
     return np.clip(tag * tags + (1 - tag) * nacht, 0, 1) * gueltig, gueltig, float(tag.mean())
+
+
+VIS_WMS = "https://view.eumetsat.int/geoserver/mtg_fd/vis06_hrfi/wms"
+
+
+def textur(a_geo, vis, zeit, lat, lon):
+    """Helligkeit 0..1 für die Darstellung "Wolken 2": echte Wolkenstruktur aus dem Satelliten.
+    Tags Sichtkanal 0,6 µm (fein), nachts Helligkeit des GeoColour-Infrarotbilds; Bezug für
+    "wolkenfrei" ist der dunkelste Boden (3 %-Wert), damit möglichst viel Wolke erhalten bleibt."""
+    r, g, b = a_geo[..., 0], a_geo[..., 1], a_geo[..., 2]
+    L = (r + g + b) / 3
+    LA, LO = np.meshgrid(np.radians(lat), np.radians(lon), indexing="ij")
+    dekl = np.radians(-23.44) * np.cos(2 * np.pi * (zeit.timetuple().tm_yday + 10) / 365)
+    stw = np.radians(15 * (zeit.hour + zeit.minute / 60 - 12)) + LO
+    hoehe = np.degrees(np.arcsin(np.sin(LA) * np.sin(dekl) + np.cos(LA) * np.cos(dekl) * np.cos(stw)))
+    tag = np.clip((hoehe - 2) / 6, 0, 1)                      # Sichtkanal erst ab ca. 2–8° Sonnenhöhe brauchbar
+    warm = np.clip((r - b) / 25.0, 0, 1)
+    nacht = np.clip((L - 42) / 105.0, 0, 1) * (1 - warm)
+    t_tag = np.zeros_like(L)
+    if vis is not None and (tag > 0.5).mean() > 0.02:
+        v = vis.mean(-1)
+        hell = (tag > 0.5) & (v > 2)
+        lo, hi = np.percentile(v[hell], 3), np.percentile(v[hell], 99.5)
+        t_tag = np.clip((v - lo) / max(hi - lo, 1), 0, 1)
+    else:
+        tag = np.zeros_like(tag)
+    return np.clip(tag * t_tag + (1 - tag) * nacht, 0, 1)
 
 
 def main():
@@ -120,7 +147,15 @@ def bereich(zeit, box, breite, vor, name, loch=False):
     lat = np.degrees(np.arctan(np.sinh(ys)))
     lon = LON0 + (np.arange(w) + 0.5) / w * (LON1 - LON0)
 
-    c0, ok0, tagant = bedeckung(bild(zeit, w, h, box), zeit, lat, lon)
+    geo0 = bild(zeit, w, h, box)
+    c0, ok0, tagant = bedeckung(geo0, zeit, lat, lon)
+    try:
+        vis0 = bild(zeit, w, h, box, "vis06_hrfi", VIS_WMS) if tagant > 0.02 else None
+    except Exception as e:  # noqa: BLE001
+        print(f"sat[{name}]: Sichtkanal fehlt:", repr(e)); vis0 = None
+    import cv2 as _cv
+    t0_ = textur(geo0, vis0, zeit, lat, lon).astype(np.float32)
+    t0_ = _cv.GaussianBlur(t0_, (0, 0), 0.8)
     print(f"sat[{name}]: {w}x{h} Pixel, mittlere Bedeckung {c0[ok0].mean():.0%}, gültig {ok0.mean():.0%}, Tag-Anteil {tagant:.0%}")
     if ok0.mean() < 0.5:
         print(f"sat[{name}]: zu wenig gültige Pixel"); return
@@ -171,6 +206,15 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         alpha = alpha * aussen
         rgba = np.dstack([grau, grau, grau + 3, alpha]).astype(np.uint8)
         Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, f"{vor}f{k}.png"), compress_level=6)
+        # "Wolken 2" (Vorschlag A): echte Helligkeit als Wolke, Alpha aus der Helligkeit
+        tk = cv2.remap(t0_, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        a2 = np.power(np.clip((tk - 0.10) / 0.30, 0, 1), 0.7) * 255 * (gk > 0.5)
+        if vor:
+            a2 = a2 * rampe
+        a2 = a2 * aussen
+        L2 = 160 + 95 * np.power(tk, 0.8)
+        Image.fromarray(np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8), "RGBA").save(
+            os.path.join(ZIEL, f"{vor}w2_f{k}.png"), compress_level=6)
         zeiten.append((zeit + dt.timedelta(minutes=k * SCHRITT_MIN)).isoformat())
     json.dump({"zeit": zeit.isoformat(), "zeiten": zeiten,
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]],
