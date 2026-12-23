@@ -486,12 +486,12 @@ def main():
             np.stack([CLAT_.ravel(), CLON_.ravel()], -1)).reshape(CLAT_.shape)
         g_ok = auf(z["gueltig"])
         s_cl = auf(z["wolke"] * z["gueltig"]) / np.maximum(g_ok, 1e-3)
-        s_cl = np.clip(_gf(s_cl, 1.2), 0, 1)                      # Pixeltreppen (3–4 km) weich machen
+        s_cl = np.clip(_gf(s_cl, 0.7), 0, 1)                      # Pixeltreppen leicht glätten
         rand_s = np.ones(CLAT_.shape, bool)
         w_s = sstep(np.clip(rand(rand_s) * px_km * CLOUD_DIV / 60.0, 0, 1)) * np.clip((g_ok - 0.5) * 2, 0, 1)
         SAT = {"cl": s_cl.astype("float32"), "w": w_s.astype("float32"),
                "zeit": dt.datetime.fromisoformat(str(z["zeit"]))}
-        log("Satellit (EUMETSAT Wolkenmaske):", SAT["zeit"].isoformat())
+        log("Satellit (EUMETSAT GeoColour):", SAT["zeit"].isoformat())
     except FileNotFoundError:
         log("Satellit: keine Daten, nur Modell")
     except Exception as e:  # noqa: BLE001
@@ -901,7 +901,7 @@ def main():
         "palette": PALETTE,
         "pruefung": {"bias_K": bias, "mae_K": mae, "stationen": pruef},
         "eu": json.load(open(os.path.join(OUT, "eu", "meta.json"), encoding="utf-8")) if os.path.exists(os.path.join(OUT, "eu", "meta.json")) else None,
-        "sat": {"zeit": SAT["zeit"].isoformat(), "quelle": "EUMETSAT Meteosat Cloud Mask"} if SAT is not None else None,
+        "sat": {"zeit": SAT["zeit"].isoformat(), "quelle": "EUMETSAT Meteosat GeoColour"} if SAT is not None else None,
         "log": LOG[-60:],
     }
     json.dump(meta, open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
