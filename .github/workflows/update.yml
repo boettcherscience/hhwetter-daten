@@ -51,8 +51,8 @@ jobs:
           path: site/eu
           key: eu-${{ steps.eu.outputs.eu_run }}
 
-      - name: Satelliten-Wolkenmaske (EUMETSAT)
-        timeout-minutes: 3
+      - name: Satellitenwolken Europa (EUMETSAT)
+        timeout-minutes: 6
         continue-on-error: true
         run: python scripts/sat.py
 

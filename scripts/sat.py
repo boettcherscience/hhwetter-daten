@@ -1,83 +1,153 @@
-"""Satelliten-Bewölkung aus dem GeoColour-Bild (EUMETSAT EUMETView, Meteosat-12/MTG, 0°) für Mitteleuropa.
+"""Satellitenwolken für ganz Europa mit Kurzfrist-Verlagerung (Nowcasting).
 
-Nachts zeigt GeoColour tiefe Wolken hellblau-grau über dunklem Boden (mit Stadtlichtern),
-tagsüber ist es ein Echtfarbbild. Aus der Helligkeit wird ein Bedeckungsgrad 0..1 abgeleitet.
-
-Bildprodukte von EUMETView sind EUMETSAT-"Core"-Produkte (CC BY 4.0); Quellenangabe:
+Quelle: GeoColour-Bild von Meteosat-12 (MTG, 0°) über EUMETSAT EUMETView (WMS).
+EUMETView-Bildprodukte sind EUMETSAT-"Core"-Produkte (CC BY 4.0); Quellenangabe:
 "Enthält veränderte EUMETSAT-Meteosat-Daten <Jahr>".
-Ausgabe: sat_roh/clm.npz mit lat (absteigend), lon, wolke (Bedeckung 0..1), gueltig (0/1) und Zeit (ISO).
-Schlägt der Abruf fehl, wird nichts geschrieben – build.py nutzt dann nur das Modell."""
+
+Ablauf
+  1. Neuestes Bild (T) und das Bild 30 min davor (T-30) für den ICON-EU-Kartenausschnitt holen,
+     direkt in Web-Mercator (EPSG:3857), damit es genau auf die Karte passt.
+  2. Aus der Helligkeit einen Bedeckungsgrad 0..1 ableiten (nachts: helle Wolken über dunklem
+     Boden, warme Stadtlichter zählen nicht; tags: helle, farbarme Flächen).
+  3. Die Zugbewegung der Wolken aus T-30 -> T schätzen (optischer Fluss, großräumig geglättet).
+  4. Das Wolkenbild damit in 15-min-Schritten bis +3 h weiterschieben (semi-Lagrange).
+  5. Jeden Schritt im selben Stil wie die Modellwolken als PNG ausgeben: site/sat/f<k>.png,
+     dazu site/sat/meta.json (Zeiten, Ausschnitt). Die Karte blendet diese Bilder über die
+     ersten Stunden ins Modell über.
+Schlägt etwas fehl, wird nichts geschrieben – die Karte zeigt dann nur das Modell.
+"""
+import datetime as dt
 import io
+import json
+import math
 import os
 import re
 import sys
-import datetime as dt
 import urllib.request
 
 import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ZIEL = os.path.join(HERE, "..", "sat_roh")
+ZIEL = os.path.join(HERE, "..", "site", "sat")
 WMS = "https://view.eumetsat.int/geoserver/mtg_fd/rgb_geocolour/wms"
 EBENE = "rgb_geocolour"
-LON0, LON1, LAT0, LAT1 = -4.5, 21.0, 42.8, 58.6     # D2-Ausschnitt mit etwas Rand
-SCHRITT = 0.015                                     # ca. 1–1,7 km (Produkt nachts ca. 2 km, tags feiner)
+LON0, LON1, LAT0, LAT1 = -23.5, 45.0, 29.5, 70.5      # wie ICON-EU auf der Karte
+BREITE = 2400                                          # ca. 1,5–2 km je Pixel
+SCHRITT_MIN, SCHRITTE = 15, 12                         # bis +3 h
+R = 6378137.0
 
 
-def holen(url, timeout=60):
+def merc(la):
+    return math.log(math.tan(math.pi / 4 + math.radians(la) / 2))
+
+
+def holen(url, timeout=90):
     req = urllib.request.Request(url, headers={"User-Agent": "boettcher.science Wetterkarte (GitHub Actions)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
+def bild(zeit, w, h):
+    """GeoColour für den ganzen Ausschnitt in 2x2 Kacheln (kleinere Anfragen sind robuster)."""
+    x0, x1 = R * math.radians(LON0), R * math.radians(LON1)
+    y0, y1 = R * merc(LAT0), R * merc(LAT1)
+    out = np.zeros((h, w, 3), np.float32)
+    for j in range(2):
+        for i in range(2):
+            cw, ch = w // 2, h // 2
+            bx0 = x0 + (x1 - x0) * i / 2; bx1 = x0 + (x1 - x0) * (i + 1) / 2
+            by1 = y1 - (y1 - y0) * j / 2; by0 = y1 - (y1 - y0) * (j + 1) / 2
+            url = (WMS + f"?service=WMS&version=1.3.0&request=GetMap&layers={EBENE}&styles=&crs=EPSG:3857"
+                   f"&bbox={bx0:.1f},{by0:.1f},{bx1:.1f},{by1:.1f}&width={cw}&height={ch}&format=image/jpeg"
+                   f"&time={zeit.strftime('%Y-%m-%dT%H:%M:%SZ')}")
+            a = np.asarray(Image.open(io.BytesIO(holen(url))).convert("RGB"), np.float32)
+            out[j * ch:(j + 1) * ch, i * cw:(i + 1) * cw] = a
+    return out
+
+
+def bedeckung(a, zeit, lat, lon):
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    L = (r + g + b) / 3
+    gueltig = L > 5                                   # schwarz = außerhalb der Erdscheibe / keine Daten
+    LA, LO = np.meshgrid(np.radians(lat), np.radians(lon), indexing="ij")
+    dekl = np.radians(-23.44) * np.cos(2 * np.pi * (zeit.timetuple().tm_yday + 10) / 365)
+    stw = np.radians(15 * (zeit.hour + zeit.minute / 60 - 12)) + LO
+    hoehe = np.degrees(np.arcsin(np.sin(LA) * np.sin(dekl) + np.cos(LA) * np.cos(dekl) * np.cos(stw)))
+    tag = np.clip((hoehe + 6) / 12, 0, 1)
+    warm = np.clip((r - b) / 25.0, 0, 1)
+    nacht = np.clip((L - 52) / 65.0, 0, 1) * (1 - warm)
+    mx, mn = a.max(-1), a.min(-1)
+    satt = (mx - mn) / np.maximum(mx, 1)
+    tags = np.clip((L - 115) / 75.0, 0, 1) * np.clip(1 - (satt - 0.12) / 0.25, 0, 1)
+    return np.clip(tag * tags + (1 - tag) * nacht, 0, 1) * gueltig, gueltig, float(tag.mean())
+
+
 def main():
+    import cv2
     cap = holen(WMS + "?service=WMS&version=1.3.0&request=GetCapabilities").decode("utf-8", "replace")
     m = re.search(r'<Dimension name="time"[^>]*default="([^"]+)"', cap)
     if not m:
-        print("sat: keine Zeitangabe gefunden"); return 1
+        print("sat: keine Zeitangabe gefunden"); return
     zeit = dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
     alter = (dt.datetime.now(dt.timezone.utc) - zeit).total_seconds() / 60
     print(f"sat: GeoColour {zeit.isoformat()} ({alter:.0f} min alt)")
     if alter > 90:
-        print("sat: zu alt, nicht verwendet"); return 1
-    w = int(round((LON1 - LON0) / SCHRITT)); h = int(round((LAT1 - LAT0) / SCHRITT))
-    url = (WMS + f"?service=WMS&version=1.3.0&request=GetMap&layers={EBENE}&styles=&crs=EPSG:4326"
-           f"&bbox={LAT0},{LON0},{LAT1},{LON1}&width={w}&height={h}&format=image/jpeg"
-           f"&time={zeit.strftime('%Y-%m-%dT%H:%M:%SZ')}")
-    a = np.asarray(Image.open(io.BytesIO(holen(url, 180))).convert("RGBA")).astype(np.float32)
-    r, g, b, al = a[..., 0], a[..., 1], a[..., 2], a[..., 3]
-    L = (r + g + b) / 3
-    gueltig = (L > 5)                                    # schwarz = außerhalb der Erdscheibe / keine Daten
-    lat = LAT1 - (np.arange(h) + 0.5) * (LAT1 - LAT0) / h
-    lon = LON0 + (np.arange(w) + 0.5) * (LON1 - LON0) / w
-    # Sonnenhöhe je Pixel -> Tag/Nacht-Gewicht (Dämmerung -6°..+6°)
-    LA, LO = np.meshgrid(np.radians(lat), np.radians(lon), indexing="ij")
-    tag_j = zeit.timetuple().tm_yday
-    dekl = np.radians(-23.44) * np.cos(2 * np.pi * (tag_j + 10) / 365)
-    std = zeit.hour + zeit.minute / 60
-    stw = np.radians(15 * (std - 12)) + LO
-    hoehe = np.degrees(np.arcsin(np.sin(LA) * np.sin(dekl) + np.cos(LA) * np.cos(dekl) * np.cos(stw)))
-    tag = np.clip((hoehe + 6) / 12, 0, 1)
-    # Nacht: tiefe Wolken hellblau, mittelhohe/hohe Wolken grau (beide L ~ 90-150), Boden dunkel (L ~ 35-50);
-    # Stadtlichter sind warm (rot > blau) -> keine Wolke
-    warm = np.clip((r - b) / 25.0, 0, 1)
-    nacht = np.clip((L - 52) / 65.0, 0, 1) * (1 - warm)
-    # Tag: Wolken hell und farbarm, Boden dunkler und farbiger
-    satt = (np.max(a[..., :3], -1) - np.min(a[..., :3], -1)) / np.maximum(np.max(a[..., :3], -1), 1)
-    tags = np.clip((L - 115) / 75.0, 0, 1) * np.clip(1 - (satt - 0.12) / 0.25, 0, 1)
-    wolke = (tag * tags + (1 - tag) * nacht) * gueltig
-    print(f"sat: {w}x{h} Pixel, mittlere Bedeckung {wolke[gueltig].mean():.0%}, gültig {gueltig.mean():.0%}, Tag-Anteil {tag.mean():.0%}")
-    if gueltig.mean() < 0.5:
-        print("sat: zu wenig gültige Pixel"); return 1
+        print("sat: zu alt, nicht verwendet"); return
+    w = BREITE
+    h = int(round(BREITE * (merc(LAT1) - merc(LAT0)) / math.radians(LON1 - LON0)))
+    h -= h % 2
+    ys = merc(LAT1) - (np.arange(h) + 0.5) / h * (merc(LAT1) - merc(LAT0))
+    lat = np.degrees(np.arctan(np.sinh(ys)))
+    lon = LON0 + (np.arange(w) + 0.5) / w * (LON1 - LON0)
+
+    c0, ok0, tagant = bedeckung(bild(zeit, w, h), zeit, lat, lon)
+    print(f"sat: {w}x{h} Pixel, mittlere Bedeckung {c0[ok0].mean():.0%}, gültig {ok0.mean():.0%}, Tag-Anteil {tagant:.0%}")
+    if ok0.mean() < 0.5:
+        print("sat: zu wenig gültige Pixel"); return
+
+    # Zugbewegung aus dem Bild 30 min vorher (optischer Fluss auf 1/4-Auflösung, stark geglättet)
+    fluss = np.zeros((h, w, 2), np.float32)
+    try:
+        zv = zeit - dt.timedelta(minutes=30)
+        c1, ok1, _ = bedeckung(bild(zv, w, h), zv, lat, lon)
+        f = 4
+        a1 = cv2.resize((c1 * 255).astype(np.uint8), (w // f, h // f), interpolation=cv2.INTER_AREA)
+        a0 = cv2.resize((c0 * 255).astype(np.uint8), (w // f, h // f), interpolation=cv2.INTER_AREA)
+        fl = cv2.calcOpticalFlowFarneback(a1, a0, None, 0.5, 4, 25, 5, 7, 1.5, 0)   # Pixel je 30 min
+        fl = cv2.GaussianBlur(fl, (0, 0), 6)
+        betrag = np.hypot(fl[..., 0], fl[..., 1])
+        fl *= np.minimum(1, 15 / np.maximum(betrag, 1e-6))[..., None]              # max. ca. 80 km/30 min
+        fluss = cv2.resize(fl, (w, h), interpolation=cv2.INTER_LINEAR) * f
+        km_px = (LON1 - LON0) / w * 111.32 * math.cos(math.radians(50))
+        print(f"sat: Zugbewegung im Mittel {np.hypot(fluss[...,0], fluss[...,1]).mean() * km_px * 2:.0f} km/h")
+    except Exception as e:  # noqa: BLE001
+        print("sat: keine Zugbewegung (nur Standbild):", repr(e))
+
     os.makedirs(ZIEL, exist_ok=True)
-    np.savez_compressed(os.path.join(ZIEL, "clm.npz"), lat=lat, lon=lon, wolke=wolke.astype(np.float32),
-                        gueltig=gueltig.astype(np.uint8), zeit=np.array(zeit.isoformat()))
-    return 0
+    gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    zeiten = []
+    for k in range(SCHRITTE + 1):
+        s = k * SCHRITT_MIN / 30.0
+        mx_, my_ = gx - fluss[..., 0] * s, gy - fluss[..., 1] * s
+        ck = cv2.remap(c0.astype(np.float32), mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        gk = cv2.remap(ok0.astype(np.float32), mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        # gleicher Stil wie die Modellwolken (build.py)
+        grau = np.clip(205 - 35 * ck, 0, 255)
+        alpha = np.where(ck < 0.05, 0, np.clip(30 + np.power(ck, 0.8) * 205, 0, 235)) * (gk > 0.5)
+        rgba = np.dstack([grau, grau, grau + 3, alpha]).astype(np.uint8)
+        Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, f"f{k}.png"), compress_level=6)
+        zeiten.append((zeit + dt.timedelta(minutes=k * SCHRITT_MIN)).isoformat())
+    json.dump({"zeit": zeit.isoformat(), "zeiten": zeiten,
+               "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]],
+               "quelle": "EUMETSAT Meteosat-12 GeoColour"},
+              open(os.path.join(ZIEL, "meta.json"), "w", encoding="utf-8"))
+    print(f"sat: {SCHRITTE + 1} Bilder geschrieben")
 
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        main()
     except Exception as e:  # noqa: BLE001
-        print("sat: Abruf fehlgeschlagen:", repr(e)); sys.exit(0)
+        print("sat: fehlgeschlagen:", repr(e))
+    sys.exit(0)

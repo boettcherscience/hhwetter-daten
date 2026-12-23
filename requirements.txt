@@ -7,3 +7,4 @@ pyproj
 pillow
 ephem
 contourpy
+opencv-python-headless

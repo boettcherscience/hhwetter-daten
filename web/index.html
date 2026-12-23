@@ -139,6 +139,7 @@ const uhr = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-dig
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null, windStart = false;
 const EBENEN = ['clouds', 'fog', 'precip'];
+let SAT = null;                 // Satellitenwolken (sat/meta.json): Bild jetzt + mit der Zugbahn weitergeschoben
 
 function legende(m) {
   const typen = ['rain', 'sleet', 'snow', 'freezing', 'hail'];
@@ -353,7 +354,9 @@ async function wasserLaden() {
       paint: { 'text-color': '#fff' } });
     map.addLayer({ id: 'wasser-name', type: 'symbol', source: 'wasser',
       layout: { visibility: vis, 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 11.5,
-        'text-anchor': 'left', 'text-offset': [1.5, 0], 'text-allow-overlap': true, 'text-ignore-placement': true },
+        'text-anchor': ['case', ['==', ['get', 'seite'], 'l'], 'right', 'left'],
+        'text-offset': ['case', ['==', ['get', 'seite'], 'l'], ['literal', [-1.5, 0]], ['literal', [1.5, 0]]],
+        'text-allow-overlap': true, 'text-ignore-placement': true },
       paint: { 'text-color': '#cfe8ff', 'text-halo-color': 'rgba(10,25,45,.95)', 'text-halo-width': 1.6 } });
   }
   wasserAuswahl();
@@ -392,30 +395,25 @@ function wasserAuswahl() {
   const b = map.getBounds(), W = map.getCanvas().clientWidth || 800, H = map.getCanvas().clientHeight || 600, z = map.getZoom();
   const abst = Math.max(60, Math.min(110, W / 10)), orteK = ortKaesten();
   // Kasten der Wasser-Beschriftung (Kreis + Name rechts daneben)
-  const kasten = (p, name) => [p.x - 15, p.y - 13, p.x + 22 + name.length * 6.6, p.y + 13];
+  // Kasten von Kreis + Name (Name rechts oder links vom Kreis)
+  const kasten = (p, name, seite) => seite === 'l'
+    ? [p.x - 22 - name.length * 6.6, p.y - 13, p.x + 15, p.y + 13]
+    : [p.x - 15, p.y - 13, p.x + 22 + name.length * 6.6, p.y + 13];
   const wasserK = [];                              // schon gesetzte Wasser-Beschriftungen
   const frei = k => orteK.concat(wasserK).every(o => k[2] < o[0] || k[0] > o[2] || k[3] < o[1] || k[1] > o[3]);
-  const VERSATZ = [[0, 0], [0, 34], [0, -34], [0, 60], [0, -60], [-50, 0], [-40, 40], [-40, -40], [40, 40], [40, -40]];
   const gew = [], wahl = [];
-  // Platz für einen Punkt suchen: notfalls etwas versetzt, damit keine Ortsbeschriftung überdeckt wird
-  const platz = (w, name, zwingend, weit) => {
-    const p0 = map.project([w.lo, w.la]);
-    for (const [dx, dy] of zwingend ? [[0, 0]] : VERSATZ) {
-      const p = { x: p0.x + dx, y: p0.y + dy };
-      if (p.x < 10 || p.y < 10 || p.x > W - 60 || p.y > H - 10 || verdeckt(p)) continue;
-      if (!gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst * (weit || 1))) continue;
-      const k = kasten(p, name);
-      if (!frei(k)) continue;
-      wasserK.push([k[0] - 4, k[1] - 4, k[2] + 4, k[3] + 4]);
-      return p;
-    }
-    return null;
-  };
+  // Der Kreis bleibt immer genau am Messpunkt; nur der Name weicht nach links aus, wenn rechts ein Ort steht
   const nimm = (w, name, zwingend, weit) => {
-    const p = platz(w, name, zwingend, weit);
-    if (!p) return false;
-    const ll = map.unproject([p.x, p.y]);
-    gew.push(p); wahl.push({ lo: ll.lng, la: ll.lat, t: w.t, name }); return true;
+    const p = map.project([w.lo, w.la]);
+    if (p.x < 10 || p.y < 10 || p.x > W - 10 || p.y > H - 10 || verdeckt(p)) return false;
+    if (!gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst * (weit || 1))) return false;
+    for (const seite of ['r', 'l']) {
+      const k = kasten(p, name, seite);
+      if (k[2] > W - 4 || k[0] < 4 || !frei(k)) continue;
+      wasserK.push([k[0] - 4, k[1] - 4, k[2] + 4, k[3] + 4]);
+      gew.push(p); wahl.push({ lo: w.lo, la: w.la, t: w.t, name, seite }); return true;
+    }
+    return false;
   };
   const sicht = WASSER.filter(w => b.contains([w.lo, w.la]));
   const nachArt = { meer: [], see: [], fluss: [] };
@@ -456,7 +454,7 @@ function wasserAuswahl() {
   }
   map.getSource('wasser').setData({ type: 'FeatureCollection', features: wahl.map(w => ({ type: 'Feature',
     geometry: { type: 'Point', coordinates: [w.lo, w.la] },
-    properties: { t: Math.round(w.t) + '°', name: w.name } })) });
+    properties: { t: Math.round(w.t) + '°', name: w.name, seite: w.seite } })) });
 }
 // Hoch- und Tiefkerne (ICON-EU) mit Namen aus WordPress (Berliner Wetterkarte, von Hand eingetragen)
 let DNAMEN = null;
@@ -568,6 +566,7 @@ function zeigen(i) {
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked && !(e === 'clouds' && wstAn) ? 'visible' : 'none');
     }
   }
+  satZeigen(s);
   if (map.hasImage('sonne')) himmel();
   // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
   if (meta.hh_bounds) {
@@ -591,6 +590,35 @@ function zeigen(i) {
   const nx = meta.schritte[i + 1];
   if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + '.png?v=' + ver; }
   if (nx && nx.hh) { const im = new Image(); im.src = 'precip_hh_' + nx.n + '.png?v=' + ver; }
+}
+
+// Satellitenwolken: bis 1 h nach der Satellitenzeit nur Satellit (mit der Zugbahn weitergeschoben),
+// dann bis +3 h gleitend ins Modell; danach nur Modell
+function satGewicht(s) {
+  if (!SAT || !s) return 0;
+  const min = (new Date(s.zeit) - new Date(SAT.zeit)) / 60000;
+  return min <= 60 ? 1 : Math.max(0, Math.min(1, (180 - min) / 120));
+}
+function satZeigen(s) {
+  const an = document.getElementById('e-clouds').checked && !wstAn;
+  const ws = an ? satGewicht(s) : 0;
+  if (SAT && ws > 0) {
+    const min = (new Date(s.zeit) - new Date(SAT.zeit)) / 60000;
+    const k = Math.max(0, Math.min(SAT.zeiten.length - 1, Math.round(min / 15)));
+    const url = 'sat/f' + k + '.png?v=' + ver, src = map.getSource('sat');
+    if (src) src.updateImage({ url, coordinates: SAT.bounds });
+    else {
+      map.addSource('sat', { type: 'image', url, coordinates: SAT.bounds });
+      map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
+        paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('eu-fog') ? 'eu-fog' : 'b6');
+    }
+    const nk = Math.min(SAT.zeiten.length - 1, k + 1); const im = new Image(); im.src = 'sat/f' + nk + '.png?v=' + ver;
+  }
+  if (map.getLayer('sat')) {
+    map.setLayoutProperty('sat', 'visibility', ws > 0 ? 'visible' : 'none');
+    map.setPaintProperty('sat', 'raster-opacity', ws);
+  }
+  for (const l of ['clouds', 'eu-clouds']) if (map.getLayer(l)) map.setPaintProperty(l, 'raster-opacity', 1 - ws);
 }
 
 function flockeBild() {
@@ -713,11 +741,13 @@ async function laden() {
   try {
     meta = await (await fetch('meta.json?v=' + ver, { cache: 'no-store' })).json();
     orte = await (await fetch('orte.json?v=' + ver, { cache: 'no-store' })).json();
+    try { SAT = await (await fetch('sat/meta.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { SAT = null; }
+    if (SAT && (Date.now() - new Date(SAT.zeit)) / 60000 > 120) SAT = null;      // zu alt: nur Modell
   } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }
   const zt = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '–';
   document.getElementById('stand').innerHTML = 'Stand ' + zt(meta.radarzeit || meta.erstellt) + ' Uhr' +
     '<small>Radar ' + zt(meta.radarzeit) + ' · ICON-D2-RUC-Lauf ' + zt(meta.modelllauf) + ' Uhr' +
-    (meta.sat ? '<br>Wolken jetzt: Satellit ' + zt(meta.sat.zeit) + ' Uhr (enthält veränderte EUMETSAT-Meteosat-Daten ' + new Date(meta.sat.zeit).getUTCFullYear() + ')' : '') + '</small>';
+    (SAT ? '<br>Wolken: Satellit ' + zt(SAT.zeit) + ' Uhr, weitergezogen (enthält veränderte EUMETSAT-Meteosat-Daten ' + new Date(SAT.zeit).getUTCFullYear() + ')' : '') + '</small>';
   legende(meta);
   marken();
   leiste();
@@ -772,6 +802,7 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
     const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
       id === 'clouds' ? (wstAn ? ['wolken-struktur'] : ['clouds', 'eu-clouds']) : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+    if (id === 'clouds' && meta) satZeigen(meta.schritte[idx]);
   });
 }
 document.getElementById('w-var').addEventListener('change', () => meta && wolkenStruktur(meta.schritte[idx]));
