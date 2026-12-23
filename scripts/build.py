@@ -859,6 +859,16 @@ def main():
             roh = np.zeros(cl0.shape + (4,), np.uint8); roh[..., :3] = 255
             roh[..., 3] = (np.clip(cl0, 0, 1) * 230 * gw_).astype(np.uint8)
             save_png(roh, f"clouds_roh_{n}.png")
+            # Testebene: hohe Wolken (Cirrus, CLCH) für Schleier-Versuche
+            try:
+                hc = field("CLCH", h1)
+                if hc is not None:
+                    hc0 = np.where(cin, np.nan_to_num(hc[cidx], nan=0.0) / 100.0, 0.0)
+                    rh = np.zeros(hc0.shape + (4,), np.uint8); rh[..., :3] = 255
+                    rh[..., 3] = (np.clip(hc0, 0, 1) * 230 * gw_).astype(np.uint8)
+                    save_png(rh, f"clouds_hoch_roh_{n}.png")
+            except Exception as e:  # noqa: BLE001
+                log("CLCH nicht verfügbar:", repr(e))
         save_png(wolken_echt(cl, gw_, up=2.0), f"clouds_{n}.png")
         # nur Gebiete mit mehr als 6/8 Bewölkung: ergänzen das Satellitenbild ("jetzt"), wo es Wolken übersieht
         if (valid - now).total_seconds() <= 4 * 3600:       # nur im Satellitenzeitraum gebraucht
