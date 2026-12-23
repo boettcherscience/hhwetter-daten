@@ -278,11 +278,12 @@ function orteDaten() {
     const t = o.temp[idx], z = o.zustand[idx], sn = o.schnee ? o.schnee[idx] : 0;
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
       properties: { name: o.name, z: z || '', t: (t == null ? '' : Math.round(t) + '°'), tc: t == null ? '#fff' : tfarbe(t),
+        tk: t == null ? '' : 'tk|' + Math.round(t) + '|' + tfarbe(t),
         s: sn > 0 ? sn : 0, sc: sn > 0 ? ' ' + sn + ' cm' : '',
         stufe: o.gruppe === 'hamburg' ? 4 : o.prio, extra: EXTRA.has(o.name) ? 1 : 0 } };
   });
   for (const g of GAZWAHL) f.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [g.lon, g.lat] },
-    properties: { name: g.name, z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), s: 0, sc: '', stufe: 9, extra: 1, gaz: 1 } });
+    properties: { name: g.name, z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), tk: 'tk|' + Math.round(g.t) + '|' + tfarbe(g.t), s: 0, sc: '', stufe: 9, extra: 1, gaz: 1 } });
   return { type: 'FeatureCollection', features: f };
 }
 
@@ -376,8 +377,9 @@ function ortKaesten() {
   const ids = ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'].filter(l => map.getLayer(l));
   let f = [];
   try { f = map.queryRenderedFeatures({ layers: ids }); } catch (e) { f = []; }
-  return f.map(x => { const q = map.project(x.geometry.coordinates), w = Math.max(70, String(x.properties.name).length * 7.5) / 2 + 6;
-    return [q.x - w, q.y - 22, q.x + w, q.y + 22]; });
+  // Kreis am Ort, Name und Wetter rechts daneben
+  return f.map(x => { const q = map.project(x.geometry.coordinates), w = Math.max(60, String(x.properties.name).length * 7.5, String(x.properties.z || '').length * 6.5);
+    return [q.x - 16, q.y - 20, q.x + 20 + w, q.y + 20]; });
 }
 const WASSER_ART = { ocean: 'meer', sea: 'meer', bay: 'meer', lake: 'see', pond: 'see', reservoir: 'see', lagoon: 'meer', river: 'fluss', canal: 'fluss', dock: 'meer' };
 // Temperatur an einem Wasserpunkt aus den nächsten Messpunkten (gleiche Art, sonst Meer in Küstennähe)
@@ -851,17 +853,31 @@ async function laden() {
                    ['orte-1', 4.5, ['==', ['get', 'stufe'], 1]], ['orte-hh', 9, ['==', ['get', 'stufe'], 4]],
                    ['orte-x', 0, ['==', ['get', 'extra'], 1]]];
     if (!map.hasImage('flocke')) map.addImage('flocke', flockeBild(), { pixelRatio: 2 });
+    // Temperaturkreise ("tk|<Grad>|<Farbe>") werden erst erzeugt, wenn die Karte sie braucht
+    map.on('styleimagemissing', e => {
+      if (!e.id.startsWith('tk|') || map.hasImage(e.id)) return;
+      const [, grad, farbe] = e.id.split('|'), n = 48, c = document.createElement('canvas'); c.width = c.height = n;
+      const x = c.getContext('2d');
+      x.beginPath(); x.arc(n / 2, n / 2, n / 2 - 3, 0, 2 * Math.PI); x.fillStyle = farbe; x.fill();
+      x.lineWidth = 2.5; x.strokeStyle = 'rgba(255,255,255,.95)'; x.stroke();
+      const rgb = farbe.match(/[0-9a-f]{2}/gi).map(h => parseInt(h, 16)), hell = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+      x.fillStyle = hell > 150 ? '#111' : '#fff';
+      x.font = 'bold ' + (grad.length > 2 ? 17 : 20) + 'px Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillText(grad, n / 2, n / 2 + 1);
+      map.addImage(e.id, x.getImageData(0, 0, n, n), { pixelRatio: 2 });
+    });
     for (const [id, minzoom, filter] of STUFE) map.addLayer({ id, type: 'symbol', source: 'orte', minzoom, filter,
-      layout: { 'text-field': ['case', ['>', ['get', 's'], 0],
+      // Ortspunkt: Kreis in der Temperaturfarbe mit der Temperatur darin; Name und Wetter rechts daneben
+      layout: { 'icon-image': ['get', 'tk'], 'icon-anchor': 'center', 'icon-allow-overlap': false,
+        'text-field': ['case', ['>', ['get', 's'], 0],
           ['format',
             ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '  ', {},
             ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.92, 'text-color': '#9fdcff' }, '\n', {},
-            ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '  ', {},
-            ['get', 't'], { 'font-scale': 1.15, 'text-color': ['get', 'tc'] }],
+            ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }],
           ['format',
             ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
-            ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '  ', {},
-            ['get', 't'], { 'font-scale': 1.15, 'text-color': ['get', 'tc'] }]],
+            ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }]],
+        'text-anchor': 'left', 'text-justify': 'left', 'text-offset': [1.35, 0],
         'text-font': ['Noto Sans Bold'], 'text-size': 12.5, 'text-line-height': 1.15,
         'text-allow-overlap': false, 'text-padding': 1 },
       paint: { 'text-halo-color': 'rgba(15,22,30,.92)', 'text-halo-width': 1.8 } });
