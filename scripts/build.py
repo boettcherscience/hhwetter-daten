@@ -395,7 +395,7 @@ def hymec_klassen():
 
 
 # --------------------------------------------------------------------------- Sturmböen
-BOE_MIN = 75.0  # km/h
+BOE_MIN = 50.0  # km/h (Windsymbole: die Karte zeigt davon nur die stärksten ohne Überlappung)
 
 
 def boeen_punkte(lat, lon, gust_kmh, u, v, abstand, behalten=None):
@@ -495,7 +495,7 @@ def boeen_rgba(kmh, gewicht=None):
     unter = (k < 0) & (v > BOE_STUFEN[0] - 6)
     rgba[unter, :3] = BOE_FARBEN[0]
     x = np.clip((v - (BOE_STUFEN[0] - 6)) / 6.0, 0, 1)
-    a = 120 * x * x * (3 - 2 * x)
+    a = 95 * x * x * (3 - 2 * x)
     if gewicht is not None:
         a = a * np.asarray(gewicht, np.float32)
     rgba[..., 3] = a.astype(np.uint8)
@@ -881,7 +881,7 @@ def main():
 
         # Sturmböen (Modell ICON-D2-RUC): Pfeile auf 0,15°-Raster
         vmax, u10, v10 = field("VMAX_10M", h), field("U_10M", h), field("V_10M", h)
-        pts = boeen_punkte(lat, lon, vmax * 3.6, u10, v10, 0.15, lambda la, lo: LON0 <= lo <= LON1 and LAT0 <= la <= LAT1) if all(x is not None for x in (vmax, u10, v10)) else []
+        pts = boeen_punkte(lat, lon, vmax * 3.6, u10, v10, 0.35, lambda la, lo: LON0 <= lo <= LON1 and LAT0 <= la <= LAT1) if all(x is not None for x in (vmax, u10, v10)) else []
         json.dump(pts, open(os.path.join(OUT, f"wind_{n}.json"), "w"), separators=(",", ":"))
         try:                                               # Böen als Farbflächen (halbe Auflösung reicht)
             if vmax is not None:

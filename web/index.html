@@ -148,7 +148,8 @@ function legende(m) {
       m.palette[t].map(c => '<i style="background:' + c + '"></i>').join('') + '</div>').join('') +
     '<div class="s">gering … sintflutartig (' + m.stufen_mm_h[0] + ' bis über ' + m.stufen_mm_h[m.stufen_mm_h.length - 1] + ' mm/h)</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd60a"></i></div>' +
-    '<div class="z"><span class="n">Böen 75–100</span><b style="color:#e3121b">➤</b> <span class="n" style="width:auto">über 100 km/h</span><b style="color:#8a1fd6">➤</b></div>' +
+    '<div class="z"><span class="n">Böen km/h</span>' + [['#f6e05e', '50'], ['#f2a33a', '65'], ['#ea6a2b', '75'], ['#d62828', '90'], ['#9d0b3a', '105'], ['#7b2cbf', '120']]
+      .map(([f, t]) => '<i style="background:' + f + ';opacity:.75" title="ab ' + t + ' km/h"></i>').join('') + '</div><div class="sub">ab 50 · 65 · 75 · 90 · 105 · 120</div>' +
     '<div class="z"><span class="n">Wolken</span><i style="background:#c8c8cc;opacity:.5"></i><i style="background:#e2e2e6;opacity:.85"></i><i style="background:#f8f8fc"></i></div>';
 }
 
@@ -728,7 +729,7 @@ async function windLaden(s) {
   const stufe = g => Math.max(0, BOE_GRENZEN.filter(x => g >= x).length - 1);
   const fc = { type: 'FeatureCollection', features: d2.concat(eu).map(p => ({ type: 'Feature',
     geometry: { type: 'Point', coordinates: [p[0], p[1]] }, properties: { g: p[2], r: p[3] - 90, k: stufe(p[2]) } })) };
-  if (map.getSource('wind')) { map.getSource('wind').setData(fc); return; }
+  if (map.getSource('wind')) { map.getSource('wind').setData(fc); if (map.getLayer('wind')) map.setLayoutProperty('wind', 'visibility', an ? 'visible' : 'none'); return; }
   if (windStart) return; windStart = true;
   for (let k = 0; k < 6; k++) if (!map.hasImage('wsym' + k)) {
     const im = new Image(); im.src = 'wind/sym' + k + '.png'; await im.decode();
