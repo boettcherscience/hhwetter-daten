@@ -536,7 +536,7 @@ def wolken_echt(c, gewicht=None, up=1.0, kv=None):
 
 def save_png(rgba, name):
     from PIL import Image
-    Image.fromarray(rgba, "RGBA").save(os.path.join(OUT, name), optimize=False)
+    Image.fromarray(rgba, "RGBA").save(os.path.join(OUT, name), optimize=False, compress_level=3)
 
 
 def station_temp(sid):
@@ -799,7 +799,7 @@ def main():
         anteil[TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
-        rgba = niederschlag_rgba(rate, typ, (inside if EU is not None else w_d2).astype("float32"), up=2.0)
+        rgba = niederschlag_rgba(rate, typ, (inside if EU is not None else w_d2).astype("float32"), up=1.5)
         # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
         try:
             fr = None
@@ -813,7 +813,8 @@ def main():
             hh = hh_niederschlag(rate_roh, anteil, fr)
             save_png(hh, f"precip_hh_{n}.png")
             j0, j1, i0, i1 = HH_SL
-            rgba[2 * j0:2 * j1, 2 * i0:2 * i1, 3] = 0
+            f_ = rgba.shape[0] / GLAT.shape[0]
+            rgba[int(j0 * f_):int(j1 * f_), int(i0 * f_):int(i1 * f_), 3] = 0
             hh_ok = True
         except Exception as e:  # noqa: BLE001
             log("Feinausschnitt fehlgeschlagen:", repr(e))
@@ -838,8 +839,9 @@ def main():
         gw_ = (cin if EU is not None else w_d2c).astype("float32")
         save_png(wolken_echt(cl, gw_, up=2.0), f"clouds_{n}.png")
         # nur Gebiete mit mehr als 6/8 Bewölkung: ergänzen das Satellitenbild ("jetzt"), wo es Wolken übersieht
-        ov = np.clip((cl - 0.70) / 0.10, 0, 1)
-        save_png(wolken_echt(cl, gw_ * ov, up=2.0), f"clouds_ov_{n}.png")
+        if (valid - now).total_seconds() <= 4 * 3600:       # nur im Satellitenzeitraum gebraucht
+            ov = np.clip((cl - 0.70) / 0.10, 0, 1)
+            save_png(wolken_echt(cl, gw_ * ov, up=2.0), f"clouds_ov_{n}.png")
 
         # Datentextur für die Wolkenstruktur-Varianten im Browser: R = Bedeckung (wie oben), G = Konvektion
         try:
