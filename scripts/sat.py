@@ -59,9 +59,10 @@ def main():
     stw = np.radians(15 * (std - 12)) + LO
     hoehe = np.degrees(np.arcsin(np.sin(LA) * np.sin(dekl) + np.cos(LA) * np.cos(dekl) * np.cos(stw)))
     tag = np.clip((hoehe + 6) / 12, 0, 1)
-    # Nacht: Wolken hellblau-grau (L ~ 130-145), Boden dunkel (L ~ 35-50); Stadtlichter warm -> keine Wolke
-    blau = np.clip((b - r) / 40.0, 0, 1)
-    nacht = np.clip((L - 55) / 70.0, 0, 1) * blau
+    # Nacht: tiefe Wolken hellblau, mittelhohe/hohe Wolken grau (beide L ~ 90-150), Boden dunkel (L ~ 35-50);
+    # Stadtlichter sind warm (rot > blau) -> keine Wolke
+    warm = np.clip((r - b) / 25.0, 0, 1)
+    nacht = np.clip((L - 52) / 65.0, 0, 1) * (1 - warm)
     # Tag: Wolken hell und farbarm, Boden dunkler und farbiger
     satt = (np.max(a[..., :3], -1) - np.min(a[..., :3], -1)) / np.maximum(np.max(a[..., :3], -1), 1)
     tags = np.clip((L - 115) / 75.0, 0, 1) * np.clip(1 - (satt - 0.12) / 0.25, 0, 1)
