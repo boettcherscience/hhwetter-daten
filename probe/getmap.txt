@@ -1,0 +1,6 @@
+mtg_fd:vis06_hrfi 200 image/png 107967
+mtg_fd:ir105_hrfi 200 image/png 18311
+mtg_fd:rgb_geocolour 200 image/png 372894
+mtg_fd:clm 200 text/xml;charset=UTF-8 434
+msg_fes:hrv 200 text/xml;charset=UTF-8 435
+msg_fes:clm 200 image/png 67131
