@@ -96,9 +96,10 @@ const style = {
     { id: 'b6', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 8,
       filter: ['all', ['==', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1]],
       paint: { 'line-color': '#1b1f1a', 'line-opacity': 0.6, 'line-width': 0.6, 'line-dasharray': [3, 2] } },
-    { id: 'b4', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 5,
+    { id: 'b4', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 4,
       filter: ['all', ['==', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]],
-      paint: { 'line-color': '#1b1f1a', 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 10, 1.2] } },
+      layout: { 'line-join': 'round' },
+      paint: { 'line-color': '#000', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 10, 1.8] } },
     { id: 'str-case', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 11.5,
       filter: ['in', ['get', 'class'], ['literal', ['trunk', 'primary', 'secondary']]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -126,6 +127,7 @@ const style = {
       paint: { 'line-color': '#000', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 10, 1.8] } },
     { id: 'b2', type: 'line', source: 'osm', 'source-layer': 'boundary',
       filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
+      layout: { 'line-join': 'round' },
       paint: { 'line-color': '#000', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 10, 1.8] } }
   ]
 };
