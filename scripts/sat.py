@@ -125,12 +125,38 @@ def nebel_aus_rgb(fog, zeit, lat, lon):
     dick = np.clip((r - b - 30) / 60, 0, 1)
     n = (tief * (1 - hoch) * (1 - dick) * ng).astype(np.float32)
     # Rauschen des 3,9-µm-Kanals: nur zusammenhängende Flächen
-    n = cv2.GaussianBlur(n, (0, 0), 1.5)
-    n = cv2.morphologyEx(n, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    n = cv2.GaussianBlur(n, (0, 0), 2.5)
+    n = cv2.morphologyEx(n, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     flaeche = cv2.blur((n > 0.3).astype(np.float32), (15, 15))
     n = n * np.clip((flaeche - 0.15) / 0.2, 0, 1)
     print(f"sat: Nebel-RGB-Nebel {float((n > 0.3).mean()):.1%} der Fläche")
     return n.astype(np.float32)
+
+
+ROH = os.path.join(HERE, "..", "sat_roh")
+EU_ROH = os.path.join(HERE, "..", "site", "eu", "roh")
+_MOD = {}
+
+
+def modellnebel(t, w, h):
+    """ICON-EU-Nebelanteil (0..1) zur Zeit t, zeitlich linear zwischen den Stunden, auf das Europa-Satellitengitter
+    (gleicher Ausschnitt, beide Web-Mercator). None, wenn die Rohfelder fehlen."""
+    import cv2
+    t0 = t.replace(minute=0, second=0, microsecond=0)
+    out, gew = None, 0.0
+    for tt, a in ((t0, 1 - (t - t0).total_seconds() / 3600), (t0 + dt.timedelta(hours=1), (t - t0).total_seconds() / 3600)):
+        if a <= 0:
+            continue
+        key = tt.strftime("%Y%m%d%H")
+        if key not in _MOD:
+            try:
+                f = np.load(os.path.join(EU_ROH, key + "_nebel.npz"))["f"].astype(np.float32) / 255
+                _MOD[key] = cv2.resize(f, (w, h), interpolation=cv2.INTER_LINEAR)
+            except Exception:  # noqa: BLE001
+                _MOD[key] = None
+        if _MOD[key] is not None:
+            out = (0 if out is None else out) + a * _MOD[key]; gew += a
+    return None if out is None else out / max(gew, 1e-6)
 
 
 STRECKUNG = {}                                                # gemeinsame Helligkeitsstreckung für alle Bereiche
@@ -257,6 +283,7 @@ def bereich(zeit, box, breite, vor, name, loch=False):
     else:
         aussen = 1.0
     zeiten = []
+    nebel_frames = []
     for k in range(SCHRITTE + 1):
         s = k * SCHRITT_MIN / 30.0
         mx_, my_ = gx - fluss[..., 0] * s, gy - fluss[..., 1] * s
@@ -277,20 +304,38 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         L2 = 150 + 70 * np.power(tk, 0.8)                        # Grautöne wie bei WetterOnline: Niederschlag hebt sich ab
         Image.fromarray(np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8), "RGBA").save(
             os.path.join(ZIEL, f"{vor}w2_f{k}.png"), compress_level=6)
-        if nebel0 is not None:                    # Nebel/Hochnebel aus dem Nebel-RGB, gelb wie der Modellnebel
-            nk = cv2.remap(nebel0, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-            e = np.clip((nk - 0.15) / 0.35, 0, 1); e = e * e * (3 - 2 * e)
-            an = e * 175 * (gk > 0.5)
+        if nebel0 is not None:
+            # Satellitennebel (0..1) mit der Zugbahn verschieben
+            nk = cv2.remap(nebel0, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0) * (gk > 0.5)
+            tk_ = zeit + dt.timedelta(minutes=k * SCHRITT_MIN)
             if vor:
-                an = an * rampe
-            an = an * aussen
-            nb = np.zeros((h, w, 4), np.uint8); nb[..., 0], nb[..., 1], nb[..., 2] = 255, 214, 10
-            nb[..., 3] = an.astype(np.uint8)
-            Image.fromarray(nb, "RGBA").save(os.path.join(ZIEL, f"{vor}nebel_f{k}.png"), compress_level=6)
+                # Mitteleuropa: build.py addiert ihn zum ICON-D2-Nebel (gleiches Gitter wie dort), hier nur sammeln
+                nebel_frames.append(cv2.resize(nk, (w // 4, h // 4), interpolation=cv2.INTER_AREA))
+            else:
+                # Europa: Modellnebel (ICON-EU, 0..1) und Satellitennebel auf eine Skala, addieren, dann gemeinsam
+                # weichzeichnen und wie der Modellnebel darstellen – ein Datensatz, ein weicher Rand
+                mod = modellnebel(tk_, w, h)
+                f_ = np.clip(nk + (mod if mod is not None else 0.0), 0, 1).astype(np.float32)
+                f_ = cv2.GaussianBlur(f_, (0, 0), 2.0)
+                e = np.clip((f_ - 0.25) / 0.35, 0, 1); e = e * e * (3 - 2 * e)
+                an = e * 175 * aussen
+                nb = np.zeros((h, w, 4), np.uint8); nb[..., 0], nb[..., 1], nb[..., 2] = 255, 214, 10
+                nb[..., 3] = an.astype(np.uint8)
+                Image.fromarray(nb, "RGBA").save(os.path.join(ZIEL, f"nebel_f{k}.png"), compress_level=6)
         zeiten.append((zeit + dt.timedelta(minutes=k * SCHRITT_MIN)).isoformat())
+    if vor and nebel_frames:
+        os.makedirs(ROH, exist_ok=True)
+        np.savez_compressed(os.path.join(ROH, "d2_nebel.npz"), f=(np.stack(nebel_frames) * 255).astype(np.uint8),
+                            lat=lat[:h // 4 * 4].reshape(-1, 4).mean(1).astype("float32"), lon=lon[:w // 4 * 4].reshape(-1, 4).mean(1).astype("float32"),
+                            zeit=zeit.isoformat())
+    elif vor:
+        try:
+            os.remove(os.path.join(ROH, "d2_nebel.npz"))
+        except OSError:
+            pass
     json.dump({"zeit": zeit.isoformat(), "zeiten": zeiten,
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]],
-               "quelle": "EUMETSAT Meteosat-12 GeoColour", "nebel": nebel0 is not None},
+               "quelle": "EUMETSAT Meteosat-12 GeoColour", "nebel": (nebel0 is not None) and not vor},
               open(os.path.join(ZIEL, vor + "meta.json"), "w", encoding="utf-8"))
     print(f"sat[{name}]: {SCHRITTE + 1} Bilder geschrieben")
     return True

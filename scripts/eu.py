@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 17 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 18 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -477,6 +477,8 @@ def main():
         rgba[..., 0], rgba[..., 1], rgba[..., 2] = 255, 214, 10
         rgba[..., 3] = (e * 175 * w_eu).astype(np.uint8)
         B.save_png(rgba, f"eu/{key}_fog.png")
+        if s <= 12:                                     # Rohfeld für die Kombination mit dem Satellitennebel (sat.py)
+            np.savez_compressed(os.path.join(OUT, "roh", key + "_nebel.npz"), f=(np.clip(fogf, 0, 1) * 255).astype(np.uint8))
 
         # Rohfelder für den nahtlosen Übergang im ICON-D2-Bild
         np.savez_compressed(os.path.join(OUT, "roh", key + ".npz"),
@@ -551,7 +553,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 17, "stunden": stunden,
+    json.dump({"lauf": run, "version": 18, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

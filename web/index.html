@@ -706,7 +706,7 @@ function satNebel(s) {
     if (ok) {
       const min = (new Date(s.zeit) - new Date(M.zeit)) / 60000;
       const k = Math.max(0, Math.min(M.zeiten.length - 1, Math.round(min / 15)));
-      const url = 'sat/' + vor + 'nebel_f' + k + '.png?v=' + ver, src = map.getSource(id);
+      const url = 'sat/nebel_f' + k + '.png?v=' + ver, src = map.getSource(id);
       if (src) src.updateImage({ url, coordinates: M.bounds });
       else {
         map.addSource(id, { type: 'image', url, coordinates: M.bounds });
@@ -716,6 +716,9 @@ function satNebel(s) {
     }
     if (map.getLayer(id)) { map.setLayoutProperty(id, 'visibility', ok ? 'visible' : 'none'); map.setPaintProperty(id, 'raster-opacity', ws); }
   }
+  // Europa: das Satellitenbild enthält Modell- und Satellitennebel zusammen -> Modellbild entsprechend ausblenden
+  const euSat = an && SAT && SAT.nebel && ws > 0;
+  if (map.getLayer('eu-fog')) map.setPaintProperty('eu-fog', 'raster-opacity', euSat ? 1 - ws : 1);
 }
 
 function flockeBild() {

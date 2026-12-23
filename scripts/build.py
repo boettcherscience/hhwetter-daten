@@ -598,6 +598,21 @@ def main():
     w_uec = sstep(np.clip(_gf(np.clip(rand(cin) * px_km * CLOUD_DIV / UEBERGANG_KM, 0, 1), 4), 0, 1)) * cin
     eu_roh = {}
 
+    # Satellitennebel Mitteleuropa (sat.py, Nebel-RGB nachts): Bildfolge im 15-min-Takt
+    SATN = None
+    try:
+        from scipy.interpolate import RegularGridInterpolator as RGI
+        zn = np.load(os.path.join(HERE, "..", "sat_roh", "d2_nebel.npz"))
+        la_n, lo_n = zn["lat"].astype("float64")[::-1], zn["lon"].astype("float64")
+        pts_n = np.stack([GLAT.ravel(), GLON.ravel()], -1)
+        SATN = {"f": zn["f"], "zeit": dt.datetime.fromisoformat(str(zn["zeit"])),
+                "auf": lambda a: RGI((la_n, lo_n), (a.astype("float32") / 255)[::-1], bounds_error=False, fill_value=0.0)(pts_n).reshape(GLAT.shape)}
+        log("Satellitennebel:", SATN["zeit"].isoformat())
+    except FileNotFoundError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        log("Satellitennebel: nicht verwendet:", repr(e))
+
     # Satelliten-Wolkenmaske (sat.py): "jetzt" aus Messung, über 2 Stunden ins Modell überblenden
     SAT = None
     try:
@@ -879,6 +894,18 @@ def main():
             ff = gaussian_filter(f0.astype("float32"), 1.0)
         else:
             ff = gaussian_filter(f0, SIG * 1.8)
+        # Satellitennebel (Nebel-RGB, nachts; sat.py): gleiche Skala 0..1, zum Modellnebel addieren, dann ein
+        # gemeinsamer weicher Rand. Bis 1 h nach der Satellitenzeit voll, bis +3 h ausgeblendet.
+        if SATN is not None:
+            try:
+                alt_n = (valid - SATN["zeit"]).total_seconds() / 60
+                wsn = 1.0 if alt_n <= 60 else max(0.0, (180 - alt_n) / 120)
+                if wsn > 0 and alt_n >= -15:
+                    kn = int(np.clip(round(alt_n / 15), 0, SATN["f"].shape[0] - 1))
+                    sn = SATN["auf"](SATN["f"][kn])
+                    ff = np.clip(ff + wsn * _gf(sn, 1.5), 0, 1)
+            except Exception as e:  # noqa: BLE001
+                log("Satellitennebel nicht verwendet:", repr(e))
         edge = np.clip((ff - 0.25) / 0.35, 0.0, 1.0)
         edge = edge * edge * (3 - 2 * edge)                     # smoothstep
         rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
