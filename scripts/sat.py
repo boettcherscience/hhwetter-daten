@@ -85,7 +85,7 @@ def bedeckung(a, zeit, lat, lon):
     return np.clip(tag * tags + (1 - tag) * nacht, 0, 1) * gueltig, gueltig, float(tag.mean())
 
 
-VIS_WMS = "https://view.eumetsat.int/geoserver/mtg_fd/vis06_hrfi/wms"
+VIS_WMS = "https://view.eumetsat.int/geoserver/mtg_fd/wms"
 
 
 def textur(a_geo, vis, zeit, lat, lon):
