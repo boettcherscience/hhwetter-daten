@@ -1,0 +1,43 @@
+name: sat-probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [sat-test]
+    paths: ['.github/workflows/sat-probe.yml']
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: sat-test }
+      - name: EUMETView abfragen
+        run: |
+          mkdir -p probe
+          for ws in mtg_fd msg_fes; do
+            curl -sS --max-time 120 "https://view.eumetsat.int/geoserver/$ws/wms?service=WMS&version=1.3.0&request=GetCapabilities" -o probe/cap_$ws.xml || true
+            python3 - "$ws" <<'PY'
+          import sys, re
+          ws = sys.argv[1]
+          try: x = open(f'probe/cap_{ws}.xml', encoding='utf-8', errors='replace').read()
+          except Exception as e: print(e); sys.exit()
+          out = []
+          for blk in re.findall(r'<Layer[^>]*queryable[^>]*>(.*?)</Layer>', x, re.S):
+              n = re.search(r'<Name>(.*?)</Name>', blk); t = re.search(r'<Title>(.*?)</Title>', blk)
+              d = re.search(r'<Dimension name="time"[^>]*default="([^"]*)"[^>]*>([^<]{0,120})', blk)
+              out.append(f"{n.group(1) if n else '?'} | {t.group(1) if t else ''} | {(d.group(1) if d else '')} | {(d.group(2)[-60:] if d else '')}")
+          open(f'probe/layers_{ws}.txt', 'w').write('\n'.join(out))
+          print(ws, len(out))
+          PY
+          done
+          # Probebilder Hannover-Ausschnitt (EPSG:4326, lat/lon-Reihenfolge bei WMS 1.3.0)
+          for L in mtg_fd:vis06_hrfi mtg_fd:ir105_hrfi mtg_fd:rgb_geocolour mtg_fd:clm msg_fes:hrv msg_fes:clm; do
+            ws=${L%%:*}
+            curl -sS --max-time 120 "https://view.eumetsat.int/geoserver/$ws/wms?service=WMS&version=1.3.0&request=GetMap&layers=$L&styles=&crs=EPSG:4326&bbox=51.87,8.54,52.46,10.06&width=1000&height=640&format=image/png" -o "probe/${L/:/_}.png" -w "$L %{http_code} %{content_type} %{size_download}\n" || true
+          done | tee probe/getmap.txt
+      - name: Ergebnis sichern
+        run: |
+          rm -f probe/cap_*.xml
+          git config user.name probe; git config user.email probe@users.noreply.github.com
+          git add probe && git commit -qm "Probe EUMETView" && git push -q origin HEAD:sat-test || echo nichts
