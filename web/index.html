@@ -464,11 +464,11 @@ const kmAbst = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Ma
 // Wetterfronten (objektiv aus ICON-EU 850 hPa berechnet): Kaltfront blau mit Dreiecken, Warmfront rot mit
 // Halbkreisen, quasistationär beides; die Symbole zeigen in Zugrichtung (links der Linienrichtung)
 function frontSymbol(art) {
-  const n = 40, c = document.createElement('canvas'); c.width = c.height = n;
+  const n = 64, c = document.createElement('canvas'); c.width = c.height = n;
   const x = c.getContext('2d');
-  if (art === 'dreieck') { x.fillStyle = '#1e5bd8'; x.beginPath(); x.moveTo(8, 20); x.lineTo(32, 20); x.lineTo(20, 5); x.closePath(); x.fill(); }
-  else if (art === 'halb') { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(20, 20, 10, Math.PI, 2 * Math.PI); x.closePath(); x.fill(); }
-  else { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(20, 20, 10, 0, Math.PI); x.closePath(); x.fill(); }
+  if (art === 'dreieck') { x.fillStyle = '#1e5bd8'; x.beginPath(); x.moveTo(14, 32); x.lineTo(50, 32); x.lineTo(32, 8); x.closePath(); x.fill(); }
+  else if (art === 'halb') { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(32, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill(); }
+  else { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(32, 32, 16, 0, Math.PI); x.closePath(); x.fill(); }
   return x.getImageData(0, 0, n, n);
 }
 async function frontLaden(s) {
@@ -482,15 +482,15 @@ async function frontLaden(s) {
   const vis = document.getElementById('e-front').checked ? 'visible' : 'none';
   const vor = map.getLayer('druck') ? 'druck' : undefined;
   map.addLayer({ id: 'front-linie', type: 'line', source: 'front', layout: { visibility: vis, 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#d81e1e', '#1e5bd8'], 'line-width': 2.6 } }, vor);
+    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#d81e1e', '#1e5bd8'], 'line-width': 3 } }, vor);
   map.addLayer({ id: 'front-stat', type: 'line', source: 'front', filter: ['==', ['get', 'typ'], 'stat'], layout: { visibility: vis },
     paint: { 'line-color': '#d81e1e', 'line-width': 2.6, 'line-dasharray': [3, 3] } }, vor);
   const sym = (id, filter, bild, abstand) => map.addLayer({ id, type: 'symbol', source: 'front', filter,
     layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': abstand, 'icon-image': bild, 'icon-size': 1,
       'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, vor);
-  sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 70);
-  sym('front-warm', ['==', ['get', 'typ'], 'warm'], 'f-halb', 70);
-  sym('front-stat-w', ['==', ['get', 'typ'], 'stat'], 'f-halb-unten', 70);
+  sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 60);
+  sym('front-warm', ['==', ['get', 'typ'], 'warm'], 'f-halb', 60);
+  sym('front-stat-w', ['==', ['get', 'typ'], 'stat'], 'f-halb-unten', 60);
 }
 const FRONT_EBENEN = ['front-linie', 'front-stat', 'front-kalt', 'front-warm', 'front-stat-w'];
 async function isoLaden(s) {
