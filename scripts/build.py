@@ -837,6 +837,11 @@ def main():
         cl = np.clip(gaussian_filter(cl0, 1.0), 0, 1)
         # Darstellung wie die Satellitenwolken: doppelte Auflösung, geschärfte Ränder
         gw_ = (cin if EU is not None else w_d2c).astype("float32")
+        # Testebene: Modellbedeckung unbearbeitet (weiß, Deckkraft = Bedeckungsgrad)
+        if (valid - now).total_seconds() <= 4 * 3600:
+            roh = np.zeros(cl0.shape + (4,), np.uint8); roh[..., :3] = 255
+            roh[..., 3] = (np.clip(cl0, 0, 1) * 230 * gw_).astype(np.uint8)
+            save_png(roh, f"clouds_roh_{n}.png")
         save_png(wolken_echt(cl, gw_, up=2.0), f"clouds_{n}.png")
         # nur Gebiete mit mehr als 6/8 Bewölkung: ergänzen das Satellitenbild ("jetzt"), wo es Wolken übersieht
         if (valid - now).total_seconds() <= 4 * 3600:       # nur im Satellitenzeitraum gebraucht
