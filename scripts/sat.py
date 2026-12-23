@@ -109,6 +109,30 @@ def tiefe_wolken(fog):
     return tw * np.clip((flaeche - 0.25) / 0.25, 0, 1)
 
 
+def nebel_aus_rgb(fog, zeit, lat, lon):
+    """Nebel und Hochnebel (tiefe Wolken) aus dem Nebel-RGB, nur nachts (Sonne mehr als 1° unter dem Horizont).
+    Blassblau bis weiß = tiefe Wolke/Nebel; dunkel (hohe, kalte Wolken) und rot (dicke Wolken) zählen nicht."""
+    if fog is None:
+        return None
+    import cv2
+    ng = np.clip((-sonnenhoehe(zeit, lat, lon) - 1) / 4, 0, 1)
+    if np.max(ng) <= 0:
+        return None
+    r, g, b = fog[..., 0], fog[..., 1], fog[..., 2]
+    mx = np.maximum(np.maximum(r, g), b)
+    tief = np.clip((np.minimum(g, b) - 120) / 70, 0, 1) * np.clip((g - r + 40) / 60, 0, 1)
+    hoch = np.clip((70 - mx) / 40, 0, 1)
+    dick = np.clip((r - b - 30) / 60, 0, 1)
+    n = (tief * (1 - hoch) * (1 - dick) * ng).astype(np.float32)
+    # Rauschen des 3,9-µm-Kanals: nur zusammenhängende Flächen
+    n = cv2.GaussianBlur(n, (0, 0), 1.5)
+    n = cv2.morphologyEx(n, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    flaeche = cv2.blur((n > 0.3).astype(np.float32), (15, 15))
+    n = n * np.clip((flaeche - 0.15) / 0.2, 0, 1)
+    print(f"sat: Nebel-RGB-Nebel {float((n > 0.3).mean()):.1%} der Fläche")
+    return n.astype(np.float32)
+
+
 STRECKUNG = {}                                                # gemeinsame Helligkeitsstreckung für alle Bereiche
 
 
@@ -187,6 +211,7 @@ def bereich(zeit, box, breite, vor, name, loch=False):
     except Exception as e:  # noqa: BLE001
         print(f"sat[{name}]: Nebel-RGB fehlt:", repr(e)); fog0 = None
     import cv2 as _cv
+    nebel0 = nebel_aus_rgb(fog0, zeit, lat, lon)
     t0_ = textur(geo0, vis0, fog0, zeit, lat, lon).astype(np.float32)
     # Einzelne helle/dunkle Pixel (Rauschen im Nebel-RGB, Stadtlichter) entfernen: Median, bevor geglättet wird
     km_px = (LON1 - LON0) / w * 111.32 * math.cos(math.radians(50))
@@ -252,10 +277,20 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         L2 = 150 + 70 * np.power(tk, 0.8)                        # Grautöne wie bei WetterOnline: Niederschlag hebt sich ab
         Image.fromarray(np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8), "RGBA").save(
             os.path.join(ZIEL, f"{vor}w2_f{k}.png"), compress_level=6)
+        if nebel0 is not None:                    # Nebel/Hochnebel aus dem Nebel-RGB, gelb wie der Modellnebel
+            nk = cv2.remap(nebel0, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            e = np.clip((nk - 0.15) / 0.35, 0, 1); e = e * e * (3 - 2 * e)
+            an = e * 175 * (gk > 0.5)
+            if vor:
+                an = an * rampe
+            an = an * aussen
+            nb = np.zeros((h, w, 4), np.uint8); nb[..., 0], nb[..., 1], nb[..., 2] = 255, 214, 10
+            nb[..., 3] = an.astype(np.uint8)
+            Image.fromarray(nb, "RGBA").save(os.path.join(ZIEL, f"{vor}nebel_f{k}.png"), compress_level=6)
         zeiten.append((zeit + dt.timedelta(minutes=k * SCHRITT_MIN)).isoformat())
     json.dump({"zeit": zeit.isoformat(), "zeiten": zeiten,
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]],
-               "quelle": "EUMETSAT Meteosat-12 GeoColour"},
+               "quelle": "EUMETSAT Meteosat-12 GeoColour", "nebel": nebel0 is not None},
               open(os.path.join(ZIEL, vor + "meta.json"), "w", encoding="utf-8"))
     print(f"sat[{name}]: {SCHRITTE + 1} Bilder geschrieben")
     return True

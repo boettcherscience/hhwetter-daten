@@ -822,11 +822,13 @@ def main():
         save_png(rgba, f"precip_{n}.png")
 
         # Wolken wie WetterOnline: grau, je dichter desto deckender
-        cl0 = np.nan_to_num(clct[cidx], nan=0.0) / 100.0
+        cl0 = clct[cidx] / 100.0
         if EU is not None:
+            # Lücken im D2-Gitter (Gebietsrand) mit ICON-EU füllen statt mit 0 – sonst dunkle Linie im Übergang
+            cl0 = np.where(np.isfinite(cl0), cl0, EU["cl"])
             cl0 = np.where(cin, w_uec * cl0 + (1 - w_uec) * EU["cl"], EU["cl"])
         else:
-            cl0 = np.where(cin, cl0, 0.0)
+            cl0 = np.where(cin, np.nan_to_num(cl0, nan=0.0), 0.0)
         if SAT is not None:
             # bis 30 min nach der Satellitenzeit ganz Messung, dann bis +150 min linear ins Modell
             alt = (valid - SAT["zeit"]).total_seconds() / 60
