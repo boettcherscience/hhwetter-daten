@@ -386,10 +386,23 @@ def main():
     SIG = 1.2
     cache = {}
 
+    # Felder der nächsten Stunden parallel vom DWD laden, während die aktuelle Stunde gerechnet wird
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(max_workers=8)
+    futs = {}
+    VARS = ["T_2M", "CLCT", "WW", "TOT_PREC", "SNOW_GSP", "VMAX_10M", "U_10M", "V_10M", "PMSL"] + \
+           [f"{v}/lvt1/100/lv1/85000" for v in ("T", "RELHUM", "U", "V")]
+
+    def vorladen(ld, alle=True):
+        for var in (VARS if alle else ["TOT_PREC", "SNOW_GSP"]):
+            if (var, ld) not in cache and (var, ld) not in futs:
+                futs[(var, ld)] = pool.submit(get, var, ld)
+
     def f(var, lead):
         if (var, lead) not in cache:
             try:
-                cache[(var, lead)] = get(var, lead)
+                fu = futs.pop((var, lead), None)
+                cache[(var, lead)] = fu.result() if fu is not None else get(var, lead)
             except Exception as e:  # noqa: BLE001
                 B.log("EU fehlt:", var, lead, e)
                 cache[(var, lead)] = None
@@ -400,6 +413,9 @@ def main():
         lead = int(round((valid - t0).total_seconds() / 3600))
         if lead < 1:
             continue
+        for ld in (lead - 1, lead, lead + 1, lead + 2):
+            if ld >= 0:
+                vorladen(ld, alle=ld >= lead)
         t2, cl, ww = f("T_2M", lead), f("CLCT", lead), f("WW", lead)
         tp1, tp0 = f("TOT_PREC", lead), f("TOT_PREC", lead - 1)
         sn1, sn0 = f("SNOW_GSP", lead), f("SNOW_GSP", lead - 1)

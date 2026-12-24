@@ -17,6 +17,7 @@ import io
 import json
 import math
 import os
+import shutil
 import re
 import sys
 import tarfile
@@ -47,6 +48,7 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
+CACHE_VERSION = 1   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
@@ -773,6 +775,24 @@ def main():
                          "lat": la, "lon": lo, "_k": int(k), "_ji": (j, i), "_aussen": dk * 6371.0 > 5.0,
                          "temp": [], "zustand": [], "schnee": []})
 
+    # Zwischenspeicher für reine Modell-Zeitschritte (ab +3 h): hängen nur vom ICON-D2-RUC-Lauf und vom
+    # ICON-EU-Lauf ab, nicht von Radar oder Satellit -> nur einmal je Modelllauf rechnen.
+    D2CACHE = os.path.join(HERE, "..", "d2cache")
+    try:
+        eu_lauf = json.load(open(os.path.join(OUT, "eu", "meta.json"), encoding="utf-8")).get("lauf", "")
+    except Exception:  # noqa: BLE001
+        eu_lauf = ""
+    ckey = re.sub(r"[^0-9A-Za-z_]", "", f"{run}_{eu_lauf}_{CACHE_VERSION}")
+    cdir = os.path.join(D2CACHE, ckey)
+    os.makedirs(cdir, exist_ok=True)
+    for alt in os.listdir(D2CACHE):
+        if alt != ckey and os.path.isdir(os.path.join(D2CACHE, alt)):
+            shutil.rmtree(os.path.join(D2CACHE, alt), ignore_errors=True)
+    open(os.path.join(D2CACHE, "KEY"), "w").write(ckey)
+    cache_treffer = cache_neu = 0
+    DATEIEN = ["precip_hh_{n}.png", "precip_{n}.png", "clouds_roh_{n}.png", "clouds_hoch_roh_{n}.png", "clouds_{n}.webp",
+               "konv_{n}.png", "fog_{n}.png", "wind_{n}.json", "boeen_{n}.png", "wx_{n}.png"]
+
     SIG = 2.2
     schritte = []
     # Zeitschritte: jetzt, +15 … +120 min (Radar-Nowcast), danach volle Stunden
@@ -790,6 +810,24 @@ def main():
         lead = (valid - t0).total_seconds() / 60
         if lead > 27 * 60:
             break
+        cachebar = off >= 180
+        sdir = os.path.join(cdir, valid.strftime("%Y%m%d%H%M"))
+        if cachebar and os.path.exists(os.path.join(sdir, "schritt.json")):
+            try:
+                sj = json.load(open(os.path.join(sdir, "schritt.json"), encoding="utf-8"))
+                if len(sj["orte"]) == len(orte):
+                    for muster in DATEIEN:
+                        q_ = os.path.join(sdir, muster.replace("_{n}", ""))
+                        if os.path.exists(q_):
+                            shutil.copyfile(q_, os.path.join(OUT, muster.format(n=n)))
+                    for o, (tt_, zz_, ss_) in zip(orte, sj["orte"]):
+                        o["temp"].append(tt_); o["zustand"].append(zz_); o["schnee"].append(ss_)
+                    st_ = sj["schritt"]; st_.update({"n": n, "min": off})
+                    schritte.append(st_)
+                    cache_treffer += 1
+                    continue
+            except Exception as e:  # noqa: BLE001
+                log("Zwischenspeicher unbrauchbar:", valid.isoformat(), repr(e))
         q = int(round(lead / 15.0)) * 15
         h = max(60, int(math.floor(lead / 60.0 + 0.5)) * 60)
         ww, clct, t2m = field("WW", h), field("CLCT", h), field("T_2M", h)
@@ -1060,6 +1098,23 @@ def main():
             log("Wetterraster fehlgeschlagen:", repr(e))
         schritte.append({"hh": hh_ok, "n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))
+        if cachebar:
+            try:
+                os.makedirs(sdir, exist_ok=True)
+                for muster in DATEIEN:
+                    q_ = os.path.join(OUT, muster.format(n=n))
+                    if os.path.exists(q_):
+                        shutil.copyfile(q_, os.path.join(sdir, muster.replace("_{n}", "")))
+                json.dump({"schritt": {"hh": hh_ok, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key},
+                           "orte": [[o["temp"][-1], o["zustand"][-1], o["schnee"][-1]] for o in orte]},
+                          open(os.path.join(sdir, "schritt.json"), "w", encoding="utf-8"))
+                cache_neu += 1
+            except Exception as e:  # noqa: BLE001
+                log("Zwischenspeicher schreiben fehlgeschlagen:", repr(e))
+
+    log(f"Zwischenspeicher {ckey}: {cache_treffer} Schritte übernommen, {cache_neu} neu gerechnet")
+    if cache_neu:
+        open(os.path.join(D2CACHE, "NEU"), "w").write(str(cache_neu))
 
     # Nächster Niederschlag je Ort in den kommenden 6 h: Radar-Nowcast (5 min) bis +120 min, danach Modell (15 min)
     def art(k, minutes):

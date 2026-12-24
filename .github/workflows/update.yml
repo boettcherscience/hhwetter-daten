@@ -56,8 +56,26 @@ jobs:
         continue-on-error: true
         run: python scripts/sat.py
 
+      - name: Modell-Zeitschritte aus dem Zwischenspeicher holen
+        uses: actions/cache/restore@v4
+        with:
+          path: d2cache
+          key: d2-${{ github.run_id }}
+          restore-keys: d2-
+
       - name: DWD-Daten aufbereiten
-        run: python scripts/build.py
+        id: d2
+        run: |
+          python scripts/build.py
+          if [ -f d2cache/NEU ]; then echo "key=$(cat d2cache/KEY)" >> "$GITHUB_OUTPUT"; rm -f d2cache/NEU; fi
+
+      - name: Modell-Zeitschritte im Zwischenspeicher sichern
+        if: steps.d2.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: d2cache
+          key: d2-${{ steps.d2.outputs.key }}-${{ github.run_id }}
 
       - name: Kartenseite dazulegen
         run: |
