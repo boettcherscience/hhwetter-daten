@@ -61,6 +61,8 @@ class Felder:
         R = gaussian_filter(np.nan_to_num(rr[s], nan=0.0), 1.5)
         C = gaussian_filter(np.nan_to_num(cl[s], nan=0.0), 1.5)
         # Wolken-/Regenband: dichte Bewölkung zählt, Niederschlag verstärkt
+        self.R, self.C = R, C
+        self.T = gaussian_filter(np.where(ok, T, np.nanmean(T)), 2.0)
         self.B = np.clip(gaussian_filter(0.65 * np.clip((C - 0.55) / 0.4, 0, 1) + 0.6 * np.clip(R / 0.6, 0, 1), 1.5), 0, 1)
         self.dx = np.radians(self.lo[0, 1] - self.lo[0, 0]) * 6371.0 * np.cos(np.radians(self.la))   # km je Spalte
         self.dy = np.abs(np.gradient(self.la, axis=0)) * np.pi / 180 * 6371.0                     # km je Zeile
@@ -566,6 +568,309 @@ def verfahren_runde2(F, kerne):
 
 
 # ----------------------------------------------------------------------------------------------
+# Runde 3 (ausgehend von V1.1): V3.1 … V3.4
+# ----------------------------------------------------------------------------------------------
+def _pkm(p, dxk, dyk):
+    return (p[0] + dxk / (111.32 * math.cos(math.radians(p[1]))), p[1] + dyk / 111.32)
+
+
+def _normale(pts, k):
+    a, b = pts[max(0, k - 2)], pts[min(len(pts) - 1, k + 2)]
+    tx = (b[0] - a[0]) * math.cos(math.radians((a[1] + b[1]) / 2)) * 111.32
+    ty = (b[1] - a[1]) * 111.32
+    n = math.hypot(tx, ty) or 1e-9
+    return -ty / n, tx / n                                   # links der Laufrichtung
+
+
+def _zerlegen(F, pts, schritt=30.0):
+    """Linie in gleich lange Schritte (km) zerlegen."""
+    out = [pts[0]]
+    rest = 0.0
+    for a, b in zip(pts, pts[1:]):
+        d = F.km(a, b)
+        t = schritt - rest
+        while t <= d:
+            out.append((a[0] + (b[0] - a[0]) * t / d, a[1] + (b[1] - a[1]) * t / d))
+            t += schritt
+        rest = d - (t - schritt)
+    if F.km(out[-1], pts[-1]) > 5:
+        out.append(pts[-1])
+    return out
+
+
+class Hilfsfelder:
+    """Warmluftadvektion (T850 und theta_e), Wolken-/Regennähe, zyklonale Scherung (Windsprung)."""
+    def __init__(self, F, the):
+        from scipy.ndimage import gaussian_filter, maximum_filter
+        km = float(np.median(F.dy))
+        tx, ty = F.grad(F.T)
+        ex, ey = F.grad(the)
+        # K je Stunde, > 0: Warmluft wird herangeführt
+        self.ADV = gaussian_filter(-(F.U * tx + F.V * ty) * 3600 * 0.6 - (F.U * ex + F.V * ey) * 3600 * 0.4, 2.0)
+        ux, uy = F.grad(F.U); vx, vy = F.grad(F.V)
+        self.VORT = gaussian_filter(vx - uy, 2.0) * 1e3          # 1/s * 1e3 je km -> ca. 1e-5/s-Größenordnung
+        self.BN = maximum_filter(F.B, size=int(200 / km) | 1)     # Wolkenband innerhalb ~100 km
+        self.RN = maximum_filter(F.R, size=int(400 / km) | 1)     # Niederschlag innerhalb ~200 km
+        self.the = the
+
+
+def typisieren(F, H, pts, tiefs, mit_scherung=False):
+    """Je Punkt: Okklusion (theta_e-Rücken nahe einem Tief), sonst Kalt-/Warmfront nach Temperaturadvektion,
+    stationär bei schwacher Advektion. Danach Mehrheitsfilter und Mindestlänge 250 km je Abschnitt."""
+    typ = []
+    for k, p in enumerate(pts):
+        nx, ny = _normale(pts, k)
+        r, c = F.rc(*p)
+        th = lambda q: F.probe(H.the, *F.rc(*q))  # noqa: E731
+        tl, tr, tc = th(_pkm(p, nx * 150, ny * 150)), th(_pkm(p, -nx * 150, -ny * 150)), F.probe(H.the, r, c)
+        nah_tief = any(F.km(p, (t["lon"], t["lat"])) < 1300 for t in tiefs if t["hpa"] <= 1010)
+        a = F.probe(H.ADV, r, c)
+        if nah_tief and tc - max(tl, tr) > 0.6:
+            typ.append("okkl")
+        elif abs(a) < 0.08:
+            typ.append("stat")
+        else:
+            typ.append("warm" if a > 0 else "kalt")
+    n = len(typ)
+    # Mehrheitsfilter (Fenster 9 Punkte = 270 km)
+    gl = []
+    for k in range(n):
+        w = typ[max(0, k - 4):k + 5]
+        gl.append(max(set(w), key=w.count))
+    # Abschnitte < 250 km dem längeren Nachbarn zuschlagen
+    def laeufe(t):
+        out, s0 = [], 0
+        for k in range(1, len(t) + 1):
+            if k == len(t) or t[k] != t[s0]:
+                out.append([t[s0], s0, k]); s0 = k
+        return out
+    for _ in range(4):
+        L = laeufe(gl)
+        for i, (a, s0, e0) in enumerate(L):
+            if (e0 - s0) * 30 < 250 and len(L) > 1:
+                nb = L[i - 1] if i > 0 and (i == len(L) - 1 or L[i - 1][2] - L[i - 1][1] >= L[i + 1][2] - L[i + 1][1]) else L[i + 1]
+                for k in range(s0, e0):
+                    gl[k] = nb[0]
+                break
+    segs = []
+    for a, s0, e0 in laeufe(gl):
+        seg = pts[max(0, s0 - 1) if s0 else 0:e0 + 1 if e0 < n else e0]
+        if len(seg) >= 3:
+            segs.append((a, seg))
+    return segs
+
+
+def aktiv_trimmen(F, H, linien, min_anteil=0.6):
+    """Wetterinaktive Teile weg: Enden ohne dichtes Wolkenband/Niederschlag in der Nähe abschneiden, ganze Linie
+    verwerfen, wenn weniger als min_anteil aktiv ist."""
+    out = []
+    for a, pts in linien:
+        akt = [F.probe(H.BN, *F.rc(*p)) > 0.45 and F.probe(H.RN, *F.rc(*p)) > 0.08 for p in pts]
+        if not any(akt):
+            continue
+        i0 = akt.index(True); i1 = len(akt) - 1 - akt[::-1].index(True)
+        seg, ak = pts[i0:i1 + 1], akt[i0:i1 + 1]
+        if len(seg) >= 4 and sum(ak) / len(ak) >= min_anteil and laenge(F, seg) >= 250:
+            out.append((a, seg))
+    return out
+
+
+def niederschlagsachsen(F, H, min_km=1000.0):
+    """Jedes Niederschlagsgebiet, das länger als min_km ist, bekommt eine Linie längs durch seine Mitte."""
+    from scipy.ndimage import gaussian_filter, label
+    Rg = gaussian_filter(F.R, 2.5)
+    mask = Rg > 0.12
+    lab, n = label(mask)
+    out = []
+    for i in range(1, n + 1):
+        m = lab == i
+        if m.sum() < 20:
+            continue
+        rr, cc = np.nonzero(m)
+        xs = F.lo[rr, cc] * 111.32 * np.cos(np.radians(F.la[rr, cc])); ys = F.la[rr, cc] * 111.32
+        X = np.stack([xs - xs.mean(), ys - ys.mean()])
+        w, v = np.linalg.eigh(np.cov(X))
+        ax = v[:, 1]
+        proj = ax @ X
+        if proj.max() - proj.min() < min_km:
+            continue
+        Rm = np.where(m, Rg, 0)
+        k = int(np.argmax(np.where(m, gaussian_filter(Rm, 4), -1)))
+        r0, c0 = np.unravel_index(k, m.shape)
+        wert_f = gaussian_filter(Rm, 3.0)
+        wert_f = wert_f / max(float(wert_f.max()), 1e-6)
+        sc = lambda r, c: F.probe(wert_f, r, c) + 0.3 * F.probe(m.astype(float), r, c)  # noqa: E731
+        ri = math.degrees(math.atan2(ax[1], ax[0]))
+        a1, _ = spur(F, r0, c0, ri, sc, schritt_km=30, max_km=3000, max_dreh=8, min_wert=0.22)
+        a2, _ = spur(F, r0, c0, ri + 180, sc, schritt_km=30, max_km=3000, max_dreh=8, min_wert=0.22)
+        pts = a2[::-1] + a1[1:]
+        if laenge(F, pts) >= 0.6 * min_km:
+            out.append(pts)
+    return out
+
+
+def glaetten(F, pts, n=4):
+    """Gleitendes Mittel (n Punkte je Seite) + Chaikin: ruhige, geglättete Linien wie in V1.1."""
+    if len(pts) < 5:
+        return pts
+    P = np.array(pts)
+    Q = P.copy()
+    for k in range(len(P)):
+        a, b = max(0, k - n), min(len(P), k + n + 1)
+        Q[k] = P[a:b].mean(axis=0)
+    Q[0], Q[-1] = P[0], P[-1]
+    return [tuple(q) for q in Q]
+
+
+def warm_an_warm(F, linien, tiefs):
+    """Regel: Warmfront schließt nie an Warmfront an. Treffen sich zwei Warmfront-Enden (< 300 km), wird der
+    obere (polwärtige bzw. dem Tief nähere) Abschnitt zur Okklusion, der andere zur Kaltfront."""
+    lin = [[a, p] for a, p in linien]
+    for i in range(len(lin)):
+        for j in range(i + 1, len(lin)):
+            if lin[i][0] != "warm" or lin[j][0] != "warm":
+                continue
+            A, Bp = lin[i][1], lin[j][1]
+            d = min(F.km(x, y) for x in (A[0], A[-1]) for y in (Bp[0], Bp[-1]))
+            if d > 300:
+                continue
+            def naehe(pts):
+                m = (sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts))
+                dt_ = min([F.km(m, (t["lon"], t["lat"])) for t in tiefs] or [9e9])
+                return dt_ - 30 * m[1]                       # Tiefnähe, polwärts bevorzugt
+            if naehe(A) < naehe(Bp):
+                lin[i][0], lin[j][0] = "okkl", "kalt"
+            else:
+                lin[i][0], lin[j][0] = "kalt", "okkl"
+    return [(a, p) for a, p in lin]
+
+
+def tripelpunkte(F, H, linien, tiefs):
+    """Treffen sich ein Kalt- und ein Warmfront-Ende (< 250 km) in höchstens 1500 km Abstand zu einem Tief, wird
+    vom Treffpunkt eine Okklusion entlang des Wolkenbandes zum Tief gelegt. Ohne Treffpunkt keine Okklusion."""
+    neu = []
+    kalt = [p for a, p in linien if a == "kalt"]; warm = [p for a, p in linien if a == "warm"]
+    hat = [p for a, p in linien if a == "okkl"]
+    for K in kalt:
+        for W in warm:
+            for x in (K[0], K[-1]):
+                for y in (W[0], W[-1]):
+                    if F.km(x, y) > 250:
+                        continue
+                    tp = ((x[0] + y[0]) / 2, (x[1] + y[1]) / 2)
+                    kand = [t for t in tiefs if t["hpa"] <= 1010 and 150 < F.km(tp, (t["lon"], t["lat"])) < 1500]
+                    if not kand or any(F.km(tp, o[0]) < 300 or F.km(tp, o[-1]) < 300 for o in hat + neu):
+                        continue
+                    t = min(kand, key=lambda t: F.km(tp, (t["lon"], t["lat"])))
+                    ziel = (t["lon"], t["lat"])
+                    pts = [tp]
+                    for _ in range(80):
+                        p = pts[-1]
+                        if F.km(p, ziel) < 120:
+                            break
+                        dx = (ziel[0] - p[0]) * math.cos(math.radians(p[1])); dy = ziel[1] - p[1]
+                        g = math.atan2(dy, dx)
+                        best = None
+                        for d in np.radians(np.linspace(-35, 35, 9)):
+                            q = _pkm(p, math.cos(g + d) * 30, math.sin(g + d) * 30)
+                            w = F.probe(F.B, *F.rc(*q)) - 0.004 * abs(math.degrees(d))
+                            if best is None or w > best[0]:
+                                best = (w, q)
+                        pts.append(best[1])
+                    if len(pts) >= 5:
+                        neu.append(pts)
+    return [("okkl", p) for p in neu]
+
+
+def seite_bestimmen(F, H, a, pts):
+    """Symbolseite (+1 links, -1 rechts der Linienrichtung): Kaltfront zur wärmeren, Warmfront zur kälteren Luft,
+    Okklusion/stationär in Richtung der Querströmung."""
+    s = 0.0
+    for k in range(0, len(pts), 2):
+        nx, ny = _normale(pts, k)
+        p = pts[k]
+        if a in ("kalt", "warm"):
+            tl = F.probe(H.the, *F.rc(*_pkm(p, nx * 120, ny * 120)))
+            tr = F.probe(H.the, *F.rc(*_pkm(p, -nx * 120, -ny * 120)))
+            s += (tl - tr) * (1 if a == "kalt" else -1)
+        else:
+            r, c = F.rc(*p)
+            s += F.probe(F.U, r, c) * nx + F.probe(F.V, r, c) * ny
+    return 1 if s >= 0 else -1
+
+
+def geojson3(F, H, linien):
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"typ": a, "seite": seite_bestimmen(F, H, a, p)},
+         "geometry": {"type": "LineString", "coordinates": [[round(x, 2), round(y, 2)] for x, y in p]}}
+        for a, p in linien]}
+
+
+def verfahren_runde3(F, kerne):
+    F.tiefs = tiefs_mit_rand(F, kerne)
+    tiefs = F.tiefs
+    the = F.theta(2.5)
+    H = Hilfsfelder(F, the)
+
+    def v11_linien():
+        basis = hewson(F, the, min_g=2.8, maske_band=0.25, min_km=250)
+        return [p for _, p in verlaengern(F, verbinden(F, basis), the)]
+
+    def typ_alle(lines, scher=False):
+        out = []
+        for p in lines:
+            q = _zerlegen(F, glaetten(F, _zerlegen(F, p), 3))
+            out += typisieren(F, H, q, tiefs, scher)
+        return out
+
+    def abschluss(lin):
+        lin = aktiv_trimmen(F, H, lin)
+        lin = warm_an_warm(F, lin, tiefs)
+        lin = lin + tripelpunkte(F, H, lin, tiefs)
+        lin = [(a, glaetten(F, _zerlegen(F, p), 3)) for a, p in lin]
+        return fertigmachen(F, lin)
+
+    v11 = v11_linien()
+    achsen = niederschlagsachsen(F, H)
+
+    def ohne_nahe(lines, ref, d=250):
+        out = []
+        for p in lines:
+            ok = [min(F.km(q, r) for R_ in ref for r in R_[::2]) > d if ref else True for q in p]
+            # nur die Teile behalten, die nicht an einer Niederschlagsachse liegen
+            cur = []
+            for q, o in zip(p, ok):
+                if o:
+                    cur.append(q)
+                elif len(cur) >= 6:
+                    out.append(cur); cur = []
+                else:
+                    cur = []
+            if len(cur) >= 6:
+                out.append(cur)
+        return out
+
+    erg = {}
+    # V3.1: V1.1-Linien, je Punkt neu typisiert (Advektion T850/theta_e, theta_e-Rücken), nur aktive Teile,
+    #       Warm-an-Warm-Regel, Okklusion nur vom Tripelpunkt zum Tief
+    erg["v1"] = abschluss(typ_alle(v11))
+    # V3.2: nur Niederschlagsachsen (Gebiete > 1000 km, Linie längs durch die Mitte), gleich typisiert
+    erg["v2"] = abschluss(typ_alle(achsen))
+    # V3.3: Niederschlagsachsen haben Vorrang, dazu die übrigen aktiven V1.1-Linien
+    erg["v3"] = abschluss(typ_alle(achsen + ohne_nahe(v11, achsen)))
+    # V3.4: wie V3.3, V1.1-Linien schwach auf theta_e-Gradient eingerastet und stärker geglättet; zusätzlich
+    #       Windsprung (zyklonale Scherung) und Bodentrog als Bedingung
+    ein = [p for _, p in einrasten(F, [("kalt", p) for p in v11], the)]
+    ein = [glaetten(F, _zerlegen(F, p), 5) for p in ein]
+    lin4 = typ_alle(achsen + ohne_nahe(ein, achsen))
+    lin4 = [(a, p) for a, p in lin4 if a == "okkl" or
+            np.mean([F.probe(H.VORT, *F.rc(*q)) > 0 or F.probe(F.LAP, *F.rc(*q)) > 0 for q in p]) >= 0.6]
+    erg["v4"] = abschluss(lin4)
+    F._H = H
+    return erg
+
+
+# ----------------------------------------------------------------------------------------------
 def main():
     if not os.path.exists(AKTIV):
         return
@@ -592,11 +897,11 @@ def main():
     cl = G(get("CLCT", lead)) / 100.0
     kerne = E.druckkerne(pm)
     F = Felder(t8, r8, u8, v8, pm, rr, cl, kerne)
-    erg = verfahren_runde2(F, kerne)
+    erg = verfahren_runde3(F, kerne)
     for k, lin in erg.items():
-        json.dump(geojson(lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
+        json.dump(geojson3(F, F._H, lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
     json.dump({"lauf": run, "gueltig": valid.isoformat(), "eu_key": valid.strftime("%Y%m%d%H"),
-               "tiefs": F.tiefs, "runde": 2,
+               "tiefs": F.tiefs, "runde": 3,
                "anzahl": {k: len(v) for k, v in erg.items()}}, open(os.path.join(ZIEL, "fronten_meta.json"), "w"))
     B.log("Fronten-Demo:", valid.isoformat(), {k: len(v) for k, v in erg.items()})
 
