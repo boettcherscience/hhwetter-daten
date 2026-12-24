@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 18 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 19 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -437,14 +437,14 @@ def main():
         kv = np.where(np.isin(w, [95, 96, 97, 98, 99]), 1.0, np.where(np.isin(w, [80, 81, 82, 83, 84, 85, 86]), 0.55, 0.0))
         kv = np.clip(gaussian_filter(kv.astype("float32"), 1.0) * 1.5, 0, 1)
         # Darstellung wie die Satellitenwolken: 1,5-fache Auflösung, geschärfte Ränder, Schauerwolken heller
-        B.save_png(B.wolken_echt(c, w_eu.astype("float32"), up=1.5, kv=kv), f"eu/{key}_clouds.png")
+        B.save_png(B.wolken_echt(c, w_eu.astype("float32"), up=1.5, kv=kv, km_px=1.9), f"eu/{key}_clouds.png")
         if s <= 10:                                     # Testebene: Modellbedeckung unbearbeitet
             roh = np.zeros(c.shape + (4,), np.uint8); roh[..., :3] = 255
             roh[..., 3] = (np.clip(c, 0, 1) * 230 * w_eu).astype(np.uint8)
             B.save_png(roh, f"eu/{key}_clouds_roh.png")
             # (hohe Wolken für ICON-EU vorerst nicht – Abruf verlängerte den Lauf zu stark)
         if s <= 10:                                     # Ergänzung > 6/8 nur für die ersten Stunden (Satellitenzeitraum)
-            B.save_png(B.wolken_echt(c, w_eu.astype("float32") * np.clip((c - 0.70) / 0.10, 0, 1), up=1.5, kv=kv),
+            B.save_png(B.wolken_echt(c, w_eu.astype("float32") * np.clip((c - 0.70) / 0.10, 0, 1), up=1.5, kv=kv, km_px=1.9),
                        f"eu/{key}_clouds_ov.png")
         kt = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
         kt[..., 0] = (c * 255).astype(np.uint8)
@@ -554,7 +554,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 18, "stunden": stunden,
+    json.dump({"lauf": run, "version": 19, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

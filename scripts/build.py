@@ -502,36 +502,102 @@ def boeen_rgba(kmh, gewicht=None):
     return rgba
 
 
-def wolken_echt(c, gewicht=None, up=1.0, kv=None):
-    """Modellwolken im Stil der Satellitendarstellung "Wolken echt" (RGBA, uint8).
+_WO_CACHE = {}
 
-    Die Bedeckung 0..1 wird feiner hochgerechnet (kubisch, Faktor `up`), die Ränder werden nachgeschärft und
-    die Übergänge steiler gemacht. Daraus entsteht eine Helligkeit wie im Satellitenbild: dichte Wolken hell
-    und deckend, dünne grau und durchscheinend; dazu eine leichte, feste Helligkeitsstruktur in der Wolke.
-    Helligkeit und Deckkraft folgen denselben Formeln wie die Satellitenbilder (sat.py)."""
+
+def _wo_textur(shape, sk):
+    """Feste, wattige Mehrskalen-Textur (normiert), je Bildgröße einmal berechnet – flimmert nicht zwischen Bildern."""
     import cv2
-    c = np.nan_to_num(np.asarray(c, dtype=np.float32), nan=0.0)
+    key = ("tex", shape, round(sk, 3))
+    if key not in _WO_CACHE:
+        rng = np.random.default_rng(4242)
+        wn = rng.standard_normal(shape).astype(np.float32)
+        t = np.zeros(shape, np.float32)
+        for sig, gw in ((0.8, 0.2), (2.8, 0.3), (5.8, 0.3), (11.5, 0.2)):
+            o = cv2.GaussianBlur(wn, (0, 0), max(0.5, sig * sk))
+            t += gw * o / max(float(o.std()), 1e-6)
+        _WO_CACHE[key] = t
+    return _WO_CACHE[key]
+
+
+def _wo_fasern(shape, sk, winkel):
+    """Faserige Cirrus-Textur entlang einer Richtung (Grad, Bildkoordinaten), in 8 Richtungsstufen vorberechnet."""
+    import cv2
+    stufe = int(round((winkel % 180) / 22.5)) % 8
+    key = ("fas", shape, round(sk, 3), stufe)
+    if key not in _WO_CACHE:
+        rng = np.random.default_rng(99)
+        wn = rng.standard_normal(shape).astype(np.float32)
+        out = []
+        for sig, laenge in ((0.8, 37), (4.0, 57)):
+            n = cv2.GaussianBlur(wn, (0, 0), max(0.5, sig * sk))
+            L = max(5, int(laenge * sk) | 1)
+            k = np.zeros((L, L), np.float32); k[L // 2, :] = 1.0
+            M = cv2.getRotationMatrix2D((L / 2 - 0.5, L / 2 - 0.5), stufe * 22.5, 1.0)
+            k = cv2.warpAffine(k, M, (L, L)); k /= max(float(k.sum()), 1e-6)
+            f = cv2.filter2D(n, -1, k)
+            out.append(f / max(float(f.std()), 1e-6))
+        _WO_CACHE[key] = np.clip(0.55 + 0.35 * (0.6 * out[0] + 0.4 * out[1]), 0, 1).astype(np.float32)
+    return _WO_CACHE[key]
+
+
+def wolken_echt(c, gewicht=None, up=1.0, kv=None, hc=None, wind_winkel=None, km_px=0.7):
+    """Modellwolken in der Optik des Testbildes 4.1.9.4 (RGBA, uint8), angelehnt an WetterOnline.
+
+    - Bedeckung 0..1 im Logit-Raum hochgerechnet (Faktor `up`) und weich geglättet,
+    - feste wattige Textur vor allem an den Rändern, leichtes Relief (Licht von Nordwesten),
+    - dünn = durchscheinend grau, dicht = deckend hell (gleiche Farbformel wie das Satellitenbild, sat.py),
+    - weicher Schatten der Wolken nach Südosten auf dem freien Kartengrund,
+    - optional Cirrus-Schleier aus den hohen Wolken `hc` (0..1), Fasern entlang `wind_winkel`.
+    `km_px` ist die Pixelgröße des Ergebnisbildes; die Testbilder hatten ca. 0,66 km je Pixel."""
+    import cv2
+    sk = 0.66 / max(km_px, 0.1)
+    c = np.clip(np.nan_to_num(np.asarray(c, dtype=np.float32), nan=0.0), 0.007, 0.993)
+    L = np.log(c / (1 - c))
     if up != 1.0:
-        c = cv2.resize(c, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC)
-    c = np.clip(c, 0, 1)
-    bl = cv2.GaussianBlur(c, (0, 0), 2.0 * up)
-    c = np.clip(c + 0.6 * (c - bl), 0, 1)                         # Ränder schärfen
-    x = np.clip((c - 0.18) / (0.78 - 0.18), 0, 1)
-    cs = x * x * (3 - 2 * x)                                       # steilere Übergänge
-    t = 0.10 + 0.30 * cs + 0.45 * cs * cs
+        L = cv2.resize(L, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC)
+    L = cv2.GaussianBlur(L, (0, 0), max(0.6, 2.8 * sk))
+    c = 1 / (1 + np.exp(-L))
+    shp = c.shape
     if kv is not None:
-        k = cv2.resize(np.asarray(kv, np.float32), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_LINEAR)
-        t = t + 0.15 * k * cs
-    rng = np.random.default_rng(3)                                 # feste Textur: flimmert nicht zwischen Bildern
-    n = cv2.GaussianBlur(rng.standard_normal(c.shape).astype(np.float32), (0, 0), 3.0 * up)
-    n /= max(float(n.std()), 1e-6)
-    t = np.clip(t * (1 + 0.05 * n * cs), 0, 1)
-    a = np.power(np.clip((t - 0.10) / 0.30, 0, 1), 0.7) * 255
+        k = cv2.resize(np.asarray(kv, np.float32), (shp[1], shp[0]), interpolation=cv2.INTER_LINEAR)
+        c = np.clip(c + 0.08 * k * c, 0, 1)
+    tex = _wo_textur(shp, sk)
+    f = np.clip(c + 0.16 * tex * (0.4 + 4 * c * (1 - c)), 0, 1).astype(np.float32)
+    # Relief: Helligkeitsgefälle von Nordwest nach Südost
+    bf = cv2.GaussianBlur(f, (0, 0), max(0.6, 1.6 * sk))
+    d = max(1, int(round(sk)))
+    sh = np.zeros_like(bf)
+    sh[d:-d, d:-d] = 170 * (bf[:-2 * d, :-2 * d] - bf[2 * d:, 2 * d:]) * min(1.0, 1.0 / d)
+    a = np.power(np.clip((f - 0.08) / 0.55, 0, 1), 0.85) * 0.94
+    Lw = np.clip(165 + 70 * np.power(f, 0.7) + sh, 130, 245)
+    # Schatten nach Südosten, nur auf dem freien Kartengrund
+    fb = cv2.GaussianBlur(f, (0, 0), max(1.0, 8.2 * sk))
+    o = max(1, int(round(9 * sk)))
+    sch = np.zeros_like(fb); sch[o:, o:] = fb[:-o, :-o]
+    A = 0.30 * sch * (1 - a)
+    R = np.zeros_like(f); G = np.zeros_like(f); B = np.zeros_like(f)
+
+    def ueber(cr, cg, cb, ca):
+        nonlocal A, R, G, B
+        na = ca + A * (1 - ca)
+        m = na > 1e-6
+        R = np.where(m, (cr * ca + R * A * (1 - ca)) / np.maximum(na, 1e-6), R)
+        G = np.where(m, (cg * ca + G * A * (1 - ca)) / np.maximum(na, 1e-6), G)
+        B = np.where(m, (cb * ca + B * A * (1 - ca)) / np.maximum(na, 1e-6), B)
+        A = na
+
+    ueber(Lw, Lw, np.minimum(255, Lw + 5), a)
+    if hc is not None:
+        h = cv2.resize(np.clip(np.nan_to_num(np.asarray(hc, np.float32), nan=0.0), 0, 1), (shp[1], shp[0]),
+                       interpolation=cv2.INTER_LINEAR)
+        h = cv2.GaussianBlur(h, (0, 0), max(1.0, 5.8 * sk))
+        fz = _wo_fasern(shp, sk, wind_winkel if wind_winkel is not None else 0.0)
+        ueber(240.0, 244.0, 252.0, np.clip(1.2 * h, 0, 1) * 0.65 * fz)
     if gewicht is not None:
-        gw = cv2.resize(np.asarray(gewicht, np.float32), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_LINEAR)
-        a = a * gw
-    L = 150 + 70 * np.power(t, 0.8)                                # Grautöne wie die Satellitenwolken
-    return np.dstack([L, L, np.minimum(255, L + 4), a]).astype(np.uint8)
+        gw = cv2.resize(np.asarray(gewicht, np.float32), (shp[1], shp[0]), interpolation=cv2.INTER_LINEAR)
+        A = A * gw
+    return np.dstack([R, G, B, A * 255]).clip(0, 255).astype(np.uint8)
 
 
 def save_png(rgba, name):
@@ -869,11 +935,26 @@ def main():
                     save_png(rh, f"clouds_hoch_roh_{n}.png")
             except Exception as e:  # noqa: BLE001
                 log("CLCH nicht verfügbar:", repr(e))
-        save_png(wolken_echt(cl, gw_, up=2.0), f"clouds_{n}.png")
+        # Cirrus-Schleier: hohe Wolken (CLCH) zwischen den vollen Stunden interpoliert; Faserrichtung aus dem
+        # Bodenwind, um 40° nach rechts gedreht (Näherung für den Wind in Cirrus-Höhe)
+        hc_, ww_ = None, None
+        try:
+            h_1, h_2 = field("CLCH", h1), (field("CLCH", h1 + 60) if a > 0.01 else None)
+            if h_1 is not None:
+                hcv = (1 - a) * h_1 + a * h_2 if h_2 is not None else h_1
+                hc_ = np.where(cin, np.nan_to_num(hcv[cidx], nan=0.0) / 100.0, 0.0)
+            uu, vv = field("U_10M", h), field("V_10M", h)
+            if uu is not None and vv is not None:
+                wk = np.arctan2(-np.nan_to_num(vv), np.nan_to_num(uu))        # Bildkoordinaten (y nach unten)
+                # Achse im Bild (im Uhrzeigersinn positiv), +40° = nach rechts gedreht; cv2 dreht gegen den Uhrzeigersinn
+                ww_ = -(float(np.degrees(0.5 * np.arctan2(np.nanmean(np.sin(2 * wk)), np.nanmean(np.cos(2 * wk))))) + 40.0)
+        except Exception as e:  # noqa: BLE001
+            log("Cirrus nicht verwendet:", repr(e))
+        save_png(wolken_echt(cl, gw_, up=2.0, hc=hc_, wind_winkel=ww_, km_px=0.72), f"clouds_{n}.png")
         # nur Gebiete mit mehr als 6/8 Bewölkung: ergänzen das Satellitenbild ("jetzt"), wo es Wolken übersieht
         if (valid - now).total_seconds() <= 4 * 3600:       # nur im Satellitenzeitraum gebraucht
             ov = np.clip((cl - 0.70) / 0.10, 0, 1)
-            save_png(wolken_echt(cl, gw_ * ov, up=2.0), f"clouds_ov_{n}.png")
+            save_png(wolken_echt(cl, gw_ * ov, up=2.0, km_px=0.72), f"clouds_ov_{n}.png")
 
         # Datentextur für die Wolkenstruktur-Varianten im Browser: R = Bedeckung (wie oben), G = Konvektion
         try:
