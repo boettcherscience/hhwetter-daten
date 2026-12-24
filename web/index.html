@@ -64,10 +64,6 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
   <label><input type="checkbox" id="e-druck" checked> Hoch/Tief</label>
   <label><input type="checkbox" id="e-iso"> Luftdruck &amp; Fronten</label>
-  <div style="margin-top:6px;font-size:11px;color:#667">Test: Quellen ohne Bearbeitung</div>
-  <label><input type="checkbox" id="e-t-geo"> Satellit GeoColour</label>
-  <label><input type="checkbox" id="e-t-fog"> Satellit Nebel-RGB</label>
-  <label><input type="checkbox" id="e-t-mod"> Modell-Bedeckung</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
 </div>
 <div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
@@ -635,7 +631,6 @@ function zeigen(i) {
   druckLaden(s);
   isoLaden(s);
   frontLaden(s);
-  testEbenen();
   wolkenStruktur(s);
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
   wxLaden(s);
@@ -948,35 +943,6 @@ for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
   });
 }
 
-// Testebenen: Satellitenbilder direkt vom EUMETSAT-Kartendienst (neuestes Bild) und Modellbedeckung unbearbeitet
-function testEbenen() {
-  const vor = map.getLayer('orte-3') ? 'orte-3' : undefined;
-  for (const [id, ebene] of [['t-geo', 'rgb_geocolour'], ['t-fog', 'rgb_fog']]) {
-    const an = document.getElementById('e-' + id).checked;
-    if (an && !map.getSource(id)) {
-      map.addSource(id, { type: 'raster', tileSize: 256, attribution: 'Satellit: EUMETSAT (Meteosat-12)',
-        tiles: ['https://view.eumetsat.int/geoserver/mtg_fd/wms?service=WMS&version=1.1.1&request=GetMap&layers=' + ebene +
-                '&styles=&srs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true'] });
-      map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 } }, vor);
-    }
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an ? 'visible' : 'none');
-  }
-  const an = document.getElementById('e-t-mod').checked, s = meta && meta.schritte[idx];
-  if (!s) return;
-  const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
-  for (const [id, url, coords, ok] of [['t-mod-eu', 'eu/' + s.eu + '_clouds_roh.png?v=' + ver, meta.eu && meta.eu.bounds, euOk],
-                                       ['t-mod', 'clouds_roh_' + s.n + '.png?v=' + ver, meta.bounds, true]]) {
-    if (!coords) continue;
-    if (an && ok) {
-      const src = map.getSource(id);
-      if (src) src.updateImage({ url, coordinates: coords });
-      else { map.addSource(id, { type: 'image', url, coordinates: coords });
-        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 } }, vor); }
-    }
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an && ok ? 'visible' : 'none');
-  }
-}
-for (const id of ['e-t-geo', 'e-t-fog', 'e-t-mod']) document.getElementById(id).addEventListener('change', testEbenen);
 document.getElementById('e-iso').addEventListener('change', ev => {
   for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt', ...FRONT_EBENEN]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
