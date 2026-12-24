@@ -124,7 +124,46 @@ def log(*a):
     print(s, flush=True)
 
 
+GRIBCACHE = os.path.join(HERE, "..", "gribcache")
+GRIB_NEU = [0]
+
+
 def get(url, tries=5):
+    """HTTP-Abruf. Modelldateien eines festen Laufs (…/r/<Lauf>/…) ändern sich nicht mehr: sie werden auf der
+    Platte zwischengespeichert (Ordner gribcache, im Workflow über Läufe hinweg aufbewahrt)."""
+    fest = "/r/" in url and url.endswith(".grib2") and "/icon-d2-ruc/" in url
+    if fest:
+        import hashlib
+        pfad = os.path.join(GRIBCACHE, hashlib.sha1(url.encode()).hexdigest() + ".bin")
+        if os.path.exists(pfad):
+            with open(pfad, "rb") as fh:
+                return fh.read()
+        daten = _get(url, tries)
+        try:
+            os.makedirs(GRIBCACHE, exist_ok=True)
+            with open(pfad + ".tmp", "wb") as fh:
+                fh.write(daten)
+            os.replace(pfad + ".tmp", pfad)
+            GRIB_NEU[0] += 1
+        except OSError:
+            pass
+        return daten
+    return _get(url, tries)
+
+
+def gribcache_aufraeumen(stunden=5):
+    """Dateien älter als `stunden` löschen (ältere Modellläufe)."""
+    try:
+        grenze = time.time() - stunden * 3600
+        for n in os.listdir(GRIBCACHE):
+            p = os.path.join(GRIBCACHE, n)
+            if os.path.getmtime(p) < grenze:
+                os.remove(p)
+    except OSError:
+        pass
+
+
+def _get(url, tries=5):
     last = None
     for i in range(tries):
         try:
@@ -638,6 +677,7 @@ def main():
     from scipy.spatial import cKDTree
 
     os.makedirs(OUT, exist_ok=True)
+    gribcache_aufraeumen()
     now = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
     run, t0 = pick_run(now)
     log("ICON-D2-RUC Lauf", run)
@@ -1113,7 +1153,7 @@ def main():
                 log("Zwischenspeicher schreiben fehlgeschlagen:", repr(e))
 
     log(f"Zwischenspeicher {ckey}: {cache_treffer} Schritte übernommen, {cache_neu} neu gerechnet")
-    if cache_neu:
+    if cache_neu or GRIB_NEU[0] > 20:
         open(os.path.join(D2CACHE, "NEU"), "w").write(str(cache_neu))
 
     # Nächster Niederschlag je Ort in den kommenden 6 h: Radar-Nowcast (5 min) bis +120 min, danach Modell (15 min)
