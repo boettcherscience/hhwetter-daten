@@ -376,6 +376,196 @@ def verfahren(F):
 
 
 # ----------------------------------------------------------------------------------------------
+# Verfeinerung von V1 (Runde 2): V1.1 … V1.4
+# ----------------------------------------------------------------------------------------------
+def tiefs_mit_rand(F, kerne):
+    """Tiefkerne auch am Rand des Ausschnitts (dort lässt druckkerne() nichts zu); Schwelle 1012 hPa."""
+    from scipy.ndimage import minimum_filter, uniform_filter
+    P = F.P
+    km = float(np.median(F.dy))
+    m = (P == minimum_filter(P, size=int(900 / km) | 1, mode="nearest"))
+    umfeld = uniform_filter(P, size=int(1400 / km) | 1, mode="nearest")
+    out = [dict(k) for k in kerne if k.get("t") == "T"]
+    for i, j in zip(*np.nonzero(m)):
+        v = float(P[i, j])
+        if v <= 1012 and float(umfeld[i, j]) - v >= 2.0:
+            k = {"t": "T", "lat": round(float(F.la[i, j]), 2), "lon": round(float(F.lo[i, j]), 2), "hpa": int(round(v))}
+            if all(F.km((k["lon"], k["lat"]), (q["lon"], q["lat"])) > 500 for q in out):
+                out.append(k)
+    return out
+
+
+def richtung_ende(F, pts, am_ende=True, n=4):
+    a, b = (pts[-1 - n] if len(pts) > n else pts[0], pts[-1]) if am_ende else (pts[n] if len(pts) > n else pts[-1], pts[0])
+    dx = (b[0] - a[0]) * math.cos(math.radians((a[1] + b[1]) / 2))
+    return math.degrees(math.atan2(b[1] - a[1], dx))
+
+
+def verbinden(F, linien, gap=400.0, winkel=55.0):
+    """Gleichartige Stücke verbinden, wenn die Enden nahe beieinander liegen und die Richtung passt."""
+    lin = [[a, list(p)] for a, p in linien]
+    geaendert = True
+    while geaendert:
+        geaendert = False
+        for i in range(len(lin)):
+            for j in range(len(lin)):
+                if i == j or lin[i][0] != lin[j][0]:
+                    continue
+                A, Bp = lin[i][1], lin[j][1]
+                for rev in (False, True):
+                    Bq = Bp[::-1] if rev else Bp
+                    if F.km(A[-1], Bq[0]) < gap:
+                        d1 = richtung_ende(F, A, True)
+                        d2 = richtung_ende(F, Bq, False) + 180
+                        diff = abs((d1 - d2 + 180) % 360 - 180)
+                        if diff < winkel:
+                            lin[i][1] = A + Bq
+                            del lin[j]
+                            geaendert = True
+                            break
+                if geaendert:
+                    break
+            if geaendert:
+                break
+    return [(a, p) for a, p in lin]
+
+
+def verlaengern(F, linien, the, max_km=900.0):
+    """Fronten an beiden Enden entlang der stärksten theta_e-Zone im Wolkenband weiterführen."""
+    gx, gy = F.grad(the)
+    G = np.hypot(gx, gy) * 100
+    score = 0.7 * np.clip(G / 4.0, 0, 1) + 0.3 * F.B
+    out = []
+    alle = [q for _, p in linien for q in p[::2]]
+    for art, pts in linien:
+        if art == "okkl":
+            out.append((art, pts))
+            continue
+        fremd = [q for q in alle if q not in pts[::2]]
+        for am_ende in (True, False):
+            p0 = pts[-1] if am_ende else pts[0]
+            r, c = F.rc(*p0)
+            neu, _ = spur(F, r, c, richtung_ende(F, pts, am_ende), lambda rr, cc: F.probe(score, rr, cc),
+                          schritt_km=30, max_km=max_km, max_dreh=10, min_wert=0.4, sperre=fremd)
+            if len(neu) > 2:
+                pts = pts + neu[1:] if am_ende else neu[:0:-1] + pts
+        out.append((art, pts))
+    return out
+
+
+def einrasten(F, linien, the, warmrand=False):
+    """Punkte quer zur Linie auf das Maximum des theta_e-Gradienten schieben (±100 km); mit warmrand an die
+    warme Kante der Frontalzone (Gradient fällt auf die Hälfte), wie in Bodenanalysen üblich."""
+    gx, gy = F.grad(the)
+    G = np.hypot(gx, gy) * 100
+    out = []
+    for art, pts in linien:
+        if art == "okkl" or len(pts) < 3:
+            out.append((art, pts))
+            continue
+        neu = []
+        for k, p in enumerate(pts):
+            a, b = pts[max(0, k - 1)], pts[min(len(pts) - 1, k + 1)]
+            tx = (b[0] - a[0]) * math.cos(math.radians(p[1])); ty = b[1] - a[1]
+            n = math.hypot(tx, ty) or 1e-9
+            nx, ny = -ty / n, tx / n                     # quer zur Linie (in km-Richtung)
+            best, bp = -1, p
+            for off in range(-100, 101, 10):
+                q = (p[0] + nx * off / (111.32 * math.cos(math.radians(p[1]))), p[1] + ny * off / 111.32)
+                r, c = F.rc(*q)
+                g = F.probe(G, r, c)
+                if g > best:
+                    best, bp = g, q
+            if warmrand and best > 0:
+                r, c = F.rc(*bp)
+                wx, wy = F.probe(gx, r, c), F.probe(gy, r, c)
+                wn = math.hypot(wx, wy) or 1e-9
+                wx, wy = wx / wn, wy / wn                     # zur warmen Seite
+                for off in range(10, 160, 10):
+                    q = (bp[0] + wx * off / (111.32 * math.cos(math.radians(bp[1]))), bp[1] + wy * off / 111.32)
+                    r, c = F.rc(*q)
+                    if F.probe(G, r, c) < 0.5 * best:
+                        bp = q
+                        break
+            neu.append(bp)
+        out.append((art, neu))
+    return out
+
+
+def an_okklusion(F, linien, okk, the):
+    """Kalt- und Warmfront am Okklusionspunkt ansetzen: nächstes Frontende (< 450 km) heranführen, sonst die
+    Front als Spur entlang der Frontalzone neu ansetzen (Warmfront links, Kaltfront rechts ausholend)."""
+    gx, gy = F.grad(the)
+    G = np.hypot(gx, gy) * 100
+    score = 0.6 * np.clip(G / 4.0, 0, 1) + 0.4 * F.B
+    lin = [[a, list(p)] for a, p in linien]
+    belegt = [q for o in okk for q in o["pts"]]
+    for o in okk:
+        tp = o["pts"][-1]
+        for art, dreh, mx in (("warm", 75, 1500), ("kalt", -55, 2000)):
+            beste = None
+            for L in lin:
+                if L[0] != art:
+                    continue
+                for ende in (0, -1):
+                    d = F.km(L[1][ende], tp)
+                    if d < 450 and (beste is None or d < beste[0]):
+                        beste = (d, L, ende)
+            if beste:
+                _, L, ende = beste
+                if ende == 0:
+                    L[1].insert(0, tp)
+                else:
+                    L[1].append(tp)
+            else:
+                r, c = F.rc(*tp)
+                pts, _ = spur(F, r, c, o["richtung"] + dreh, lambda rr, cc: F.probe(score, rr, cc),
+                              schritt_km=30, max_km=mx, max_dreh=10, min_wert=0.35, sperre=belegt)
+                if len(pts) >= 8:
+                    lin.append([art, pts])
+    return [(a, p) for a, p in lin]
+
+
+def verfahren_runde2(F, kerne):
+    erg = {}
+    F.tiefs = tiefs_mit_rand(F, kerne)
+    the = F.theta(2.5)
+
+    def okk_holen(th, schwelle):
+        alt = [k for k in F.tiefs]
+        F.tiefs = [k for k in alt if k["hpa"] <= schwelle]
+        for k in F.tiefs:
+            k["hpa_orig"] = k["hpa"]; k["hpa"] = min(k["hpa"], 1005)   # okklusionen() prüft <= 1005
+        o = okklusionen(F, th)
+        for k in F.tiefs:
+            k["hpa"] = k.pop("hpa_orig")
+        F.tiefs = alt
+        return o
+
+    def ohne_okkl_naehe(fr, okk):
+        return [(a, p) for a, p in fr if not any(min(F.km(x, y) for x in p[::2] for y in o["pts"][::3]) < 150 for o in okk)]
+
+    okk = okk_holen(the, 1010)
+    basis = ohne_okkl_naehe(hewson(F, the, min_g=2.8, maske_band=0.25, min_km=250), okk)
+    # V1.1: Rand-Tiefs, Okklusionen bis 1010 hPa, Stücke verbinden, Enden entlang der Frontalzone verlängern
+    l11 = verlaengern(F, verbinden(F, basis), the)
+    erg["v1"] = fertigmachen(F, [("okkl", o["pts"]) for o in okk] + l11)
+    # V1.2: wie V1.1, Lage auf das Maximum des theta_e-Gradienten eingerastet
+    l12 = einrasten(F, l11, the)
+    erg["v2"] = fertigmachen(F, [("okkl", o["pts"]) for o in okk] + l12)
+    # V1.3: empfindlicher (schwächere Zonen, schwächeres Band), längere Verlängerung
+    the3 = F.theta(3.0)
+    okk3 = okk_holen(the3, 1012)
+    b3 = ohne_okkl_naehe(hewson(F, the3, min_g=2.3, maske_band=0.15, min_km=200), okk3)
+    l13 = einrasten(F, verlaengern(F, verbinden(F, b3, gap=500), the3, max_km=1300), the3)
+    erg["v3"] = fertigmachen(F, [("okkl", o["pts"]) for o in okk3] + l13)
+    # V1.4: wie V1.2, Fronten an die warme Kante der Zone und am Okklusionspunkt angesetzt
+    l14 = an_okklusion(F, einrasten(F, l11, the, warmrand=True), okk, the)
+    erg["v4"] = fertigmachen(F, [("okkl", o["pts"]) for o in okk] + l14)
+    return erg
+
+
+# ----------------------------------------------------------------------------------------------
 def main():
     if not os.path.exists(AKTIV):
         return
@@ -402,11 +592,11 @@ def main():
     cl = G(get("CLCT", lead)) / 100.0
     kerne = E.druckkerne(pm)
     F = Felder(t8, r8, u8, v8, pm, rr, cl, kerne)
-    erg = verfahren(F)
+    erg = verfahren_runde2(F, kerne)
     for k, lin in erg.items():
         json.dump(geojson(lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
     json.dump({"lauf": run, "gueltig": valid.isoformat(), "eu_key": valid.strftime("%Y%m%d%H"),
-               "tiefs": [k for k in kerne if k["t"] == "T"],
+               "tiefs": F.tiefs, "runde": 2,
                "anzahl": {k: len(v) for k, v in erg.items()}}, open(os.path.join(ZIEL, "fronten_meta.json"), "w"))
     B.log("Fronten-Demo:", valid.isoformat(), {k: len(v) for k, v in erg.items()})
 
