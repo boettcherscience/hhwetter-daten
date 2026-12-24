@@ -443,9 +443,6 @@ def main():
             roh[..., 3] = (np.clip(c, 0, 1) * 230 * w_eu).astype(np.uint8)
             B.save_png(roh, f"eu/{key}_clouds_roh.png")
             # (hohe Wolken für ICON-EU vorerst nicht – Abruf verlängerte den Lauf zu stark)
-        if s <= 10:                                     # Ergänzung > 6/8 nur für die ersten Stunden (Satellitenzeitraum)
-            B.save_webp(B.wolken_echt(c, w_eu.astype("float32") * np.clip((c - 0.70) / 0.10, 0, 1), up=1.0, kv=kv, km_px=2.87),
-                       f"eu/{key}_clouds_ov.webp")
         kt = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
         kt[..., 0] = (c * 255).astype(np.uint8)
         kt[..., 1] = (kv * 255).astype(np.uint8)

@@ -329,6 +329,7 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         aussen = 1.0
     zeiten = []
     nebel_frames = []
+    tg_ = np.clip((sonnenhoehe(zeit, lat, lon) - 3) / 7, 0, 1).astype(np.float32)   # Tagesanteil (Sichtkanal)
     for k in range(SCHRITTE + 1):
         s = k * SCHRITT_MIN / 30.0
         mx_, my_ = gx - fluss[..., 0] * s, gy - fluss[..., 1] * s
@@ -342,7 +343,10 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         alpha = alpha * aussen
         # "Wolken 2" (Vorschlag A): echte Helligkeit als Wolke, Alpha aus der Helligkeit
         tk = cv2.remap(t0_, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        a2 = np.power(np.clip((tk - 0.08) / 0.55, 0, 1), 0.85) * 255 * 0.94 * (gk > 0.5)   # Optik wie Testbild 7.5
+        # Deckkraft: nachts wie Testbild 7.5, tagsüber (Sichtkanal) kräftiger, damit geschlossene Felder deckend sind
+        a_n = np.power(np.clip((tk - 0.08) / 0.55, 0, 1), 0.85) * 0.94
+        a_t = np.power(np.clip((tk - 0.10) / 0.30, 0, 1), 0.7) * 0.94
+        a2 = ((1 - tg_) * a_n + tg_ * a_t) * 255 * (gk > 0.5)
         if vor:
             a2 = a2 * rampe
         a2 = a2 * aussen

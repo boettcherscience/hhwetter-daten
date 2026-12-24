@@ -957,10 +957,6 @@ def main():
         except Exception as e:  # noqa: BLE001
             log("Cirrus nicht verwendet:", repr(e))
         save_webp(wolken_echt(cl, gw_, up=1.0, hc=hc_, wind_winkel=ww_, km_px=1.44), f"clouds_{n}.webp")
-        # nur Gebiete mit mehr als 6/8 Bewölkung: ergänzen das Satellitenbild ("jetzt"), wo es Wolken übersieht
-        if (valid - now).total_seconds() <= 4 * 3600:       # nur im Satellitenzeitraum gebraucht
-            ov = np.clip((cl - 0.70) / 0.10, 0, 1)
-            save_webp(wolken_echt(cl, gw_ * ov, up=1.0, km_px=1.44), f"clouds_ov_{n}.webp")
 
         # Datentextur für die Wolkenstruktur-Varianten im Browser: R = Bedeckung (wie oben), G = Konvektion
         try:
