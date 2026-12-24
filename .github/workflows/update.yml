@@ -81,6 +81,11 @@ jobs:
             gribcache
           key: d2-${{ steps.d2.outputs.key }}-${{ github.run_id }}
 
+      - name: Fronten-Versuche (Demo)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python scripts/fronten_demo.py
+
       - name: Kartenseite dazulegen
         run: |
           mkdir -p site
