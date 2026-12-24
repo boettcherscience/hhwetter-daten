@@ -897,6 +897,9 @@ def main():
     cl = G(get("CLCT", lead)) / 100.0
     kerne = E.druckkerne(pm)
     F = Felder(t8, r8, u8, v8, pm, rr, cl, kerne)
+    np.savez_compressed(os.path.join(ZIEL, "felder.npz"), t8=t8[::4, ::4].astype(np.float32), r8=r8[::4, ::4].astype(np.float32),
+                        u8=u8[::4, ::4].astype(np.float32), v8=v8[::4, ::4].astype(np.float32), pm=pm[::4, ::4].astype(np.float32),
+                        rr=rr[::4, ::4].astype(np.float32), cl=cl[::4, ::4].astype(np.float32), kerne=json.dumps(kerne))
     erg = verfahren_runde3(F, kerne)
     for k, lin in erg.items():
         json.dump(geojson3(F, F._H, lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
