@@ -347,8 +347,11 @@ def bereich(zeit, box, breite, vor, name, loch=False):
             a2 = a2 * rampe
         a2 = a2 * aussen
         L2 = 165 + 70 * np.power(np.clip(tk, 0, 1), 0.7)          # dünn = durchscheinend grau, dicht = deckend hell
-        Image.fromarray(np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8), "RGBA").save(
-            os.path.join(ZIEL, f"{vor}w2_f{k}.png"), compress_level=6)
+        bild_w2 = np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8)
+        if w > 1800:                               # Ladezeit: auf ca. 1,4 km je Pixel verkleinern
+            bild_w2 = cv2.resize(bild_w2, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+        Image.fromarray(bild_w2, "RGBA").save(os.path.join(ZIEL, f"{vor}w2_f{k}.webp"), "WEBP",
+                                              quality=70, alpha_quality=70, method=4)
         if nebel0 is not None:
             # Satellitennebel (0..1) mit der Zugbahn verschieben
             nk = cv2.remap(nebel0, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0) * (gk > 0.5)

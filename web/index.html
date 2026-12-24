@@ -597,8 +597,9 @@ function zeigen(i) {
   jetztUhr();
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const e of EBENEN) {
-    for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + '.png', meta.eu && meta.eu.bounds, euOk],
-                                         [e, e + '_' + s.n + '.png?v=' + ver, meta.bounds, true]]) {
+    const ext = e === 'clouds' ? '.webp' : '.png';      // Wolken als WebP (ca. 1/10 der PNG-Größe)
+    for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + ext, meta.eu && meta.eu.bounds, euOk],
+                                         [e, e + '_' + s.n + ext + '?v=' + ver, meta.bounds, true]]) {
       if (!coords) continue;
       const src = map.getSource(id);
       if (ok) {
@@ -635,7 +636,8 @@ function zeigen(i) {
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
   wxLaden(s);
   const nx = meta.schritte[i + 1];
-  if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + '.png?v=' + ver; }
+  if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + (e === 'clouds' ? '.webp' : '.png') + '?v=' + ver; }
+  if (nx && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(nx.eu)) { const im = new Image(); im.src = 'eu/' + nx.eu + '_clouds.webp'; }
   if (nx && nx.hh) { const im = new Image(); im.src = 'precip_hh_' + nx.n + '.png?v=' + ver; }
 }
 
@@ -657,14 +659,14 @@ function satZeigen(s) {
     if (M && ws > 0) {
       const min = (new Date(s.zeit) - new Date(M.zeit)) / 60000;
       const k = Math.max(0, Math.min(M.zeiten.length - 1, Math.round(min / 15)));
-      const url = 'sat/' + vor + w2 + 'f' + k + '.png?v=' + ver, src = map.getSource(id);
+      const url = 'sat/' + vor + w2 + 'f' + k + '.webp?v=' + ver, src = map.getSource(id);
       if (src) src.updateImage({ url, coordinates: M.bounds });
       else {
         map.addSource(id, { type: 'image', url, coordinates: M.bounds });
         map.addLayer({ id, type: 'raster', source: id,
           paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('eu-fog') ? 'eu-fog' : 'b6');
       }
-      const nk = Math.min(M.zeiten.length - 1, k + 1); const im = new Image(); im.src = 'sat/' + vor + w2 + 'f' + nk + '.png?v=' + ver;
+      const nk = Math.min(M.zeiten.length - 1, k + 1); const im = new Image(); im.src = 'sat/' + vor + w2 + 'f' + nk + '.webp?v=' + ver;
     }
     if (map.getLayer(id)) {
       map.setLayoutProperty(id, 'visibility', M && ws > 0 ? 'visible' : 'none');
@@ -675,8 +677,8 @@ function satZeigen(s) {
   for (const l of ['clouds', 'eu-clouds']) if (map.getLayer(l)) map.setPaintProperty(l, 'raster-opacity', Math.min(1, 2 * (1 - ws)));
   // Modellgebiete mit mehr als 6/8 Bewölkung ergänzen das Satellitenbild (gleiche Farbwelt), liegen darunter
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
-  for (const [id, url, coords, ok] of [['clouds-ov', 'clouds_ov_' + s.n + '.png?v=' + ver, meta.bounds, true],
-                                       ['eu-clouds-ov', 'eu/' + s.eu + '_clouds_ov.png?v=' + ver, meta.eu && meta.eu.bounds, euOk]]) {
+  for (const [id, url, coords, ok] of [['clouds-ov', 'clouds_ov_' + s.n + '.webp?v=' + ver, meta.bounds, true],
+                                       ['eu-clouds-ov', 'eu/' + s.eu + '_clouds_ov.webp?v=' + ver, meta.eu && meta.eu.bounds, euOk]]) {
     if (!coords) continue;
     if (ws > 0 && ok) {
       const src = map.getSource(id);
