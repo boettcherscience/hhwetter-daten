@@ -59,7 +59,10 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #spur::before{left:5px;right:auto;top:6px;bottom:6px;width:2px;height:auto}
 #spur .p{flex:1 1 0;min-height:0;height:auto;min-width:0;flex-direction:row;align-items:center;gap:7px;background:none;color:inherit}
 #spur .p span{margin-top:0;font-size:11px}
-#zoom{border-left:0;border-top:1px solid #c9d1d8;padding:6px 0 0}#zoom .k{justify-content:center}
+#zoom{border-left:0;border-top:0;border-bottom:1px solid #c9d1d8;padding:0 0 6px}#zoom .k{justify-content:center}
+#kopf{display:flex;align-items:center;gap:4px;border-bottom:1px solid #c9d1d8;padding:0 0 5px}#kopf #jetzt{border:0;padding:0;flex:1}
+#zeit #home{min-width:30px;width:30px;height:30px;font-size:18px;line-height:1;padding:0}
+#zstufen{flex-wrap:wrap;justify-content:center;row-gap:2px}#zstufen b{width:100%;text-align:center;margin:0 0 1px}
 #zstufen{flex-wrap:wrap;justify-content:center;row-gap:2px}
 #legende{top:var(--oben)}
 #legende{max-height:calc(100% - var(--oben) - 34px)}
@@ -86,10 +89,10 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 <div id="quellen"></div>
 </div>
 <div id="zeit" class="box">
-  <div id="jetzt"><span>Jetzt</span><b>--:--</b></div>
+  <div id="kopf"><div id="jetzt"><span>Jetzt</span><b>--:--</b></div><button id="home" aria-label="Zurück zu jetzt und Hamburg" title="Jetzt · Hamburg · Startansicht">⌂</button></div>
+  <div id="zoom"><div class="k"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div></div>
   <div class="kn"><button id="zurueck" aria-label="früher">‹</button><button id="play" aria-label="abspielen">▶</button><button id="vor" aria-label="später">›</button></div>
   <div id="spur" role="group" aria-label="Zeitschritte"></div>
-  <div id="zoom"><div class="k"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div></div>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="wolken.js?v=2"></script>
@@ -147,7 +150,7 @@ const style = {
       paint: { 'line-color': '#000', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 10, 1.8] } }
   ]
 };
-const map = new maplibregl.Map({ container: 'map', style, center: [10.0, 53.55], zoom: 9, minZoom: 3, maxZoom: 12.5,
+const map = new maplibregl.Map({ container: 'map', style, center: [10.0, 53.55], zoom: 9, minZoom: 0, maxZoom: 12.5,
   maxBounds: [[-40, 25], [60, 75]], attributionControl: { compact: true } });
 window.karte = map;
 
@@ -971,8 +974,14 @@ document.getElementById('e-str').addEventListener('change', ev => {
 jetztUhr(); setInterval(jetztUhr, 15000);
 document.getElementById('zplus').onclick = () => map.zoomIn();
 document.getElementById('zminus').onclick = () => map.zoomOut();
-const ZSTUFEN = [5, 6, 7, 8, 8.5, 9, 10, 11, 12];
-document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z => '<button data-z="' + z + '" title="Zoomstufe ' + String(z).replace('.', ',') + '">' + (z % 1 ? Math.floor(z) + '½' : z) + '</button>').join(''));
+// Kartenzoom je Stufe; die Stufen sind durchgehend 0 … 13 nummeriert (Stufe 9 = Kartenzoom 8,5 mit Stadtteilen)
+const ZSTUFEN = [0, 1, 2, 3, 4, 5, 6, 7, 8, 8.5, 9, 10, 11, 12];
+document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map((z, i) => '<button data-z="' + z + '" title="Zoomstufe ' + i + '">' + i + '</button>').join(''));
+document.getElementById('home').onclick = () => {
+  if (spiel) { clearInterval(spiel); spiel = null; document.getElementById('play').textContent = '▶'; }
+  if (meta) zeigen(0);
+  map.easeTo({ center: [10.0, 53.55], zoom: 9, bearing: 0, pitch: 0, duration: 800 });
+};
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const zz = map.getZoom(), z = ZSTUFEN.reduce((a, b) => Math.abs(b - zz) < Math.abs(a - zz) ? b : a); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();

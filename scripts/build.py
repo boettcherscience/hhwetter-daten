@@ -48,7 +48,7 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-CACHE_VERSION = 1   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
+CACHE_VERSION = 2   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
@@ -207,10 +207,10 @@ def gitter(width):
 GLON, GLAT, _ys = gitter(WIDTH)
 HEIGHT = GLAT.shape[0]
 
-# Hochaufgelöster Niederschlag rund um Hamburg (~±170 km): Ausschnitt des D2-Gitters,
-# 6-fach verfeinert (≈ 110 m je Pixel), Schwellen nach Interpolation im Log-Raum
-HH_BOX = (7.4, 12.6, 52.35, 54.75)   # lon0, lon1, lat0, lat1
-HH_FAKTOR = 6
+# Hochaufgelöster Niederschlag für ganz Deutschland (Radar HX 250 m): Ausschnitt des D2-Gitters,
+# 3-fach verfeinert (≈ 220 m je Pixel), Schwellen nach Interpolation im Log-Raum
+HH_BOX = (5.4, 15.6, 47.0, 55.4)   # lon0, lon1, lat0, lat1
+HH_FAKTOR = 3
 
 
 def hh_ausschnitt():
