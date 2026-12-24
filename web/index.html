@@ -50,6 +50,19 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 .vh{border-collapse:collapse;font-size:12px}.vh td{padding:1px 5px;white-space:nowrap}.vh td.t{font-weight:700;text-align:right;text-shadow:0 0 2px #000,0 0 2px #000}.vh caption{font-weight:700;text-align:left;padding-bottom:3px}
 @media(max-width:600px){#zeit output{min-width:96px;font-size:12px}}
 #ebenen .wstr{padding-left:22px;font-size:11.5px}#ebenen .wstr select{font-size:11.5px;padding:0 2px}
+
+/* Zeitleiste senkrecht am linken Rand */
+#zeit{left:8px;right:auto;top:var(--oben);bottom:26px;width:118px;flex-direction:column;align-items:stretch;gap:6px;padding:8px}
+#zeit .kn{display:flex;gap:4px}#zeit .kn button{flex:1;min-width:0}
+#jetzt{border-right:0;border-bottom:1px solid #c9d1d8;padding:0 0 5px;min-width:0}
+#spur{flex:1 1 auto;min-height:0;flex-direction:column;align-items:stretch;padding:0}
+#spur::before{left:5px;right:auto;top:6px;bottom:6px;width:2px;height:auto}
+#spur .p{flex:1 1 0;min-height:0;height:auto;min-width:0;flex-direction:row;align-items:center;gap:7px;background:none;color:inherit}
+#spur .p span{margin-top:0;font-size:11px}
+#zoom{border-left:0;border-top:1px solid #c9d1d8;padding:6px 0 0}#zoom .k{justify-content:center}
+#zstufen{flex-wrap:wrap;justify-content:center;row-gap:2px}
+#legende{top:var(--oben)}
+#legende{max-height:calc(100% - var(--oben) - 34px)}
 </style>
 </head>
 <body>
@@ -74,9 +87,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 </div>
 <div id="zeit" class="box">
   <div id="jetzt"><span>Jetzt</span><b>--:--</b></div>
-  <button id="zurueck" aria-label="früher">‹</button>
-  <button id="play" aria-label="abspielen">▶</button>
-  <button id="vor" aria-label="später">›</button>
+  <div class="kn"><button id="zurueck" aria-label="früher">‹</button><button id="play" aria-label="abspielen">▶</button><button id="vor" aria-label="später">›</button></div>
   <div id="spur" role="group" aria-label="Zeitschritte"></div>
   <div id="zoom"><div class="k"><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div></div>
 </div>
@@ -302,7 +313,7 @@ function jetztUhr() {
 }
 // Sonne/Mond: gleichmäßiges Raster über den ganzen Europa-Ausschnitt. Der Abstand auf dem Bildschirm
 // ist auf jeder Zoomstufe gleich (wie bei Zoom 5); beim Verschieben bleiben die Punkte fest an ihrem Ort.
-const HIMMEL_PX = 76;
+const HIMMEL_PX = 91;   // 30 % weniger Symbole als mit 76 px
 function himmelPunkte() {
   const z = map.getZoom(), welt = 512 * Math.pow(2, z), st = HIMMEL_PX / welt;   // Schritt in Mercator-Einheiten (0..1)
   const b = map.getBounds(), eb = meta && meta.eu && meta.eu.bounds;
@@ -573,7 +584,7 @@ function himmel() {
   const unter = map.getLayer('eu-clouds') ? 'eu-clouds' : map.getLayer('clouds') ? 'clouds' : 'b6';
   map.addSource('himmel', { type: 'geojson', data: himmelDaten() });
   map.addLayer({ id: 'himmel', type: 'symbol', source: 'himmel',
-    layout: { 'icon-image': ['get', 'bild'], 'icon-size': 0.75, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    layout: { 'icon-image': ['get', 'bild'], 'icon-size': 0.95, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
     paint: { 'icon-opacity': 0.9 } }, unter);
 }
 // Wolkenstruktur-Varianten (A/B/C): Ebene aus wolken.js ersetzt das Wolkenbild, solange gewählt
@@ -785,7 +796,7 @@ function marken() {
   let letzte = null;
   sp.forEach((el, i) => {
     const r = el.getBoundingClientRect();
-    if (letzte && r.left < letzte.r.right + 6) {
+    if (letzte && r.top < letzte.r.bottom + 1) {
       if (i === sp.length - 1) { letzte.el.style.visibility = 'hidden'; letzte = { el, r }; }  // Ende der Leiste immer beschriften
       else el.style.visibility = 'hidden';
     } else letzte = { el, r };
