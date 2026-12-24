@@ -322,7 +322,7 @@ def schneiden(p1, p2, q1, q2):
 def kreuzungsfrei(F, linien):
     """Linien, die eine längere Linie kreuzen, werden an der Kreuzung abgeschnitten (kürzeres Stück weg);
     Okklusionen haben Vorrang. Selbstkreuzungen werden ebenfalls abgeschnitten."""
-    prio = {"okkl": 0, "kalt": 1, "warm": 1, "stat": 2}
+    prio = {"okkl": 1, "kalt": 1, "warm": 1, "stat": 2}
     linien = sorted(linien, key=lambda t: (prio[t[0]], -laenge(F, t[1])))
     fertig = []
     for art, pts in linien:
@@ -334,9 +334,11 @@ def kreuzungsfrei(F, linien):
                     cut = min(cut, j + 1)
         pts = pts[:cut]
         # Kreuzung mit schon gesetzten Linien (Berühren an den Enden ist erlaubt)
+        enden = lambda q: [q[0], q[-1]]  # noqa: E731
         for _, q in fertig:
             for i in range(len(pts) - 1):
-                if any(schneiden(pts[i], pts[i + 1], q[j], q[j + 1]) for j in range(len(q) - 1)):
+                if any(schneiden(pts[i], pts[i + 1], q[j], q[j + 1]) and
+                       min(F.km(pts[i], e) for e in enden(q) + enden(pts)) > 60 for j in range(len(q) - 1)):
                     pts = pts[:i + 1]
                     break
         if len(pts) >= 3 and laenge(F, pts) >= (200 if art == "okkl" else 250):
@@ -385,14 +387,19 @@ def tiefs_mit_rand(F, kerne):
     from scipy.ndimage import minimum_filter, uniform_filter
     P = F.P
     km = float(np.median(F.dy))
-    m = (P == minimum_filter(P, size=int(900 / km) | 1, mode="nearest"))
+    m = (P == minimum_filter(P, size=int(220 / km) | 1, mode="nearest"))
     umfeld = uniform_filter(P, size=int(1400 / km) | 1, mode="nearest")
     out = [dict(k) for k in kerne if k.get("t") == "T"]
     for i, j in zip(*np.nonzero(m)):
         v = float(P[i, j])
-        if v <= 1012 and float(umfeld[i, j]) - v >= 2.0:
+        ring = []
+        for d in range(0, 360, 30):
+            q = _pkm((float(F.lo[i, j]), float(F.la[i, j])), math.cos(math.radians(d)) * 300, math.sin(math.radians(d)) * 300)
+            rr_, cc_ = F.rc(*q)
+            ring.append(F.probe(P, rr_, cc_))
+        if v <= 1012 and (float(umfeld[i, j]) - v >= 2.0 or float(np.median(ring)) - v >= 2.0):
             k = {"t": "T", "lat": round(float(F.la[i, j]), 2), "lon": round(float(F.lo[i, j]), 2), "hpa": int(round(v))}
-            if all(F.km((k["lon"], k["lat"]), (q["lon"], q["lat"])) > 500 for q in out):
+            if all(F.km((k["lon"], k["lat"]), (q["lon"], q["lat"])) > 350 for q in out):
                 out.append(k)
     return out
 
@@ -623,7 +630,7 @@ def typisieren(F, H, pts, tiefs, mit_scherung=False):
         r, c = F.rc(*p)
         th = lambda q: F.probe(H.the, *F.rc(*q))  # noqa: E731
         tl, tr, tc = th(_pkm(p, nx * 150, ny * 150)), th(_pkm(p, -nx * 150, -ny * 150)), F.probe(H.the, r, c)
-        nah_tief = any(F.km(p, (t["lon"], t["lat"])) < 1300 for t in tiefs if t["hpa"] <= 1010)
+        nah_tief = any(F.km(p, (t["lon"], t["lat"])) < 1300 for t in tiefs if t["hpa"] <= 1000)
         a = F.probe(H.ADV, r, c)
         if nah_tief and tc - max(tl, tr) > 0.6:
             typ.append("okkl")
@@ -654,7 +661,7 @@ def typisieren(F, H, pts, tiefs, mit_scherung=False):
                 break
     segs = []
     for a, s0, e0 in laeufe(gl):
-        seg = pts[max(0, s0 - 1) if s0 else 0:e0 + 1 if e0 < n else e0]
+        seg = pts[s0:min(n, e0 + 1)]
         if len(seg) >= 3:
             segs.append((a, seg))
     return segs
@@ -738,7 +745,16 @@ def warm_an_warm(F, linien, tiefs):
                 m = (sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts))
                 dt_ = min([F.km(m, (t["lon"], t["lat"])) for t in tiefs] or [9e9])
                 return dt_ - 30 * m[1]                       # Tiefnähe, polwärts bevorzugt
-            if naehe(A) < naehe(Bp):
+            mitte = lambda pts: (sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts))  # noqa: E731
+            tief_nah = any(t["hpa"] <= 1000 and min(F.km(mitte(X), (t["lon"], t["lat"])) for X in (A, Bp)) < 1500
+                           for t in tiefs)
+            if not tief_nah:
+                # Welle ohne Okklusion: der westliche Abschnitt wird Kaltfront
+                if mitte(A)[0] < mitte(Bp)[0]:
+                    lin[i][0] = "kalt"
+                else:
+                    lin[j][0] = "kalt"
+            elif naehe(A) < naehe(Bp):
                 lin[i][0], lin[j][0] = "okkl", "kalt"
             else:
                 lin[i][0], lin[j][0] = "kalt", "okkl"
@@ -758,11 +774,19 @@ def tripelpunkte(F, H, linien, tiefs):
                     if F.km(x, y) > 250:
                         continue
                     tp = ((x[0] + y[0]) / 2, (x[1] + y[1]) / 2)
-                    kand = [t for t in tiefs if t["hpa"] <= 1010 and 150 < F.km(tp, (t["lon"], t["lat"])) < 1500]
+                    # V-Form: die Fronten laufen vom Treffpunkt in deutlich verschiedene Richtungen
+                    rk = richtung_ende(F, K, x is K[-1]) + 180
+                    rw = richtung_ende(F, W, y is W[-1]) + 180
+                    if abs((rk - rw + 180) % 360 - 180) < 50:
+                        continue
+                    kand = [t for t in tiefs if t["hpa"] <= 1000 and 150 < F.km(tp, (t["lon"], t["lat"])) < 1500]
                     if not kand or any(F.km(tp, o[0]) < 300 or F.km(tp, o[-1]) < 300 for o in hat + neu):
                         continue
                     t = min(kand, key=lambda t: F.km(tp, (t["lon"], t["lat"])))
                     ziel = (t["lon"], t["lat"])
+                    rt = math.degrees(math.atan2(ziel[1] - tp[1], (ziel[0] - tp[0]) * math.cos(math.radians(tp[1]))))
+                    if min(abs((rt - r_ + 180) % 360 - 180) for r_ in (rk, rw)) < 50:
+                        continue
                     pts = [tp]
                     for _ in range(80):
                         p = pts[-1]
@@ -806,6 +830,69 @@ def geojson3(F, H, linien):
         for a, p in linien]}
 
 
+def systeme(F, H, tiefs):
+    """Konzeptmodell je ausgeprägtem Tief (mind. 8 hPa unter dem Umfeld in 1200 km): Okklusion vom Tief entlang
+    theta_e-Rücken + Wolkenband bis zum Tripelpunkt (Eintritt in die Frontalzone), von dort Warmfront (ca. 30°
+    rechts der Okklusionsrichtung) und Kaltfront (ca. 70° links davon) entlang theta_e-Gradient und Wolkenband."""
+    from scipy.ndimage import uniform_filter
+    km = float(np.median(F.dy))
+    lam, _, _, _ = F.ruecken(H.the)
+    sk = float(np.percentile(-lam[lam < 0], 90)) or 1e-9
+    RUE = np.clip(-lam / sk, 0, 1)
+    gx, gy = F.grad(H.the)
+    G = np.hypot(gx, gy) * 100
+    g75 = float(np.percentile(G, 85))
+    GN = np.clip(G / (2 * g75), 0, 1)
+    umfeld = uniform_filter(F.P, size=int(2400 / km) | 1, mode="nearest")
+    out = []
+    for t in tiefs:
+        r0, c0 = F.rc(t["lon"], t["lat"])
+        tiefe = F.probe(umfeld, r0, c0) - t["hpa"]
+        if tiefe < 10 or t["hpa"] > 1000:
+            continue
+        # Okklusionsrichtung: bester Strahl (200–500 km) nach Wolkenband + theta_e-Rücken
+        best = None
+        for d in range(0, 360, 10):
+            w = 0.0
+            for dist in (200, 300, 400, 500):
+                q = _pkm((t["lon"], t["lat"]), math.cos(math.radians(d)) * dist, math.sin(math.radians(d)) * dist)
+                rr, cc = F.rc(*q)
+                if not (0 < rr < F.la.shape[0] - 1 and 0 < cc < F.la.shape[1] - 1) or not (-23.5 < q[0] < 45 and 29.5 < q[1] < 70.5):
+                    w -= 1; continue
+                w += 0.6 * F.probe(F.B, rr, cc) + 0.4 * F.probe(RUE, rr, cc)
+            if best is None or w > best[0]:
+                best = (w, d)
+        if best[0] < 1.6:
+            continue
+        sc = lambda rr, cc: 0.55 * F.probe(F.B, rr, cc) + 0.45 * F.probe(RUE, rr, cc)  # noqa: E731
+        okk, _ = spur(F, r0, c0, best[1], sc, schritt_km=30, max_km=1100, max_dreh=10, min_wert=0.3)
+        # Tripelpunkt: erster Punkt (ab 250 km) in der starken Frontalzone
+        tp_i = None
+        for i, q in enumerate(okk):
+            if i * 30 >= 250 and F.probe(GN, *F.rc(*q)) > 0.55:
+                tp_i = i; break
+        if tp_i is None or tp_i < 6:
+            continue
+        okk = okk[:tp_i + 1]
+        tp = okk[-1]
+        rd = richtung_ende(F, okk, True)
+        out.append(("okkl", okk))
+        rtp, ctp = F.rc(*tp)
+        scf = lambda rr, cc: 0.55 * F.probe(GN, rr, cc) + 0.45 * F.probe(F.B, rr, cc)  # noqa: E731
+        for art, dreh, mx in (("warm", 0, 1500), ("kalt", -95, 2200)):
+            # Startrichtung im Fächer ±40° um die Konzeptrichtung nach dem Feld wählen
+            bw = None
+            for dd in range(-40, 41, 5):
+                ri = rd + dreh + dd
+                w = sum(scf(*F.rc(*_pkm(tp, math.cos(math.radians(ri)) * x, math.sin(math.radians(ri)) * x))) for x in (100, 200, 300))
+                if bw is None or w > bw[0]:
+                    bw = (w, ri)
+            pts, _ = spur(F, rtp, ctp, bw[1], scf, schritt_km=30, max_km=mx, max_dreh=8, min_wert=0.33, sperre=okk[:-4])
+            if len(pts) >= 8:
+                out.append((art, pts))
+    return out
+
+
 def verfahren_runde3(F, kerne):
     F.tiefs = tiefs_mit_rand(F, kerne)
     tiefs = F.tiefs
@@ -823,12 +910,19 @@ def verfahren_runde3(F, kerne):
             out += typisieren(F, H, q, tiefs, scher)
         return out
 
+    sys_lin = systeme(F, H, tiefs)
+    sys_pts = [p for _, p in sys_lin]
+
     def abschluss(lin):
         lin = aktiv_trimmen(F, H, lin)
         lin = warm_an_warm(F, lin, tiefs)
+        if sys_pts:
+            rest = ohne_nahe([p for _, p in lin], sys_pts, 220)
+            typ_von = lambda q: min(lin, key=lambda l: min(F.km(q[len(q) // 2], x) for x in l[1][::2]))[0]  # noqa: E731
+            lin = [(typ_von(p), p) for p in rest] + aktiv_trimmen(F, H, sys_lin, 0.5)
         lin = lin + tripelpunkte(F, H, lin, tiefs)
-        lin = [(a, glaetten(F, _zerlegen(F, p), 3)) for a, p in lin]
-        return fertigmachen(F, lin)
+        lin = [(a, _zerlegen(F, chaikin(vereinfachen(p, 0.12), 2), 25.0)) for a, p in lin]
+        return kreuzungsfrei(F, lin)
 
     v11 = v11_linien()
     achsen = niederschlagsachsen(F, H)
@@ -897,9 +991,9 @@ def main():
     cl = G(get("CLCT", lead)) / 100.0
     kerne = E.druckkerne(pm)
     F = Felder(t8, r8, u8, v8, pm, rr, cl, kerne)
-    np.savez_compressed(os.path.join(ZIEL, "felder.npz"), t8=t8[::4, ::4].astype(np.float32), r8=r8[::4, ::4].astype(np.float32),
-                        u8=u8[::4, ::4].astype(np.float32), v8=v8[::4, ::4].astype(np.float32), pm=pm[::4, ::4].astype(np.float32),
-                        rr=rr[::4, ::4].astype(np.float32), cl=cl[::4, ::4].astype(np.float32), kerne=json.dumps(kerne))
+    np.savez_compressed(os.path.join(ZIEL, "felder.npz"), t8=t8[::8, ::8].astype(np.float32), r8=r8[::8, ::8].astype(np.float32),
+                        u8=u8[::8, ::8].astype(np.float32), v8=v8[::8, ::8].astype(np.float32), pm=pm[::8, ::8].astype(np.float32),
+                        rr=rr[::8, ::8].astype(np.float32), cl=cl[::8, ::8].astype(np.float32), kerne=json.dumps(kerne))
     erg = verfahren_runde3(F, kerne)
     for k, lin in erg.items():
         json.dump(geojson3(F, F._H, lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
