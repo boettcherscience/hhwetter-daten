@@ -871,7 +871,7 @@ async function laden() {
     // in umgekehrter Reihenfolge anlegen: die oberste Ebene (Großstädte) hat beim Platzieren Vorrang
     // Hamburger Stadtteile zuletzt: sie haben beim Platzieren Vorrang vor Umlandorten
     const STUFE = [['orte-3', 8.3, ['==', ['get', 'stufe'], 3]], ['orte-2', 7, ['==', ['get', 'stufe'], 2]],
-                   ['orte-1', 4.5, ['==', ['get', 'stufe'], 1]], ['orte-hh', 9, ['==', ['get', 'stufe'], 4]],
+                   ['orte-1', 4.5, ['==', ['get', 'stufe'], 1]], ['orte-hh', 8.5, ['==', ['get', 'stufe'], 4]],
                    ['orte-x', 0, ['==', ['get', 'extra'], 1]]];
     if (!map.hasImage('flocke')) map.addImage('flocke', flockeBild(), { pixelRatio: 2 });
     // Temperaturkreise ("tk|<Grad>|<Farbe>") werden erst erzeugt, wenn die Karte sie braucht
@@ -960,10 +960,10 @@ document.getElementById('e-str').addEventListener('change', ev => {
 jetztUhr(); setInterval(jetztUhr, 15000);
 document.getElementById('zplus').onclick = () => map.zoomIn();
 document.getElementById('zminus').onclick = () => map.zoomOut();
-const ZSTUFEN = [5, 6, 7, 8, 9, 10, 11, 12];
-document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z => '<button data-z="' + z + '" title="Zoomstufe ' + z + '">' + z + '</button>').join(''));
+const ZSTUFEN = [5, 6, 7, 8, 8.5, 9, 10, 11, 12];
+document.getElementById('zstufen').insertAdjacentHTML('beforeend', ZSTUFEN.map(z => '<button data-z="' + z + '" title="Zoomstufe ' + String(z).replace('.', ',') + '">' + (z % 1 ? Math.floor(z) + '½' : z) + '</button>').join(''));
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
-function zoomAnzeige() { const z = Math.round(map.getZoom()); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
+function zoomAnzeige() { const zz = map.getZoom(), z = ZSTUFEN.reduce((a, b) => Math.abs(b - zz) < Math.abs(a - zz) ? b : a); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
 map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl();
   map.once('idle', () => { orteMinimum(); map.once('idle', wasserAuswahl); });
