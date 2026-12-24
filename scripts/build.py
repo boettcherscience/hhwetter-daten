@@ -52,7 +52,7 @@ STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintfluta
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
 
 PALETTE = {
-    "rain":     ["#ccd6ef", "#7287c0", "#004c99", "#f29f43", "#ff3d2e", "#982281"],
+    "rain":     ["#aaffff", "#53d2ff", "#33adff", "#f29f43", "#ff3d2e", "#982281"],   # Stufen 1–3 wie WetterOnline
     "sleet":    ["#ffd8a8", "#ffc078", "#ffa94d", "#fd7e14", "#e8590c", "#b8430b"],
     "snow":     ["#ffdeeb", "#fcc2d7", "#faa2c1", "#f06595", "#d6336c", "#a61e4d"],
     "freezing": ["#ffc9c9", "#ffa8a8", "#ff6b6b", "#f03e3e", "#c92a2a", "#8f1717"],
