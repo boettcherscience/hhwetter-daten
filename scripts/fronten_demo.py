@@ -965,6 +965,134 @@ def verfahren_runde3(F, kerne):
 
 
 # ----------------------------------------------------------------------------------------------
+# Runde 4: Thermischer Frontparameter (TFP) auf geglättetem theta_e850 (Renard/Clarke, Hewson)
+# ----------------------------------------------------------------------------------------------
+def tfp_linien(F, sigma=5.0, perz=75.0, min_km=400.0):
+    """Frontlinien = TFP-Nulllinien (Achse der stärksten theta_e-Zone) dort, wo der Gradient stark ist."""
+    import contourpy
+    from scipy.ndimage import gaussian_filter
+    th = gaussian_filter(F.the_roh, sigma)
+    gx, gy = F.grad(th)
+    G = np.hypot(gx, gy) + 1e-12
+    Gx, Gy = F.grad(G)
+    tfp = -(Gx * gx + Gy * gy) / G
+    maske = G > np.percentile(G, perz)
+    gen = contourpy.contour_generator(np.arange(th.shape[1]), np.arange(th.shape[0]), np.where(maske, tfp, np.nan),
+                                      line_type="Separate")
+    out = []
+    for L in gen.lines(0.0):
+        pts = [F.lonlat(r, c) for c, r in L]
+        if len(pts) >= 3 and laenge(F, pts) >= min_km:
+            out.append(pts)
+    return out, th
+
+
+def typ_wind(F, th, pts, schwelle=2.0, tiefs_okkl=None):
+    """Kaltfront, wenn der Wind (850 hPa) quer zur Front von der kalten zur warmen Seite weht, Warmfront umgekehrt,
+    sonst stationär. Mehrheitsfilter und Mindestlänge 300 km je Abschnitt."""
+    gx, gy = F.grad(th)
+    typ = []
+    for p in pts:
+        r, c = F.rc(*p)
+        ex, ey = F.probe(gx, r, c), F.probe(gy, r, c)
+        n = math.hypot(ex, ey) or 1e-12
+        vn = (F.probe(F.U, r, c) * ex + F.probe(F.V, r, c) * ey) / n
+        if tiefs_okkl and any(F.km(p, (t["lon"], t["lat"])) < 650 for t in tiefs_okkl):
+            typ.append("okkl")
+        else:
+            typ.append("kalt" if vn > schwelle else "warm" if vn < -schwelle else "stat")
+    n = len(typ)
+    gl = []
+    for k in range(n):
+        w = typ[max(0, k - 5):k + 6]
+        gl.append(max(set(w), key=w.count))
+    for _ in range(6):
+        laeufe, s0 = [], 0
+        for k in range(1, n + 1):
+            if k == n or gl[k] != gl[s0]:
+                laeufe.append([gl[s0], s0, k]); s0 = k
+        kurz = [i for i, (a, s0_, e0) in enumerate(laeufe) if (e0 - s0_) * 25 < 300 and len(laeufe) > 1]
+        if not kurz:
+            break
+        i = kurz[0]
+        a, s0_, e0 = laeufe[i]
+        nb = laeufe[i - 1] if i > 0 and (i == len(laeufe) - 1 or laeufe[i - 1][2] - laeufe[i - 1][1] >= laeufe[i + 1][2] - laeufe[i + 1][1]) else laeufe[i + 1]
+        for k in range(s0_, e0):
+            gl[k] = nb[0]
+    segs, s0 = [], 0
+    for k in range(1, n + 1):
+        if k == n or gl[k] != gl[s0]:
+            seg = pts[s0:min(n, k + 1)]
+            if len(seg) >= 3:
+                segs.append((gl[s0], seg))
+            s0 = k
+    return segs
+
+
+def warmrand(F, th, pts, anteil=0.6, max_km=150):
+    """Linie geglättet zur warmen Kante der Zone verschieben (Gradient fällt auf `anteil`), wie in Bodenanalysen."""
+    gx, gy = F.grad(th)
+    G = np.hypot(gx, gy)
+    vers = []
+    for p in pts:
+        r, c = F.rc(*p)
+        ex, ey = F.probe(gx, r, c), F.probe(gy, r, c)
+        n = math.hypot(ex, ey) or 1e-12
+        ex, ey = ex / n, ey / n
+        g0 = F.probe(G, r, c)
+        d = 0
+        for off in range(10, max_km + 1, 10):
+            q = _pkm(p, ex * off, ey * off)
+            if F.probe(G, *F.rc(*q)) < anteil * g0:
+                d = off; break
+        vers.append((ex * d, ey * d))
+    V = np.array(vers)
+    k = 10
+    Vs = np.array([V[max(0, i - k):i + k + 1].mean(axis=0) for i in range(len(V))])   # stark geglättet
+    return [_pkm(p, v[0], v[1]) for p, v in zip(pts, Vs)]
+
+
+def verfahren_runde4(F, kerne):
+    F.tiefs = tiefs_mit_rand(F, kerne)
+    tiefs = F.tiefs
+    H = Hilfsfelder(F, F.theta(2.5))
+    F._H = H
+    erg = {}
+
+    def bauen(sigma, perz, warm=False, okkl=False):
+        lines, th = tfp_linien(F, sigma, perz)
+        H.the = th                                     # Symbolseite nach derselben Zone
+        lin = []
+        for p in lines:
+            q = _zerlegen(F, glaetten(F, _zerlegen(F, p, 25.0), 4), 25.0)
+            if warm:
+                q = warmrand(F, th, q, anteil=0.75, max_km=100)
+            lin += typ_wind(F, th, q, tiefs_okkl=[t for t in tiefs if t["hpa"] <= 1000] if okkl else None)
+        # nur Fronten mit Bewölkung in der Nähe (mild)
+        lin = aktiv_trimmen_mild(F, H, lin)
+        lin = [(a, _zerlegen(F, chaikin(vereinfachen(p, 0.1), 2), 25.0)) for a, p in lin]
+        return kreuzungsfrei(F, lin)
+
+    erg["v1"] = bauen(4.0, 75)
+    erg["v2"] = bauen(5.5, 72)
+    erg["v3"] = bauen(5.5, 72, warm=True)
+    erg["v4"] = bauen(5.5, 72, okkl=True)
+    return erg
+
+
+def aktiv_trimmen_mild(F, H, linien):
+    out = []
+    for a, pts in linien:
+        akt = [F.probe(H.BN, *F.rc(*p)) > 0.3 for p in pts]
+        if any(akt):
+            i0 = akt.index(True); i1 = len(akt) - 1 - akt[::-1].index(True)
+            seg = pts[i0:i1 + 1]
+            if len(seg) >= 4 and laenge(F, seg) >= 300:
+                out.append((a, seg))
+    return out
+
+
+# ----------------------------------------------------------------------------------------------
 def main():
     if not os.path.exists(AKTIV):
         return
@@ -994,11 +1122,11 @@ def main():
     np.savez_compressed(os.path.join(ZIEL, "felder.npz"), t8=t8[::8, ::8].astype(np.float32), r8=r8[::8, ::8].astype(np.float32),
                         u8=u8[::8, ::8].astype(np.float32), v8=v8[::8, ::8].astype(np.float32), pm=pm[::8, ::8].astype(np.float32),
                         rr=rr[::8, ::8].astype(np.float32), cl=cl[::8, ::8].astype(np.float32), kerne=json.dumps(kerne))
-    erg = verfahren_runde3(F, kerne)
+    erg = verfahren_runde4(F, kerne)
     for k, lin in erg.items():
         json.dump(geojson3(F, F._H, lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
     json.dump({"lauf": run, "gueltig": valid.isoformat(), "eu_key": valid.strftime("%Y%m%d%H"),
-               "tiefs": F.tiefs, "runde": 3,
+               "tiefs": F.tiefs, "runde": 4,
                "anzahl": {k: len(v) for k, v in erg.items()}}, open(os.path.join(ZIEL, "fronten_meta.json"), "w"))
     B.log("Fronten-Demo:", valid.isoformat(), {k: len(v) for k, v in erg.items()})
 
