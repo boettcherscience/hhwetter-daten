@@ -10,11 +10,13 @@
 html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color:#1d2a36}
 #map{position:absolute;inset:0;background:#5c7630}
 .box{position:absolute;background:rgba(255,255,255,.93);border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.25);padding:6px 9px}
-#stand{left:8px;bottom:26px;font-weight:600}
-#stand small{display:block;font-weight:400;color:#4b5a66}
-#ebenen{left:8px;top:calc(var(--oben) + 70px)}
-#ebenen label{display:block;cursor:pointer;padding:2px 0}
-#legende{right:8px;bottom:26px;max-height:calc(100% - var(--oben) - 110px);overflow:auto}
+#stand{margin-top:6px;padding-top:4px;border-top:1px solid #dde3e8;font-size:9.5px;line-height:1.25;color:#4b5a66;max-width:205px}
+#stand small{display:block;font-size:9.5px}
+#quellen{font-size:9px;line-height:1.25;color:#6b7782;max-width:205px;margin-top:3px}#quellen a{color:inherit}
+#ebenen{padding-bottom:5px;margin-bottom:5px;border-bottom:1px solid #dde3e8}
+#ebenen label{display:block;cursor:pointer;padding:1px 0}
+#legende{right:8px;top:calc(var(--oben) + 70px);max-height:calc(100% - var(--oben) - 90px);overflow:auto}
+.maplibregl-ctrl-attrib{display:none!important}
 #legende .z{display:flex;align-items:center;gap:3px;margin:2px 0;white-space:nowrap}
 #legende .n{width:92px}
 #legende i{display:inline-block;width:15px;height:11px}
@@ -53,8 +55,8 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 <body>
 <div id="leiste" hidden></div>
 <div id="map"></div>
-<div id="stand" class="box">Wetterkarte wird geladen …<small></small></div>
-<div id="ebenen" class="box">
+<div id="legende" class="box">
+<div id="ebenen">
   <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
@@ -66,7 +68,10 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-iso"> Luftdruck &amp; Fronten</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
 </div>
-<div id="legende" class="box"><h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div></div>
+<h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div>
+<div id="stand">Wetterkarte wird geladen …<small></small></div>
+<div id="quellen"></div>
+</div>
 <div id="zeit" class="box">
   <div id="jetzt"><span>Jetzt</span><b>--:--</b></div>
   <button id="zurueck" aria-label="früher">‹</button>
@@ -917,6 +922,16 @@ document.getElementById('play').onclick = ev => {
   ev.target.textContent = '❚❚';
   spiel = setInterval(() => zeigen((idx + 1) % meta.schritte.length), 1200);
 };
+// Quellenangaben (statt der Kartenecke) unten im Legendekasten
+function quellen() {
+  try {
+    const st = map.getStyle(); if (!st) return;
+    const a = [...new Set(Object.values(st.sources).map(x => x.attribution).filter(Boolean))];
+    const el = document.getElementById('quellen'), h = a.join(' · ');
+    if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; }
+  } catch (e) { /* noch keine Karte */ }
+}
+map.on('sourcedata', () => { clearTimeout(quellen.t); quellen.t = setTimeout(quellen, 300); });
 document.getElementById('leg-kopf').onclick = () => document.getElementById('legende').classList.toggle('zu');
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
 for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
