@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 19 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 18 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -442,12 +442,7 @@ def main():
             roh = np.zeros(c.shape + (4,), np.uint8); roh[..., :3] = 255
             roh[..., 3] = (np.clip(c, 0, 1) * 230 * w_eu).astype(np.uint8)
             B.save_png(roh, f"eu/{key}_clouds_roh.png")
-            ch = f("CLCH", lead)                        # hohe Wolken (Cirrus) für Schleier-Versuche
-            if ch is not None:
-                hc = np.clip(np.nan_to_num(G(ch), nan=0.0) / 100.0, 0, 1)
-                rh = np.zeros(hc.shape + (4,), np.uint8); rh[..., :3] = 255
-                rh[..., 3] = (hc * 230 * w_eu).astype(np.uint8)
-                B.save_png(rh, f"eu/{key}_hoch_roh.png")
+            # (hohe Wolken für ICON-EU vorerst nicht – Abruf verlängerte den Lauf zu stark)
         if s <= 10:                                     # Ergänzung > 6/8 nur für die ersten Stunden (Satellitenzeitraum)
             B.save_png(B.wolken_echt(c, w_eu.astype("float32") * np.clip((c - 0.70) / 0.10, 0, 1), up=1.5, kv=kv),
                        f"eu/{key}_clouds_ov.png")
@@ -559,7 +554,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 19, "stunden": stunden,
+    json.dump({"lauf": run, "version": 18, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
