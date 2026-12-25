@@ -80,10 +80,14 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <input type="hidden" id="w-var" value="w2">
   <label><input type="checkbox" id="e-wind"> Wind/Böen</label>
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
+  <label><input type="checkbox" id="e-strname" checked> Straßennamen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
   <label><input type="checkbox" id="e-druck" checked> Hoch/Tief</label>
   <label><input type="checkbox" id="e-iso"> Luftdruck &amp; Fronten</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
+  <label><input type="checkbox" id="e-temp" checked> Temperatur</label>
+  <label><input type="checkbox" id="e-wetter" checked> Wetter</label>
+  <label><input type="checkbox" id="e-himmel" checked> Sonne/Mond</label>
 </div>
 <h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div>
 <div id="stand">Wetterkarte wird geladen …<small></small></div>
@@ -143,6 +147,12 @@ const style = {
         'icon-image': 'schild', 'icon-text-fit': 'both', 'icon-text-fit-padding': [2, 4, 1, 4],
         'icon-rotation-alignment': 'viewport', 'text-padding': 8 },
       paint: { 'text-color': '#fff' } },
+    // Straßennamen ab Zoomstufe 13 (Kartenzoom 12)
+    { id: 'str-name', type: 'symbol', source: 'osm', 'source-layer': 'transportation_name', minzoom: 12,
+      filter: ['all', ['has', 'name'], ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor']]]],
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['coalesce', ['get', 'name:de'], ['get', 'name']],
+        'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-padding': 4, 'text-max-angle': 35 },
+      paint: { 'text-color': '#f4f1e4', 'text-halo-color': 'rgba(25,30,20,.9)', 'text-halo-width': 1.4 } },
     { id: 'kueste', type: 'line', source: 'osm', 'source-layer': 'water', filter: ['==', ['get', 'class'], 'ocean'],
       paint: { 'line-color': '#000', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 10, 1.8] } },
     { id: 'b2', type: 'line', source: 'osm', 'source-layer': 'boundary',
@@ -589,7 +599,8 @@ function himmel() {
   const unter = map.getLayer('eu-clouds') ? 'eu-clouds' : map.getLayer('clouds') ? 'clouds' : 'b6';
   map.addSource('himmel', { type: 'geojson', data: himmelDaten() });
   map.addLayer({ id: 'himmel', type: 'symbol', source: 'himmel',
-    layout: { 'icon-image': ['get', 'bild'], 'icon-size': 0.95, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    layout: { visibility: document.getElementById('e-himmel').checked ? 'visible' : 'none',
+      'icon-image': ['get', 'bild'], 'icon-size': 0.95, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
     paint: { 'icon-opacity': 0.9 } }, unter);
 }
 // Wolkenstruktur-Varianten (A/B/C): Ebene aus wolken.js ersetzt das Wolkenbild, solange gewählt
@@ -918,6 +929,7 @@ async function laden() {
         'text-font': ['Noto Sans Bold'], 'text-size': 12.5, 'text-line-height': 1.15,
         'text-allow-overlap': false, 'text-padding': 1 },
       paint: { 'text-halo-color': 'rgba(15,22,30,.92)', 'text-halo-width': 1.8 } });
+    orteStil();
     const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: true, maxWidth: '260px', offset: 14 });
     for (const [id] of STUFE) {
       const auf = e => { const p = e.features[0].properties, el = vorschau(p.name);
@@ -950,9 +962,36 @@ function quellen() {
 map.on('sourcedata', () => { clearTimeout(quellen.t); quellen.t = setTimeout(quellen, 300); });
 document.getElementById('leg-kopf').onclick = () => document.getElementById('legende').classList.toggle('zu');
 if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
-for (const id of ['precip', 'fog', 'clouds', 'orte', 'wind']) {
+// Orte: Name, Temperatur (Kreis) und Wetter getrennt schaltbar
+const ORTE_EBENEN = ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'];
+function orteStil() {
+  const an = id => document.getElementById(id).checked;
+  const name = an('e-orte'), temp = an('e-temp'), wetter = an('e-wetter');
+  const teile = [];
+  if (name) teile.push(['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' });
+  if (name && wetter) teile.push('\n', {});
+  if (wetter) teile.push(['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' });
+  const schnee = name ? ['format', ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '  ', {},
+      ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.92, 'text-color': '#9fdcff' }, ...(wetter ? ['\n', {}, ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }] : [])] : null;
+  const text = teile.length ? (schnee ? ['case', ['>', ['get', 's'], 0], schnee, ['format', ...teile]] : ['format', ...teile]) : '';
+  for (const l of ORTE_EBENEN) {
+    if (!map.getLayer(l)) continue;
+    map.setLayoutProperty(l, 'visibility', name || temp || wetter ? 'visible' : 'none');
+    map.setLayoutProperty(l, 'icon-image', temp ? ['get', 'tk'] : '');
+    map.setLayoutProperty(l, 'text-field', text);
+    map.setLayoutProperty(l, 'text-offset', temp ? [1.35, 0] : [0.3, 0]);
+  }
+}
+for (const id of ['e-orte', 'e-temp', 'e-wetter']) document.getElementById(id).addEventListener('change', orteStil);
+document.getElementById('e-himmel').addEventListener('change', ev => {
+  if (map.getLayer('himmel')) map.setLayoutProperty('himmel', 'visibility', ev.target.checked ? 'visible' : 'none');
+});
+document.getElementById('e-strname').addEventListener('change', ev => {
+  for (const l of ['str-name', 'mw-schild']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+});
+for (const id of ['precip', 'fog', 'clouds', 'wind']) {
   document.getElementById('e-' + id).addEventListener('change', ev => {
-    const ids = id === 'orte' ? ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'] : id === 'wind' ? ['wind', 'boeen', 'eu-boeen'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
+    const ids = id === 'wind' ? ['wind', 'boeen', 'eu-boeen'] : id === 'precip' ? ['precip', 'eu-precip', 'precip-hh'] :
       id === 'clouds' ? (wstAn ? ['wolken-struktur'] : ['clouds', 'eu-clouds']) : [id, 'eu-' + id];
     for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
     if (id === 'clouds' && meta) satZeigen(meta.schritte[idx]);
@@ -971,7 +1010,7 @@ document.getElementById('e-wasser').addEventListener('change', ev => {
   for (const l of ['wasser', 'wasser-name']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
 document.getElementById('e-str').addEventListener('change', ev => {
-  for (const l of ['str-case', 'str', 'mw-case', 'mw', 'mw-schild']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+  for (const l of ['str-case', 'str', 'mw-case', 'mw']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
 jetztUhr(); setInterval(jetztUhr, 15000);
 document.getElementById('zplus').onclick = () => map.zoomIn();
