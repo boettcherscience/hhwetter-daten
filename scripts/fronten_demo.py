@@ -1002,7 +1002,8 @@ def typ_wind(F, th, pts, schwelle=2.0, tiefs_okkl=None):
         if tiefs_okkl and any(F.km(p, (t["lon"], t["lat"])) < 650 for t in tiefs_okkl):
             typ.append("okkl")
         else:
-            typ.append("kalt" if vn > schwelle else "warm" if vn < -schwelle else "stat")
+            # keine quasistationären Fronten: immer für Kalt- oder Warmfront entscheiden
+            typ.append("kalt" if vn >= 0 else "warm")
     n = len(typ)
     gl = []
     for k in range(n):
