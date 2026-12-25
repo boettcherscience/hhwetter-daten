@@ -375,8 +375,15 @@ def kacheln_jetzt(zeit):
         lat = np.degrees(np.arctan(np.sinh(ys))); lon = box[0] + (np.arange(w) + 0.5) / w * (box[1] - box[0])
         hoehe = sonnenhoehe(zeit, lat, lon)
         tagant = float(np.clip((hoehe + 6) / 12, 0, 1).mean())
-        vis = bild(zeit, w, h, box, "vis06_hrfi", VIS_WMS) if tagant > 0.02 else None
-        fog = bild(zeit, w, h, box, "rgb_fog", VIS_WMS) if tagant < 0.98 else None
+        def opt(ebene, bed):
+            if not bed:
+                return None
+            try:
+                return bild(zeit, w, h, box, ebene, VIS_WMS)
+            except Exception as e:  # noqa: BLE001
+                print(f"sat[kacheln]: {ebene} fehlt ({str(e)[:80]})"); return None
+        vis = opt("vis06_hrfi", tagant > 0.02)
+        fog = opt("rgb_fog", tagant < 0.98)          # Nebel-RGB gibt es tagsüber nicht
         return b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant
     with ThreadPoolExecutor(2) as pool:
         for b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant in pool.map(holen_block, bloecke):
