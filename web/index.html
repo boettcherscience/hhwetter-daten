@@ -194,6 +194,33 @@ let GAZ0 = null, GAZWAHL = [];
 const GAZK = { l1: new Map(), l2: new Map() };
 const WX = { d2: null, eu: null };
 const merc = la => Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360));
+// „Jetzt“: Nebel aus dem Gesamtnebel-Bild (Modell + Satellit, sat/nebel_f<k>.png) auch in den Ortstexten
+let NJ = null;
+const KLAR_Z = ['wolkenlos', 'heiter', 'wolkig', 'bedeckt', 'klar'];
+async function nebelJetztLaden() {
+  NJ = null;
+  if (!SAT || !SAT.nebel || !meta || !meta.schritte.length) return;
+  try {
+    const k = Math.max(0, Math.min(SAT.zeiten.length - 1, Math.round((new Date(meta.schritte[0].zeit) - new Date(SAT.zeit)) / 900000)));
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = 'sat/nebel_f' + k + '.png?v=' + ver; await im.decode();
+    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+    const b = SAT.bounds;
+    NJ = { d: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, box: [b[0][0], b[0][1], b[1][0], b[2][1]] };
+  } catch (e) { NJ = null; }
+}
+function nebelJetzt(lat, lon) {
+  if (!NJ) return false;
+  const [lo0, la1, lo1, la0] = NJ.box;
+  if (lon < lo0 || lon > lo1 || lat < la0 || lat > la1) return false;
+  const x = Math.min(NJ.w - 1, Math.floor((lon - lo0) / (lo1 - lo0) * NJ.w));
+  const y = Math.min(NJ.h - 1, Math.floor((merc(la1) - merc(lat)) / (merc(la1) - merc(la0)) * NJ.h));
+  return NJ.d[(y * NJ.w + x) * 4 + 3] >= 70;
+}
+function nebelOrte() {
+  if (!NJ) return;
+  for (const o of orte) if (KLAR_Z.includes(o.zustand[0]) && nebelJetzt(o.lat, o.lon)) o.zustand[0] = 'Nebel';
+}
 function wxWert(lat, lon) {
   for (const k of ['d2', 'eu']) {
     const r = WX[k]; if (!r) continue;
@@ -203,7 +230,9 @@ function wxWert(lat, lon) {
     const y = Math.min(r.h - 1, Math.floor((merc(la1) - merc(lat)) / (merc(la1) - merc(la0)) * r.h));
     const o = (y * r.w + x) * 4;
     if (r.d[o + 3] < 128) continue;
-    return { t: r.d[o] / 2 - 50, z: (meta.zustaende || [])[r.d[o + 1]] || '' };
+    let z = (meta.zustaende || [])[r.d[o + 1]] || '';
+    if (idx === 0 && KLAR_Z.includes(z) && nebelJetzt(lat, lon)) z = 'Nebel';
+    return { t: r.d[o] / 2 - 50, z };
   }
   return null;
 }
@@ -995,6 +1024,7 @@ async function laden() {
     if (SATD2 && (!SAT || SATD2.zeit !== SAT.zeit)) SATD2 = null;
     if (SAT && (Date.now() - new Date(SAT.zeit)) / 60000 > 120) SAT = null;      // zu alt: nur Modell
   } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }
+  await nebelJetztLaden(); nebelOrte();
   const zt = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '–';
   document.getElementById('stand').innerHTML = 'Stand ' + zt(meta.radarzeit || meta.erstellt) + ' Uhr' +
     '<small>Radar ' + zt(meta.radarzeit) + ' · ICON-D2-RUC-Lauf ' + zt(meta.modelllauf) + ' Uhr' +

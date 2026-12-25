@@ -474,9 +474,10 @@ def main():
             r2 = rate[sl]
             tt = np.where((r2 >= B.STARK) & (tt > 0), np.maximum(tt - 1.0, 0.0), tt)
             cc = np.nan_to_num(G(cl)[sl], nan=0.0)
-            zc = np.where(cc < 10, 0, np.where(cc < 40, 1, np.where(cc < 80, 2, 3)))
-            zc = np.where(r2 >= B.STUFEN[0], 5 + typ[sl].astype(int), zc)
-            zc = np.where((fogf[sl] >= 0.4) & (r2 < B.STUFEN[0]), 4, zc)      # Nebel wie auf der Karte
+            bo2 = np.nan_to_num(G(vmax)[sl], nan=0.0) * 3.6 if vmax is not None else np.zeros(r2.shape)
+            # gleiche Textlogik wie die eigenen Orte (Stärke, Schneesturm, nachts klar, Nebel wie auf der Karte)
+            zc = B.zustand_index(typ[sl].astype(int), r2, cc, fogf[sl] >= 0.4, bo2,
+                                 B.sonnenhoehe_grad(GLAT[sl], GLON[sl], valid) < -1)
             wx = np.zeros(tt.shape + (4,), dtype=np.uint8)
             wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
             wx[..., 1] = zc.astype(np.uint8)
