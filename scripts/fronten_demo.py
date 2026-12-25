@@ -1236,7 +1236,8 @@ def live_fronten(t850, rh850, u850, v850, pmsl, rr, cl, kerne):
     lin = verfahren_runde5(F, kerne, nur=("v4",))["v4"]
     feats = []
     for a, p in lin:
-        if zugseite(F, p) < 0:
+        # Kaltfront zur warmen, Warmfront zur kalten Seite (theta_e der Frontzone); Okklusion/stationär nach dem Wind
+        if seite_bestimmen(F, F._H, a, p) < 0:
             p = p[::-1]
         feats.append({"type": "Feature", "properties": {"typ": a},
                       "geometry": {"type": "LineString", "coordinates": [[round(x, 3), round(y, 3)] for x, y in p]}})
