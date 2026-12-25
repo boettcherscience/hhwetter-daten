@@ -1177,7 +1177,7 @@ def geojson5(F, linien):
         for a, p in linien]}
 
 
-def verfahren_runde5(F, kerne):
+def verfahren_runde5(F, kerne, nur=None):
     F.tiefs = tiefs_mit_rand(F, kerne)
     tiefs = F.tiefs
     H = Hilfsfelder(F, F.theta(2.5))
@@ -1222,10 +1222,25 @@ def verfahren_runde5(F, kerne):
         lin = [(a, _zerlegen(F, chaikin(vereinfachen(p, 0.08), 2), 25.0)) for a, p in lin]
         return kreuzungsfrei(F, lin)
 
-    return {"v1": bauen(5.5, 72, 400),
-            "v2": bauen(4.5, 68, 300),
-            "v3": bauen(4.5, 68, 300, trog=0.5),
-            "v4": bauen(4.5, 68, 300, trog=0.7, okkl_nah=True)}
+    rezepte = {"v1": lambda: bauen(5.5, 72, 400),
+               "v2": lambda: bauen(4.5, 68, 300),
+               "v3": lambda: bauen(4.5, 68, 300, trog=0.5),
+               "v4": lambda: bauen(4.5, 68, 300, trog=0.7, okkl_nah=True)}
+    return {k: f() for k, f in rezepte.items() if nur is None or k in nur}
+
+
+def live_fronten(t850, rh850, u850, v850, pmsl, rr, cl, kerne):
+    """Fronten für die Wetterkarte (Verfahren V5.4). Jede Linie ist so ausgerichtet, dass ihre Zugrichtung links
+    der Linienrichtung liegt (dort zeichnet die Karte die Symbole)."""
+    F = Felder(t850, rh850, u850, v850, pmsl, rr, cl, kerne)
+    lin = verfahren_runde5(F, kerne, nur=("v4",))["v4"]
+    feats = []
+    for a, p in lin:
+        if zugseite(F, p) < 0:
+            p = p[::-1]
+        feats.append({"type": "Feature", "properties": {"typ": a},
+                      "geometry": {"type": "LineString", "coordinates": [[round(x, 3), round(y, 3)] for x, y in p]}})
+    return {"type": "FeatureCollection", "features": feats}
 
 
 # ----------------------------------------------------------------------------------------------

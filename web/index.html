@@ -485,14 +485,15 @@ function wasserAuswahl() {
 let DNAMEN = null;
 const kmAbst = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r; return 6371 * Math.hypot(x, y); };
 // Isobaren (ICON-EU, alle 5 hPa), standardmäßig aus
-// Wetterfronten (objektiv aus ICON-EU 850 hPa berechnet): Kaltfront blau mit Dreiecken, Warmfront rot mit
+// Wetterfronten (objektiv aus ICON-EU 850 hPa berechnet, Verfahren V5.4): Kaltfront blau mit Dreiecken, Warmfront rot mit
 // Halbkreisen, quasistationär beides; die Symbole zeigen in Zugrichtung (links der Linienrichtung)
 function okklSymbol() {
-  const c = document.createElement('canvas'); c.width = 112; c.height = 64;
+  // Dreieck und Halbkreis direkt nebeneinander (Okklusionssymbol wie in Analysekarten)
+  const c = document.createElement('canvas'); c.width = 72; c.height = 64;
   const x = c.getContext('2d'); x.fillStyle = '#8e3cc8';
-  x.beginPath(); x.moveTo(6, 32); x.lineTo(42, 32); x.lineTo(24, 8); x.closePath(); x.fill();
-  x.beginPath(); x.arc(80, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill();
-  return x.getImageData(0, 0, 112, 64);
+  x.beginPath(); x.moveTo(2, 32); x.lineTo(38, 32); x.lineTo(20, 8); x.closePath(); x.fill();
+  x.beginPath(); x.arc(54, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill();
+  return x.getImageData(0, 0, 72, 64);
 }
 function frontSymbol(art) {
   const n = 64, c = document.createElement('canvas'); c.width = c.height = n;
@@ -523,7 +524,7 @@ async function frontLaden(s) {
   sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 60);
   sym('front-warm', ['==', ['get', 'typ'], 'warm'], 'f-halb', 60);
   sym('front-stat-w', ['==', ['get', 'typ'], 'stat'], 'f-halb-unten', 60);
-  sym('front-okkl', ['==', ['get', 'typ'], 'okkl'], 'f-okkl', 80);
+  sym('front-okkl', ['==', ['get', 'typ'], 'okkl'], 'f-okkl', 70);
 }
 const FRONT_EBENEN = ['front-linie', 'front-stat', 'front-kalt', 'front-warm', 'front-stat-w', 'front-okkl'];
 async function isoLaden(s) {
