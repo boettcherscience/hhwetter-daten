@@ -63,7 +63,15 @@ def bild(zeit, w, h, box, ebene=None, wms=None):
             url = ((wms or WMS) + f"?service=WMS&version=1.3.0&request=GetMap&layers={ebene or EBENE}&styles=&crs=EPSG:3857"
                    f"&bbox={bx0:.1f},{by0:.1f},{bx1:.1f},{by1:.1f}&width={cw}&height={ch}&format=image/jpeg"
                    f"&time={zeit.strftime('%Y-%m-%dT%H:%M:%SZ')}")
-            a = np.asarray(Image.open(io.BytesIO(holen(url))).convert("RGB"), np.float32)
+            for versuch in range(4):                  # Server antwortet bei Last gelegentlich mit Fehlertext
+                daten = holen(url)
+                try:
+                    a = np.asarray(Image.open(io.BytesIO(daten)).convert("RGB"), np.float32)
+                    break
+                except Exception:  # noqa: BLE001
+                    if versuch == 3:
+                        raise RuntimeError("WMS-Antwort kein Bild: " + daten[:300].decode("utf-8", "replace"))
+                    import time as _t; _t.sleep(3 + 5 * versuch)
             out[j * ch:(j + 1) * ch, i * cw:(i + 1) * cw] = a
     return out
 
@@ -370,7 +378,7 @@ def kacheln_jetzt(zeit):
         vis = bild(zeit, w, h, box, "vis06_hrfi", VIS_WMS) if tagant > 0.02 else None
         fog = bild(zeit, w, h, box, "rgb_fog", VIS_WMS) if tagant < 0.98 else None
         return b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(2) as pool:
         for b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant in pool.map(holen_block, bloecke):
             bx, by = b
             global _VERSATZ
