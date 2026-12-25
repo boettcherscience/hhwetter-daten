@@ -335,7 +335,7 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
             print("sat: Cirrusfasern nicht möglich:", repr(e)); av = 0.5 * h
         av = av[..., None]; A3 = A[..., None]
         na = av + A3 * (1 - av)
-        rgb = np.where(na > 1e-6, (np.array((236, 241, 250), np.float32) * av + rgb * A3 * (1 - av)) / np.maximum(na, 1e-6), 0)
+        rgb = np.where(na > 1e-6, (np.array((236, 241, 250), np.float32) * av + rgb * A3 * (1 - av)) / np.maximum(na, 1e-6), rgb)
         A = na[..., 0]
     return np.dstack([rgb, A * 255 * gueltig]).clip(0, 255).astype(np.float32)
 
@@ -400,7 +400,16 @@ def bereich(zeit, box, breite, vor, name, loch=False):
     os.makedirs(ZIEL, exist_ok=True)
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
     rampe = np.clip(np.minimum.reduce([gx, gy, w - 1 - gx, h - 1 - gy]) / 40.0, 0, 1)
-    if loch:
+    try:
+        import build as _B
+        LO2, LA2 = np.meshgrid(lon, lat)
+        if vor:
+            rampe = _B.d2_rampe(LO2, LA2)           # gleiche Rampe wie Nebel/Europa-Gegenstück (60 km)
+    except Exception as e:  # noqa: BLE001
+        print("sat: Rechteck-Rampe nicht verfügbar:", repr(e)); _B = None
+    if loch and _B is not None:
+        aussen = 1.0 - _B.d2_rampe(LO2, LA2)
+    elif loch:
         # Im Mitteleuropa-Ausschnitt liegt das feine Bild darüber: dort das Europabild aussparen (weicher Rand)
         dl0, dl1, db0, db1 = D2_BOX
         px = (gx + 0.5) / w * (LON1 - LON0) + LON0
@@ -442,7 +451,7 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         L2 = 165 + 70 * np.power(np.clip(tk, 0, 1), 0.7)          # dünn = durchscheinend grau, dicht = deckend hell
         bild_w2 = np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8)
         if s64 is not None:
-            b64 = cv2.remap(s64, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            b64 = cv2.remap(s64, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             b64[..., 3] *= (gk > 0.5)
             if vor:
                 b64[..., 3] *= rampe

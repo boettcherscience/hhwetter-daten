@@ -15,7 +15,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #quellen{font-size:9px;line-height:1.25;color:#6b7782;max-width:205px;margin-top:3px}#quellen a{color:inherit}
 #ebenen{padding-bottom:5px;margin-bottom:5px;border-bottom:1px solid #dde3e8}
 #ebenen label{display:block;cursor:pointer;padding:1px 0}
-#legende{right:8px;top:calc(var(--oben) + 70px);max-height:calc(100% - var(--oben) - 90px);overflow:auto}
+#legende{right:8px;top:calc(var(--oben) + 70px);overflow:visible}
 .maplibregl-ctrl-attrib{display:none!important}
 #legende .z{display:flex;align-items:center;gap:3px;margin:2px 0;white-space:nowrap}
 #legende .n{width:92px}
@@ -66,7 +66,8 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #zstufen{flex-wrap:wrap;justify-content:center;row-gap:2px}#zstufen b{width:100%;text-align:center;margin:0 0 1px}
 #zstufen{flex-wrap:wrap;justify-content:center;row-gap:2px}
 #legende{top:var(--oben)}
-#legende{max-height:calc(100% - var(--oben) - 34px)}
+#legende{max-height:none;overflow:visible}
+#ebenen{display:grid;grid-template-columns:auto auto;column-gap:10px;row-gap:0}#ebenen label{white-space:nowrap}
 </style>
 </head>
 <body>

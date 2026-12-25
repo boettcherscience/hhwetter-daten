@@ -228,6 +228,17 @@ def hh_ausschnitt():
 
 
 HH_SL, HH_BOUNDS = hh_ausschnitt()
+
+
+def d2_rampe(lon, lat, km=60.0):
+    """Überblendgewicht zwischen Mitteleuropa- (D2-Rechteck) und Europabild: 0 am Rand des D2-Rechtecks und
+    außerhalb, 1 ab `km` nach innen (weich). Mitteleuropa-Ebenen x w, Europa-Ebenen x (1 - w): keine Kante,
+    keine doppelte Deckung."""
+    lon, lat = np.asarray(lon, float), np.asarray(lat, float)
+    dx = np.minimum(lon - LON0, LON1 - lon) * 111.32 * np.cos(np.radians(lat))
+    dy = np.minimum(lat - LAT0, LAT1 - lat) * 111.32
+    x = np.clip(np.minimum(dx, dy) / km, 0, 1)
+    return (x * x * (3 - 2 * x)).astype("float32")
 CLON_, CLAT_, _ = gitter(WIDTH // CLOUD_DIV)
 
 
@@ -707,6 +718,7 @@ def main():
     # Nahtloser Übergang zu ICON-EU: am D2-Rand gelten die EU-Werte, nach innen wird über
     # UEBERGANG_KM auf ICON-D2 übergeblendet (Werte mischen, nicht Bilder übereinanderlegen)
     UEBERGANG_KM = 60.0
+    D2R = d2_rampe(GLON, GLAT)                    # Rechteck-Rampe für den Nebel (EU-Nebel hat dort das Gegenstück)
     sstep = lambda x: x * x * (3 - 2 * x)  # noqa: E731
     w_ue = sstep(np.clip(_gf(np.clip(rand(inside) * px_km / UEBERGANG_KM, 0, 1), 8), 0, 1)) * inside
     w_uec = sstep(np.clip(_gf(np.clip(rand(cin) * px_km * CLOUD_DIV / UEBERGANG_KM, 0, 1), 4), 0, 1)) * cin
@@ -1081,7 +1093,7 @@ def main():
         edge = edge * edge * (3 - 2 * edge)                     # smoothstep
         rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
         rgba[..., 0], rgba[..., 1], rgba[..., 2] = 255, 214, 10
-        rgba[..., 3] = (edge * 175 * (inside if EU is not None else w_d2)).astype(np.uint8)
+        rgba[..., 3] = (edge * 175 * (D2R if EU is not None else w_d2)).astype(np.uint8)
         save_png(rgba, f"fog_{n}.png")
 
         # Sturmböen (Modell ICON-D2-RUC): Pfeile auf 0,15°-Raster
