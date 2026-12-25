@@ -48,7 +48,7 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-CACHE_VERSION = 3   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
+CACHE_VERSION = 4   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
@@ -1108,6 +1108,13 @@ def main():
         except Exception as e:  # noqa: BLE001
             log("Böenflächen fehlgeschlagen:", repr(e))
 
+        # Nebel für Ortstexte aus derselben Fläche wie die Karte (inkl. Satellitennebel), Ortsbereich ±5 km
+        try:
+            import cv2 as _cv2
+            _r = max(1, int(round(5.0 / (111.32 * float(abs(GLON[0, 1] - GLON[0, 0])) * 0.6))))
+            ff_ort = _cv2.dilate(ff.astype(np.float32), np.ones((2 * _r + 1, 2 * _r + 1), np.uint8))
+        except Exception:  # noqa: BLE001
+            ff_ort = ff
         for o in orte:
             if o["_aussen"]:
                 e = eu_orte.get(o["name"], {})
@@ -1122,7 +1129,7 @@ def main():
             if r_here >= STARK and t > 0:
                 t = max(t - 1.0, 0.0)
             boe = float(vmax[k]) * 3.6 if vmax is not None and np.isfinite(vmax[k]) else 0.0
-            z = ZUSTAENDE[int(zustand_index(int(typ[j, i]), r_here, float(np.nan_to_num(clct[k])), float(fogf[k]) >= 0.5,
+            z = ZUSTAENDE[int(zustand_index(int(typ[j, i]), r_here, float(np.nan_to_num(clct[k])), float(ff_ort[j, i]) >= 0.37,
                                             boe, sonnenhoehe_grad(o["lat"], o["lon"], valid) < -1))]
             o["temp"].append(round(t, 1))
             o["zustand"].append(z)
@@ -1139,7 +1146,7 @@ def main():
             tt = np.where((rr4 >= STARK) & (tt > 0), np.maximum(tt - 1.0, 0.0), tt)
             cc = np.nan_to_num(clct[k4], nan=0.0)
             bo4 = np.nan_to_num(vmax[k4], nan=0.0) * 3.6 if vmax is not None else np.zeros(k4.shape)
-            zc = zustand_index(typ[sl].astype(int), rr4, cc, np.nan_to_num(fogf[k4], nan=0.0) >= 0.5, bo4,
+            zc = zustand_index(typ[sl].astype(int), rr4, cc, np.nan_to_num(ff[sl], nan=0.0) >= 0.37, bo4,
                                sonnenhoehe_grad(GLAT[sl], GLON[sl], valid) < -1)
             wx = np.zeros(k4.shape + (4,), dtype=np.uint8)
             wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)

@@ -401,7 +401,12 @@ def kacheln_jetzt(zeit):
             fz = FZ[np.ix_(gy % FZ.shape[0], gx % FZ.shape[1])]
             irb = np.interp(ys, mitten, zeilen)
             rgba = wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=True, fz_extern=fz, ir_bg=irb)
-            rgba = rgba[KRAND:-KRAND, KRAND:-KRAND].clip(0, 255).astype(np.uint8)
+            rgba = rgba[KRAND:-KRAND, KRAND:-KRAND].clip(0, 255)
+            # nur innerhalb des Europa-Datengebiets (wie Niederschlag/Modell), sonst ragt das Satbild darüber hinaus
+            lo_c, la_c = lon[KRAND:-KRAND], lat[KRAND:-KRAND]
+            drin = ((la_c >= LAT0) & (la_c <= LAT1))[:, None] & ((lo_c >= LON0) & (lo_c <= LON1))[None, :]
+            rgba[..., 3] *= drin
+            rgba = rgba.astype(np.uint8)
             for j in range(ey - by):
                 for i in range(ex - bx):
                     speichern(KZ, bx + i, by + j, np.ascontiguousarray(rgba[j * 256:(j + 1) * 256, i * 256:(i + 1) * 256]))
