@@ -708,8 +708,28 @@ function satZeigen(s) {
     map.setLayoutProperty('sat-kachel', 'visibility', kach ? 'visible' : 'none');
     map.setPaintProperty('sat-kachel', 'raster-opacity', Math.min(1, 2 * ws));
   }
+  // Folgebilder (+15 min … +3 h): ein einheitliches Bild für ganz Europa, aus demselben Gesamtbild wie die Kacheln
+  const F = KACH && KACH.folge;
+  let folgeAn = false;
+  if (F && ws > 0 && !kach) {
+    const min = (new Date(s.zeit) - new Date(SAT.zeit)) / 60000;
+    const k = Math.max(1, Math.min(F.n, Math.round(min / 15)));
+    const url = 'sat/k_f' + k + '.webp?v=' + encodeURIComponent(KACH.zeit), src = map.getSource('sat-folge');
+    if (src) src.updateImage({ url, coordinates: F.bounds });
+    else {
+      map.addSource('sat-folge', { type: 'image', url, coordinates: F.bounds });
+      map.addLayer({ id: 'sat-folge', type: 'raster', source: 'sat-folge',
+        paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('eu-fog') ? 'eu-fog' : 'b6');
+    }
+    const im = new Image(); im.src = 'sat/k_f' + Math.min(F.n, k + 1) + '.webp?v=' + encodeURIComponent(KACH.zeit);
+    folgeAn = true;
+  }
+  if (map.getLayer('sat-folge')) {
+    map.setLayoutProperty('sat-folge', 'visibility', folgeAn ? 'visible' : 'none');
+    map.setPaintProperty('sat-folge', 'raster-opacity', Math.min(1, 2 * ws));
+  }
   for (const [id, vor, M] of [['sat', '', SAT], ['sat-d2', 'd2_', SATD2]]) {
-    if (kach) { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); continue; }
+    if (kach || folgeAn) { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); continue; }
     if (M && ws > 0) {
       const min = (new Date(s.zeit) - new Date(M.zeit)) / 60000;
       const k = Math.max(0, Math.min(M.zeiten.length - 1, Math.round(min / 15)));

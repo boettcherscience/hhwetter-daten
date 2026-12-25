@@ -174,6 +174,7 @@ STRECKUNG = {}                                                # gemeinsame Helli
 
 
 _VERSATZ = (0, 0)
+_EU_FLUSS = None
 
 
 def nacht_75(ir, fog, km_px):
@@ -422,7 +423,36 @@ def kacheln_jetzt(zeit):
             for i in range(tx):
                 speichern(z, X0 + i, Y0 + j, np.ascontiguousarray(voll[j * 256:(j + 1) * 256, i * 256:(i + 1) * 256]))
         bild_z = cv2.resize(bild_z, (max(1, W_ // 2), max(1, H_ // 2)), interpolation=cv2.INTER_AREA); z -= 1
-    json.dump({"zeit": zeit.isoformat(), "minzoom": 3, "maxzoom": KZ,
+    # Folgebilder +15 min … +3 h aus demselben einheitlichen Gesamtbild (Stufe 6), mit der Zugbahn verschoben
+    folge = None
+    try:
+        if _EU_FLUSS is not None:
+            fl, (EL0, EL1, EB0, EB1), ew, eh = _EU_FLUSS
+            H6, W6 = z6.shape[:2]
+            gl0, gl1 = _klon(x0, KZ), _klon(x1 + 1, KZ)
+            gm1, gm0 = merc(_klat(y0, KZ)), merc(_klat(y1 + 1, KZ))
+            gx6, gy6 = np.meshgrid(np.arange(W6, dtype=np.float32), np.arange(H6, dtype=np.float32))
+            lon6 = gl0 + (gx6 + 0.5) / W6 * (gl1 - gl0)
+            m6 = gm1 - (gy6 + 0.5) / H6 * (gm1 - gm0)
+            ex = ((lon6 - EL0) / (EL1 - EL0) * ew).astype(np.float32)
+            ey = ((merc(EB1) - m6) / (merc(EB1) - merc(EB0)) * eh).astype(np.float32)
+            flx = cv2.remap(fl[..., 0], ex, ey, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            fly = cv2.remap(fl[..., 1], ex, ey, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            # Europa-Pixel -> Gesamtbild-Pixel
+            flx *= (W6 / (gl1 - gl0)) / (ew / (EL1 - EL0)); fly *= (H6 / (gm1 - gm0)) / (eh / (merc(EB1) - merc(EB0)))
+            basis = z6.astype(np.float32)
+            ziel_w = 2400
+            for k in range(1, SCHRITTE + 1):
+                sf = k * SCHRITT_MIN / 30.0
+                b = cv2.remap(basis, gx6 - flx * sf, gy6 - fly * sf, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                b = cv2.resize(b, (ziel_w, int(round(H6 * ziel_w / W6))), interpolation=cv2.INTER_AREA)
+                Image.fromarray(b.clip(0, 255).astype(np.uint8), "RGBA").save(os.path.join(ZIEL, f"k_f{k}.webp"), "WEBP",
+                                                                                quality=70, alpha_quality=70, method=4)
+            folge = {"n": SCHRITTE, "bounds": [[gl0, _klat(y0, KZ)], [gl1, _klat(y0, KZ)], [gl1, _klat(y1 + 1, KZ)], [gl0, _klat(y1 + 1, KZ)]]}
+            print(f"sat[kacheln]: {SCHRITTE} Folgebilder aus dem Gesamtbild geschrieben")
+    except Exception as e:  # noqa: BLE001
+        print("sat[kacheln]: Folgebilder fehlgeschlagen:", repr(e))
+    json.dump({"zeit": zeit.isoformat(), "minzoom": 3, "maxzoom": KZ, "folge": folge,
                "bounds": [_klon(x0, KZ), _klat(y1 + 1, KZ), _klon(x1 + 1, KZ), _klat(y0, KZ)]},
               open(os.path.join(ZIEL, "kacheln.json"), "w"))
     print(f"sat[kacheln]: {n_kach} Kacheln mit Wolken, Stufen 3–{KZ}, {nx}x{ny} Kacheln auf Stufe {KZ}")
@@ -579,6 +609,9 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         print(f"sat[{name}]: keine Zugbewegung (nur Standbild):", repr(e))
 
     os.makedirs(ZIEL, exist_ok=True)
+    if name == "eu":
+        global _EU_FLUSS
+        _EU_FLUSS = (fluss.astype(np.float32), (LON0, LON1, LAT0, LAT1), w, h)
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
     rampe = np.clip(np.minimum.reduce([gx, gy, w - 1 - gx, h - 1 - gy]) / 40.0, 0, 1)
     try:
