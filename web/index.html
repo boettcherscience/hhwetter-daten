@@ -215,7 +215,7 @@ function nebelJetzt(lat, lon) {
   if (lon < lo0 || lon > lo1 || lat < la0 || lat > la1) return false;
   const x = Math.min(NJ.w - 1, Math.floor((lon - lo0) / (lo1 - lo0) * NJ.w));
   const y = Math.min(NJ.h - 1, Math.floor((merc(la1) - merc(lat)) / (merc(la1) - merc(la0)) * NJ.h));
-  return NJ.d[(y * NJ.w + x) * 4 + 3] >= 70;
+  return NJ.d[(y * NJ.w + x) * 4 + 3] >= 45;
 }
 function nebelOrte() {
   if (!NJ) return;

@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 29 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 30 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -476,7 +476,7 @@ def main():
             cc = np.nan_to_num(G(cl)[sl], nan=0.0)
             bo2 = np.nan_to_num(G(vmax)[sl], nan=0.0) * 3.6 if vmax is not None else np.zeros(r2.shape)
             # gleiche Textlogik wie die eigenen Orte (Stärke, Schneesturm, nachts klar, Nebel wie auf der Karte)
-            zc = B.zustand_index(typ[sl].astype(int), r2, cc, fogf[sl] >= 0.4, bo2,
+            zc = B.zustand_index(typ[sl].astype(int), r2, cc, fogf[sl] >= 0.33, bo2,
                                  B.sonnenhoehe_grad(GLAT[sl], GLON[sl], valid) < -1)
             wx = np.zeros(tt.shape + (4,), dtype=np.uint8)
             wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
@@ -556,8 +556,9 @@ def main():
             if r_here >= B.STARK and t > 0:
                 t = max(t - 1.0, 0.0)
             gi, gj = o["ij"]
+            r_here = max(r_here, float(rate[gi, gj]))     # Niederschlag wie auf der Karte (geglättet)
             ti = int(typ[gi, gj])                     # Niederschlagsart wie auf der Karte (Temperatur, Schneeanteil, Wettercode)
-            nebel_hier = wk in (45, 48) or float(fogf[gi, gj]) >= 0.4
+            nebel_hier = wk in (45, 48) or float(fogf[gi, gj]) >= 0.33
             boe = float(vmax[k]) * 3.6 if vmax is not None and np.isfinite(vmax[k]) else 0.0
             z = B.ZUSTAENDE[int(B.zustand_index(ti, r_here, float(np.nan_to_num(cl[k])), nebel_hier, boe,
                                                 B.sonnenhoehe_grad(float(lat[k]), float(lon[k]), valid) < -1))]
@@ -575,7 +576,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 29, "stunden": stunden,
+    json.dump({"lauf": run, "version": 30, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
