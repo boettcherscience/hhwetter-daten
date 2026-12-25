@@ -52,7 +52,7 @@ jobs:
           key: eu-${{ steps.eu.outputs.eu_run }}
 
       - name: Satellitenwolken Europa (EUMETSAT)
-        timeout-minutes: 9
+        timeout-minutes: 16
         continue-on-error: true
         run: python scripts/sat.py
 

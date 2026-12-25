@@ -172,7 +172,7 @@ const uhr = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-dig
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null, windStart = false;
 const EBENEN = ['clouds', 'fog', 'precip'];
-let SAT = null, SATD2 = null;                 // Satellitenwolken (sat/meta.json): Bild jetzt + mit der Zugbahn weitergeschoben
+let SAT = null, SATD2 = null, KACH = null;                 // Satellitenwolken (sat/meta.json): Bild jetzt + mit der Zugbahn weitergeschoben
 
 function legende(m) {
   const typen = ['rain', 'sleet', 'snow', 'freezing', 'hail'];
@@ -688,7 +688,28 @@ function satZeigen(s) {
   // Europa (ca. 2 km) und darüber Mitteleuropa fein (ca. 0,7 km)
   // "Wolken 2": echte Satellitenhelligkeit (Dateien w2_f<k>.png) statt Bedeckung in Grau
   const w2 = document.getElementById('w-var').value === 'w2' ? 'w2_' : '';
+  // „Jetzt“: ganz Europa in hoher Auflösung als Kartenkacheln (Zoom 3–7, darüber vergrößert)
+  const kNull = SAT && Math.round((new Date(s.zeit) - new Date(SAT.zeit)) / 60000 / 15) <= 0;
+  const kach = !!(KACH && ws > 0 && kNull);
+  if (kach) {
+    const tiles = [location.href.replace(/[^/]*$/, '') + 'sat/kacheln/{z}/{x}/{y}.webp?v=' + encodeURIComponent(KACH.zeit)];
+    const src = map.getSource('sat-kachel');
+    if (!src || src._kz !== KACH.zeit) {
+      if (map.getLayer('sat-kachel')) map.removeLayer('sat-kachel');
+      if (src) map.removeSource('sat-kachel');
+      map.addSource('sat-kachel', { type: 'raster', tiles, tileSize: 256, minzoom: KACH.minzoom, maxzoom: KACH.maxzoom,
+        bounds: KACH.bounds });
+      map.getSource('sat-kachel')._kz = KACH.zeit;
+      map.addLayer({ id: 'sat-kachel', type: 'raster', source: 'sat-kachel',
+        paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('eu-fog') ? 'eu-fog' : 'b6');
+    }
+  }
+  if (map.getLayer('sat-kachel')) {
+    map.setLayoutProperty('sat-kachel', 'visibility', kach ? 'visible' : 'none');
+    map.setPaintProperty('sat-kachel', 'raster-opacity', Math.min(1, 2 * ws));
+  }
   for (const [id, vor, M] of [['sat', '', SAT], ['sat-d2', 'd2_', SATD2]]) {
+    if (kach) { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); continue; }
     if (M && ws > 0) {
       const min = (new Date(s.zeit) - new Date(M.zeit)) / 60000;
       const k = Math.max(0, Math.min(M.zeiten.length - 1, Math.round(min / 15)));
@@ -949,6 +970,8 @@ async function laden() {
     orte = await (await fetch('orte.json?v=' + ver, { cache: 'no-store' })).json();
     try { SAT = await (await fetch('sat/meta.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { SAT = null; }
     try { SATD2 = await (await fetch('sat/d2_meta.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { SATD2 = null; }
+    try { KACH = await (await fetch('sat/kacheln.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { KACH = null; }
+    if (KACH && (!SAT || KACH.zeit !== SAT.zeit)) KACH = null;
     if (SATD2 && (!SAT || SATD2.zeit !== SAT.zeit)) SATD2 = null;
     if (SAT && (Date.now() - new Date(SAT.zeit)) / 60000 > 120) SAT = null;      // zu alt: nur Modell
   } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }

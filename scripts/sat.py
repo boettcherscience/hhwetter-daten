@@ -162,6 +162,9 @@ def modellnebel(t, w, h):
 STRECKUNG = {}                                                # gemeinsame Helligkeitsstreckung für alle Bereiche
 
 
+_VERSATZ = (0, 0)
+
+
 def nacht_75(ir, fog, km_px):
     """Nachtwolken wie Testbild 7.5: Maximum aus Nebel-RGB-Signal (Empfindlichkeit wie 2.2) und Infrarot 10,5 µm
     (Wolke ab 1 Graustufe unter, voll ab 31 über dem örtlichen Klarhimmel), plus Infrarot-Feinstruktur."""
@@ -171,10 +174,13 @@ def nacht_75(ir, fog, km_px):
     k = max(8, int(round(60 / km_px)))
     h, w = v.shape
     ref = np.zeros_like(v)
-    for y0 in range(0, h, k):
-        for x0 in range(0, w, k):
-            blk = v[y0:y0 + k:2, x0:x0 + k:2]
-            ref[y0:y0 + k, x0:x0 + k] = np.percentile(blk, 12)
+    oy, ox = (-_VERSATZ[0]) % k, (-_VERSATZ[1]) % k             # Zellraster am Gesamtbild ausrichten (Kacheln)
+    for y0 in range(oy - k if oy else 0, h, k):
+        for x0 in range(ox - k if ox else 0, w, k):
+            ya, xa = max(0, y0), max(0, x0)
+            blk = v[ya:y0 + k:2, xa:x0 + k:2]
+            if blk.size:
+                ref[ya:y0 + k, xa:x0 + k] = np.percentile(blk, 12)
     sg = 45 * 60 / 90 / km_px                                   # wie im Testbild (2 x 45 px bei 0,67 km/px)
     ref = cv2.GaussianBlur(ref, (0, 0), sg)
     t_ir = np.clip((v - ref + 1) / 32, 0, 1)
@@ -254,12 +260,160 @@ def main():
             os.remove(os.path.join(ZIEL, "d2_meta.json"))
         except OSError:
             pass
+    try:
+        kacheln_jetzt(zeit)
+    except Exception as e:  # noqa: BLE001
+        print("sat[kacheln]: fehlgeschlagen:", repr(e))
+        try:
+            os.remove(os.path.join(ZIEL, "kacheln.json"))
+        except OSError:
+            pass
+
+
+# ------------------------------------------------------------------------------------------------
+# „Jetzt“-Satellitenbild für ganz Europa in hoher Auflösung als Kartenkacheln (Web-Mercator, Zoom 3–7)
+# ------------------------------------------------------------------------------------------------
+KZ = 7                       # feinste Kachelstufe: ca. 0,8 km je Pixel bei 50° N
+KBLOCK = 8                   # Kacheln je Block-Seite (2048 px)
+KRAND = 48                   # Überlappung je Seite in Pixeln (Filter brauchen Nachbarn)
+
+
+def _kx(lon, z):
+    return (lon + 180) / 360 * 2 ** z
+
+
+def _ky(lat, z):
+    return (1 - merc(lat) / math.pi) / 2 * 2 ** z
+
+
+def _klon(x, z):
+    return x / 2 ** z * 360 - 180
+
+
+def _klat(y, z):
+    return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / 2 ** z))))
+
+
+def _fasern_periodisch(sk, winkel, n=1024):
+    """Periodische Faserstruktur (nahtlos kachelbar): gleiche Struktur an jedem Ort, unabhängig vom Block."""
+    import cv2
+    rng = np.random.default_rng(99)
+    wn = rng.standard_normal((n, n)).astype(np.float32)
+    stufe = int(round((winkel % 180) / 22.5)) % 8
+    out = []
+    rd = int(70 * sk + 20)                      # periodisch fortsetzen, filtern, wieder ausschneiden
+    wp = np.pad(wn, rd, mode="wrap")
+    for sig, laenge in ((0.8, 37), (4.0, 57)):
+        g = cv2.GaussianBlur(wp, (0, 0), max(0.5, sig * sk))
+        L = max(5, int(laenge * sk) | 1)
+        k = np.zeros((L, L), np.float32); k[L // 2, :] = 1.0
+        M = cv2.getRotationMatrix2D((L / 2 - 0.5, L / 2 - 0.5), stufe * 22.5, 1.0)
+        k = cv2.warpAffine(k, M, (L, L)); k /= max(float(k.sum()), 1e-6)
+        f = cv2.filter2D(g, -1, k)[rd:rd + n, rd:rd + n]
+        out.append(f / max(float(f.std()), 1e-6))
+    return np.clip(0.55 + 0.35 * (0.6 * out[0] + 0.4 * out[1]), 0, 1).astype(np.float32)
+
+
+def kacheln_jetzt(zeit):
+    import cv2
+    from concurrent.futures import ThreadPoolExecutor
+    LON0, LON1, LAT0, LAT1 = BEREICHE["eu"][0]
+    x0, x1 = int(math.floor(_kx(LON0, KZ))), int(math.floor(_kx(LON1, KZ) - 1e-9))
+    y0, y1 = int(math.floor(_ky(LAT1, KZ))), int(math.floor(_ky(LAT0, KZ) - 1e-9))
+    nx, ny = x1 - x0 + 1, y1 - y0 + 1
+    km_px = 40075.0 / 2 ** KZ / 256 * math.cos(math.radians(50))
+    sk = 0.77 / km_px
+    # einheitlicher IR-Bezug je Breite aus einem groben Gesamtbild
+    gw = 1024
+    gh = int(round(gw * (merc(LAT1) - merc(LAT0)) / math.radians(LON1 - LON0)))
+    irg = bild(zeit, gw, gh, (LON0, LON1, LAT0, LAT1), "ir105_hrfi", VIS_WMS).mean(-1)
+    gys = merc(LAT1) - (np.arange(gh) + 0.5) / gh * (merc(LAT1) - merc(LAT0))
+    band = max(8, int(gh * 300 / 4600))
+    zeilen, mitten = [], []
+    for r0 in range(0, gh, band):
+        t = irg[r0:r0 + band]; t = t[t > 3]
+        if t.size > 50:
+            zeilen.append(float(np.percentile(t, 4))); mitten.append(float(gys[min(gh - 1, r0 + band // 2)]))
+    zeilen, mitten = np.array(zeilen)[::-1], np.array(mitten)[::-1]
+    winkel = _FASER if _FASER is not None else 40
+    FZ = _fasern_periodisch(sk, winkel)
+    ziel = os.path.join(ZIEL, "kacheln")
+    import shutil
+    shutil.rmtree(ziel, ignore_errors=True)
+    # Zoom 6 als Gesamtbild für die gröberen Stufen
+    z6 = np.zeros((ny * 128, nx * 128, 4), np.uint8)
+    leer = None
+    n_kach = 0
+    def speichern(z, x, y, kachel):
+        nonlocal leer, n_kach
+        d = os.path.join(ziel, str(z), str(x)); os.makedirs(d, exist_ok=True)
+        pfad = os.path.join(d, f"{y}.webp")
+        if kachel[..., 3].max() < 4:
+            if leer is None:
+                b = io.BytesIO(); Image.fromarray(np.zeros((256, 256, 4), np.uint8), "RGBA").save(b, "WEBP", quality=50); leer = b.getvalue()
+            open(pfad, "wb").write(leer); return
+        Image.fromarray(kachel, "RGBA").save(pfad, "WEBP", quality=72, method=4)
+        n_kach += 1
+    bloecke = [(bx, by) for by in range(y0, y1 + 1, KBLOCK) for bx in range(x0, x1 + 1, KBLOCK)]
+    def holen_block(b):
+        bx, by = b
+        ex, ey = min(bx + KBLOCK, x1 + 1), min(by + KBLOCK, y1 + 1)
+        r = KRAND / 256
+        box = (_klon(bx - r, KZ), _klon(ex + r, KZ), _klat(ey + r, KZ), _klat(by - r, KZ))
+        w, h = (ex - bx) * 256 + 2 * KRAND, (ey - by) * 256 + 2 * KRAND
+        geo = bild(zeit, w, h, box)
+        ir = bild(zeit, w, h, box, "ir105_hrfi", VIS_WMS)
+        ys = merc(box[3]) - (np.arange(h) + 0.5) / h * (merc(box[3]) - merc(box[2]))
+        lat = np.degrees(np.arctan(np.sinh(ys))); lon = box[0] + (np.arange(w) + 0.5) / w * (box[1] - box[0])
+        hoehe = sonnenhoehe(zeit, lat, lon)
+        tagant = float(np.clip((hoehe + 6) / 12, 0, 1).mean())
+        vis = bild(zeit, w, h, box, "vis06_hrfi", VIS_WMS) if tagant > 0.02 else None
+        fog = bild(zeit, w, h, box, "rgb_fog", VIS_WMS) if tagant < 0.98 else None
+        return b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant
+    with ThreadPoolExecutor(4) as pool:
+        for b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant in pool.map(holen_block, bloecke):
+            bx, by = b
+            global _VERSATZ
+            _VERSATZ = ((by - y0) * 256 - KRAND, (bx - x0) * 256 - KRAND)
+            t0_ = textur(geo, vis, fog, zeit, lat, lon, ir=ir if tagant < 0.98 else None, km_px=km_px).astype(np.float32)
+            tg_ = np.clip((sonnenhoehe(zeit, lat, lon) - 3) / 7, 0, 1).astype(np.float32)
+            ok = (geo.mean(-1) > 5).astype(np.float32)
+            gx = (bx - x0) * 256 - KRAND + np.arange(w); gy = (by - y0) * 256 - KRAND + np.arange(h)
+            fz = FZ[np.ix_(gy % FZ.shape[0], gx % FZ.shape[1])]
+            irb = np.interp(ys, mitten, zeilen)
+            rgba = wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=True, fz_extern=fz, ir_bg=irb)
+            rgba = rgba[KRAND:-KRAND, KRAND:-KRAND].clip(0, 255).astype(np.uint8)
+            for j in range(ey - by):
+                for i in range(ex - bx):
+                    speichern(KZ, bx + i, by + j, np.ascontiguousarray(rgba[j * 256:(j + 1) * 256, i * 256:(i + 1) * 256]))
+            klein = cv2.resize(rgba, (rgba.shape[1] // 2, rgba.shape[0] // 2), interpolation=cv2.INTER_AREA)
+            oy, ox = (by - y0) * 128, (bx - x0) * 128
+            z6[oy:oy + klein.shape[0], ox:ox + klein.shape[1]] = klein
+            print(f"sat[kacheln]: Block {bx},{by} fertig", flush=True)
+        _VERSATZ = (0, 0)
+    # gröbere Stufen 6 … 3: Kachelraster der Stufe z beginnt bei x0 >> (KZ - z)
+    bild_z, z = z6, KZ - 1
+    while z >= 3:
+        f = 2 ** (KZ - z)
+        ox_px, oy_px = (x0 % f) * 256 // f, (y0 % f) * 256 // f     # Versatz des Gesamtbildes im Raster der Stufe z
+        X0, Y0 = x0 // f, y0 // f
+        H_, W_ = bild_z.shape[:2]
+        tx = (ox_px + W_ + 255) // 256; ty = (oy_px + H_ + 255) // 256
+        voll = np.zeros((ty * 256, tx * 256, 4), np.uint8); voll[oy_px:oy_px + H_, ox_px:ox_px + W_] = bild_z
+        for j in range(ty):
+            for i in range(tx):
+                speichern(z, X0 + i, Y0 + j, np.ascontiguousarray(voll[j * 256:(j + 1) * 256, i * 256:(i + 1) * 256]))
+        bild_z = cv2.resize(bild_z, (max(1, W_ // 2), max(1, H_ // 2)), interpolation=cv2.INTER_AREA); z -= 1
+    json.dump({"zeit": zeit.isoformat(), "minzoom": 3, "maxzoom": KZ,
+               "bounds": [_klon(x0, KZ), _klat(y1 + 1, KZ), _klon(x1 + 1, KZ), _klat(y0, KZ)]},
+              open(os.path.join(ZIEL, "kacheln.json"), "w"))
+    print(f"sat[kacheln]: {n_kach} Kacheln mit Wolken, Stufen 3–{KZ}, {nx}x{ny} Kacheln auf Stufe {KZ}")
 
 
 _FASER = None
 
 
-def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
+def wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=False, fz_extern=None, ir_bg=None):
     """Satellitenwolken in der Optik des Testbildes S6.4 (RGBA float, 0..255):
     - nachts: GeoColour-Helligkeit über dem dunklen Grund (Stadtlichter entfernt), tags: Wolkenhelligkeit t0_,
     - kantenerhaltend entrauscht, Schwelle 0,5 x Bildrauschen, Tonwertkompression (starke Signale behalten Struktur),
@@ -268,19 +422,21 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
     import cv2
     sk = 0.77 / max(km_px, 0.1)                       # Testbilder: ca. 0,77 km je Pixel
     px = lambda v: max(0.6, v * sk)                   # noqa: E731
+    ip = (lambda v: max(3, int(round(v * sk)) | 1)) if km_filter else (lambda v: v)   # Fenstergrößen in km  # noqa: E731
     R, Bc = geo[..., 0], geo[..., 2]
     L = geo.mean(-1).astype(np.float32)
-    m15 = cv2.medianBlur(np.clip(L, 0, 255).astype(np.uint8), 15).astype(np.float32)
+    m15 = cv2.medianBlur(np.clip(L, 0, 255).astype(np.uint8), ip(15)).astype(np.float32)
     licht = (((R - Bc) > 12) & (L > 30)) | ((L - m15) > 22) & ((R - Bc) > 0)
-    licht = cv2.dilate(licht.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    licht = cv2.dilate(licht.astype(np.uint8), np.ones((ip(7), ip(7)), np.uint8)) > 0
     Lc = L.copy()
     for k in (9, 21, 41):
-        med = cv2.medianBlur(np.clip(np.where(licht, m15, Lc), 0, 255).astype(np.uint8), k).astype(np.float32)
+        med = cv2.medianBlur(np.clip(np.where(licht, m15, Lc), 0, 255).astype(np.uint8), ip(k)).astype(np.float32)
         Lc = np.where(licht, med, Lc)
     gueltig = ok > 0.5
     # feste Bezugswerte für alle Ausschnitte (Europa und Mitteleuropa gleich, keine Kante an der Grenze)
     bg = 18.0
-    den = cv2.bilateralFilter(Lc, 5, 6, 3)
+    bd = ip(5)
+    den = cv2.bilateralFilter(Lc, bd, 6, 3 * (sk if km_filter else 1))
     s_n = np.clip(den - bg, 0, None)
     hpn = Lc - cv2.GaussianBlur(Lc, (0, 0), 2)
     sig = 3.6
@@ -304,17 +460,22 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
         I = ir.mean(-1).astype(np.float32)
         # klarer Grund im IR schwankt mit der Breite: unteres Perzentil je Breitenstreifen (~300 km) als Bezug
         n = max(16, int(300 / km_px))
-        zeilen = []
-        for r0 in range(0, I.shape[0], n):
-            teil = I[r0:r0 + n][gueltig[r0:r0 + n]]
-            zeilen.append(float(np.percentile(teil, 4)) if teil.size > 100 else np.nan)
-        zeilen = np.array(zeilen); zeilen = np.where(np.isfinite(zeilen), zeilen, np.nanmedian(zeilen))
-        mitte = np.arange(len(zeilen)) * n + n / 2
-        bgi = np.interp(np.arange(I.shape[0]), mitte, zeilen).astype(np.float32)[:, None]
-        sir = np.clip(cv2.bilateralFilter(I, 5, 6, 3) - bgi, 0, None)
+        zeilen = [] if ir_bg is None else None
+        if ir_bg is None:
+            for r0 in range(0, I.shape[0], n):
+                teil = I[r0:r0 + n][gueltig[r0:r0 + n]]
+                zeilen.append(float(np.percentile(teil, 4)) if teil.size > 100 else np.nan)
+            zeilen = np.array(zeilen); zeilen = np.where(np.isfinite(zeilen), zeilen, np.nanmedian(zeilen))
+            mitte = np.arange(len(zeilen)) * n + n / 2
+            bgi = np.interp(np.arange(I.shape[0]), mitte, zeilen).astype(np.float32)[:, None]
+        else:
+            bgi = np.asarray(ir_bg, np.float32).reshape(-1, 1)          # Bezug von außen (ganz Europa einheitlich)
+        sir = np.clip(cv2.bilateralFilter(I, bd, 6, 3) - bgi, 0, None)
         h = cv2.GaussianBlur(np.clip((sir - 10) / 60, 0, 1) ** 1.1, (0, 0), px(1.2))
         h = h * (1 - 0.6 * np.clip((sg - 40) / 60, 0, 1)) * gueltig
         try:
+            if fz_extern is not None:
+                raise StopIteration
             import build as B
             # Faserrichtung: Ausrichtung der IR-Streifen (Strukturtensor auf 1/4 Auflösung)
             hpI = I - cv2.GaussianBlur(I, (0, 0), px(8))
@@ -331,6 +492,8 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
             _FASER = best                     # gleiche Faserrichtung für alle Ausschnitte
             fz = B._wo_fasern(I.shape, sk, best)
             av = np.clip(0.55 * 0.6 * h + 0.55 * h * fz, 0, 0.8)
+        except StopIteration:
+            av = np.clip(0.55 * 0.6 * h + 0.55 * h * fz_extern, 0, 0.8)
         except Exception as e:  # noqa: BLE001
             print("sat: Cirrusfasern nicht möglich:", repr(e)); av = 0.5 * h
         av = av[..., None]; A3 = A[..., None]
