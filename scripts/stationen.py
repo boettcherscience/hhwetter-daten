@@ -353,26 +353,66 @@ def echos(st, akt):
         arten[ziel][y_0:y_1, x_0:x_1] = np.where(hoeher, ART.get(a["art"] or "", 0), arten[ziel][y_0:y_1, x_0:x_1])
         n_echo += 1
     os.makedirs(ZIEL, exist_ok=True)
-    aus = {"zeit": s0["zeit"], "meldungen": n_meld, "ergaenzt": n_echo}
+    aus = {"zeit": s0["zeit"], "meldungen": n_meld, "ergaenzt": n_echo, "schritte": []}
     for name, R in (("d2", d2), ("eu", eu)):
         if R is None:
             continue
-        F = felder[name]
+        bild_schreiben(name, R, felder[name], arten[name], d2, f"echo_{name}.png")
+        aus[name] = {"bounds": R.b}
+    # Folgeschritte: mit der Zugbahn (Satellit, Europa) verschieben und bis +2 h ins Modell ausblenden
+    fl = os.path.join(HERE, "..", "satfluss.npz")
+    if n_echo and os.path.exists(fl):
+        try:
+            import cv2
+            Z = np.load(fl)
+            flr, (EL0, EL1, EB0, EB1), (ew, eh) = Z["fl"], Z["box"], Z["wh"]
+            fh, fw = flr.shape[:2]
+            t0 = dt.datetime.fromisoformat(s0["zeit"])
+            for s in meta["schritte"][1:]:
+                mn = (dt.datetime.fromisoformat(s["zeit"]) - t0).total_seconds() / 60
+                if mn <= 0 or mn >= 115:
+                    continue
+                w_ = max(0.0, 1 - mn / 120)
+                for name, R in (("d2", d2), ("eu", eu)):
+                    if R is None:
+                        continue
+                    yy = merc(R.la1) - (np.arange(R.h, dtype=np.float64) + 0.5) / R.h * (merc(R.la1) - merc(R.la0))
+                    lo_ = R.lo0 + (np.arange(R.w) + 0.5) / R.w * (R.lo1 - R.lo0)
+                    ex = ((lo_ - EL0) / (EL1 - EL0) * fw).astype(np.float32)
+                    ey = ((merc(EB1) - yy) / (merc(EB1) - merc(EB0)) * fh).astype(np.float32)
+                    mx, my = np.meshgrid(ex, ey)
+                    fx = cv2.remap(np.ascontiguousarray(flr[..., 0]), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                    fy = cv2.remap(np.ascontiguousarray(flr[..., 1]), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                    # Europa-Satellitenpixel -> Pixel dieses Bildes
+                    fx *= (R.w / (R.lo1 - R.lo0)) / (ew / (EL1 - EL0))
+                    fy *= (R.h / (merc(R.la1) - merc(R.la0))) / (eh / (merc(EB1) - merc(EB0)))
+                    gx, gy = np.meshgrid(np.arange(R.w, dtype=np.float32), np.arange(R.h, dtype=np.float32))
+                    k = mn / 30.0
+                    F = cv2.remap(felder[name], gx - fx * k, gy - fy * k, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                    Ar = cv2.remap(arten[name], gx - fx * k, gy - fy * k, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                    bild_schreiben(name, R, F * w_, Ar, d2, f"echo_{name}_{s['n']}.png", alpha=215 * math.sqrt(w_))
+                aus["schritte"].append(s["n"])
+        except Exception as e:  # noqa: BLE001
+            log("Echos: Folgeschritte fehlgeschlagen:", repr(e))
+    json.dump(aus, open(os.path.join(ZIEL, "echo.json"), "w"))
+    log(f"Echos: {n_meld} Stationen melden Niederschlag, {n_echo} ohne Niederschlag auf der Karte -> ergänzt, "
+        f"{len(aus['schritte'])} Folgeschritte")
+
+
+def bild_schreiben(name, R, F, arten, d2, datei, alpha=215):
+    if True:
         stufe = np.digitize(F, [0.25, 1.0, 3.0, 8.0])          # 0 = nichts, 1..4 = schwach … stark
         grau = np.array([0, 120, 92, 64, 38], np.uint8)[stufe]
         # Blau = Grau + Art (0 unbekannt, 1 Regen, 2 Schneeregen, 3 Schnee, 4 gefrierend, 5 Hagel): unsichtbar, für Ortstexte
-        rgba = np.dstack([grau, grau, (grau + np.where(stufe > 0, arten[name], 0)).astype(np.uint8),
-                          np.where(stufe > 0, 215, 0).astype(np.uint8)])
+        rgba = np.dstack([grau, grau, (grau + np.where(stufe > 0, arten, 0)).astype(np.uint8),
+                          np.where(stufe > 0, int(alpha), 0).astype(np.uint8)])
         if name == "eu":                                       # im D2-Gebiet liegt das feinere D2-Echobild
             yy = (merc(R.la1) - (np.arange(R.h) + 0.5) / R.h * (merc(R.la1) - merc(R.la0)))
             la_ = np.degrees(np.arctan(np.sinh(yy)))
             lo_ = R.lo0 + (np.arange(R.w) + 0.5) / R.w * (R.lo1 - R.lo0)
             innen = ((la_ >= d2.la0) & (la_ <= d2.la1))[:, None] & ((lo_ >= d2.lo0) & (lo_ <= d2.lo1))[None, :]
             rgba[innen, 3] = 0
-        Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, f"echo_{name}.png"))
-        aus[name] = {"bounds": R.b}
-    json.dump(aus, open(os.path.join(ZIEL, "echo.json"), "w"))
-    log(f"Echos: {n_meld} Stationen melden Niederschlag, {n_echo} ohne Niederschlag auf der Karte -> ergänzt")
+        Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, datei))
 
 
 def main():

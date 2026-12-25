@@ -869,11 +869,14 @@ async function echoLaden() {
   try { ECHO = await (await fetch('stationen/echo.json?v=' + Date.now())).json(); } catch (e) { ECHO = null; }
 }
 function echoZeigen(i) {
-  const an = i === 0 && ECHO && document.getElementById('e-precip').checked;
+  // Jetzt: Echo aus den Meldungen; Folgeschritte bis +2 h: mit der Zugbahn verschoben und ins Modell ausgeblendet
+  const sn = meta.schritte[i] && meta.schritte[i].n;
+  const folge = i > 0 && ECHO && (ECHO.schritte || []).includes(sn);
+  const an = (i === 0 || folge) && ECHO && document.getElementById('e-precip').checked;
   for (const n of ['eu', 'd2']) {
     const id = 'echo-' + n, E = ECHO && ECHO[n];
     if (an && E) {
-      const url = 'stationen/echo_' + n + '.png?v=' + encodeURIComponent(ECHO.zeit || ver), src = map.getSource(id);
+      const url = 'stationen/echo_' + n + (i === 0 ? '' : '_' + sn) + '.png?v=' + encodeURIComponent(ECHO.zeit || ver), src = map.getSource(id);
       if (src) src.updateImage({ url, coordinates: E.bounds });
       else {
         map.addSource(id, { type: 'image', url, coordinates: E.bounds });

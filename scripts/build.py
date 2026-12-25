@@ -48,7 +48,7 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-CACHE_VERSION = 4   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
+CACHE_VERSION = 5   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
@@ -622,12 +622,13 @@ def wolken_echt(c, gewicht=None, up=1.0, kv=None, hc=None, wind_winkel=None, km_
     sh = np.zeros_like(bf)
     sh[d:-d, d:-d] = 170 * (bf[:-2 * d, :-2 * d] - bf[2 * d:, 2 * d:]) * min(1.0, 1.0 / d)
     a = np.power(np.clip((f - 0.08) / 0.55, 0, 1), 0.85) * 0.94
-    Lw = np.clip(165 + 70 * np.power(f, 0.7) + sh, 130, 245)
+    # WetterOnline-Grau wie das Satellitenbild (S7.1): neutrales Mittelgrau ~175, dicht bis ~200, wenig Relief
+    Lw = np.clip(140 + 60 * np.power(f, 0.85) + 0.4 * sh, 125, 228)
     # Schatten nach Südosten, nur auf dem freien Kartengrund
     fb = cv2.GaussianBlur(f, (0, 0), max(1.0, 8.2 * sk))
     o = max(1, int(round(9 * sk)))
     sch = np.zeros_like(fb); sch[o:, o:] = fb[:-o, :-o]
-    A = 0.30 * sch * (1 - a)
+    A = 0.10 * sch * (1 - a)
     R = np.zeros_like(f); G = np.zeros_like(f); B = np.zeros_like(f)
 
     def ueber(cr, cg, cb, ca):
@@ -639,13 +640,13 @@ def wolken_echt(c, gewicht=None, up=1.0, kv=None, hc=None, wind_winkel=None, km_
         B = np.where(m, (cb * ca + B * A * (1 - ca)) / np.maximum(na, 1e-6), B)
         A = na
 
-    ueber(Lw, Lw, np.minimum(255, Lw + 5), a)
+    ueber(Lw, Lw, Lw, a)
     if hc is not None:
         h = cv2.resize(np.clip(np.nan_to_num(np.asarray(hc, np.float32), nan=0.0), 0, 1), (shp[1], shp[0]),
                        interpolation=cv2.INTER_LINEAR)
         h = cv2.GaussianBlur(h, (0, 0), max(1.0, 5.8 * sk))
         fz = _wo_fasern(shp, sk, wind_winkel if wind_winkel is not None else 0.0)
-        ueber(240.0, 244.0, 252.0, np.clip(1.2 * h, 0, 1) * 0.65 * fz)
+        ueber(188.0, 190.0, 193.0, np.clip(1.2 * h, 0, 1) * 0.55 * fz)
     if gewicht is not None:
         gw = cv2.resize(np.asarray(gewicht, np.float32), (shp[1], shp[0]), interpolation=cv2.INTER_LINEAR)
         A = A * gw
