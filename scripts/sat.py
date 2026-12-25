@@ -256,6 +256,9 @@ def main():
             pass
 
 
+_FASER = None
+
+
 def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
     """Satellitenwolken in der Optik des Testbildes S6.4 (RGBA float, 0..255):
     - nachts: GeoColour-Helligkeit über dem dunklen Grund (Stadtlichter entfernt), tags: Wolkenhelligkeit t0_,
@@ -275,12 +278,12 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
         med = cv2.medianBlur(np.clip(np.where(licht, m15, Lc), 0, 255).astype(np.uint8), k).astype(np.float32)
         Lc = np.where(licht, med, Lc)
     gueltig = ok > 0.5
-    bg = float(np.percentile(Lc[gueltig], 4)) if gueltig.any() else 15.0
+    # feste Bezugswerte für alle Ausschnitte (Europa und Mitteleuropa gleich, keine Kante an der Grenze)
+    bg = 18.0
     den = cv2.bilateralFilter(Lc, 5, 6, 3)
     s_n = np.clip(den - bg, 0, None)
     hpn = Lc - cv2.GaussianBlur(Lc, (0, 0), 2)
-    frei = gueltig & (s_n < np.percentile(s_n[gueltig], 30)) if gueltig.any() else gueltig
-    sig = float(np.std(hpn[frei])) if frei.any() else 3.5
+    sig = 3.6
     s_t = np.clip(t0_, 0, 1) * 160.0                  # tagsüber: Wolkenhelligkeit aus dem Sichtkanal
     sg = (1 - tg_) * s_n + tg_ * s_t
     t0, t1 = 0.5 * sig, 55.0
@@ -321,9 +324,11 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
                 x = cv2.resize(x, None, fx=0.5, fy=0.5)
                 gx_ = cv2.Sobel(x, cv2.CV_32F, 1, 0); gy_ = cv2.Sobel(x, cv2.CV_32F, 0, 1)
                 return float(np.degrees(0.5 * np.arctan2(2 * (gx_ * gy_).mean(), (gx_ * gx_).mean() - (gy_ * gy_).mean())))
+            global _FASER
             o_ir = ori(cv2.resize(hpI, None, fx=0.5, fy=0.5))
-            best = min(range(0, 180, 10), key=lambda wk: abs((ori(B._wo_fasern(fen.shape, sk, wk)) - o_ir + 90) % 180 - 90))
+            best = _FASER if _FASER is not None else min(range(0, 180, 10), key=lambda wk: abs((ori(B._wo_fasern(fen.shape, sk, wk)) - o_ir + 90) % 180 - 90))
             print('sat: Cirrus-Faserrichtung', best, round(o_ir, 1))
+            _FASER = best                     # gleiche Faserrichtung für alle Ausschnitte
             fz = B._wo_fasern(I.shape, sk, best)
             av = np.clip(0.55 * 0.6 * h + 0.55 * h * fz, 0, 0.8)
         except Exception as e:  # noqa: BLE001
