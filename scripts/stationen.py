@@ -293,8 +293,11 @@ def echos(st, akt):
     d2 = Raster(None, meta["bounds"], 2400)
     eu = Raster(None, meta["eu"]["bounds"], 2400) if meta.get("eu") else None
     felder = {"d2": np.zeros((d2.h, d2.w), np.float32)}
+    arten = {"d2": np.zeros((d2.h, d2.w), np.uint8)}
     if eu:
         felder["eu"] = np.zeros((eu.h, eu.w), np.float32)
+        arten["eu"] = np.zeros((eu.h, eu.w), np.uint8)
+    ART = {"rain": 1, "sleet": 2, "snow": 3, "freezing": 4, "hail": 5}
     jetzt = time.time()
     n_meld = n_echo = 0
     for k, a in akt.items():
@@ -343,7 +346,11 @@ def echos(st, akt):
         y_0, y_1, x_0, x_1 = max(0, ys0), min(F.shape[0], ys0 + f.shape[0]), max(0, xs0), min(F.shape[1], xs0 + f.shape[1])
         if y_1 <= y_0 or x_1 <= x_0:
             continue
-        F[y_0:y_1, x_0:x_1] = np.maximum(F[y_0:y_1, x_0:x_1], f[y_0 - ys0:y_1 - ys0, x_0 - xs0:x_1 - xs0])
+        teil = f[y_0 - ys0:y_1 - ys0, x_0 - xs0:x_1 - xs0]
+        hoeher = teil > F[y_0:y_1, x_0:x_1]
+        F[y_0:y_1, x_0:x_1] = np.where(hoeher, teil, F[y_0:y_1, x_0:x_1])
+        # Niederschlagsart der Meldung (METAR) für die Ortstexte; DWD-Messung ohne Art = 0
+        arten[ziel][y_0:y_1, x_0:x_1] = np.where(hoeher, ART.get(a["art"] or "", 0), arten[ziel][y_0:y_1, x_0:x_1])
         n_echo += 1
     os.makedirs(ZIEL, exist_ok=True)
     aus = {"zeit": s0["zeit"], "meldungen": n_meld, "ergaenzt": n_echo}
@@ -353,7 +360,9 @@ def echos(st, akt):
         F = felder[name]
         stufe = np.digitize(F, [0.25, 1.0, 3.0, 8.0])          # 0 = nichts, 1..4 = schwach … stark
         grau = np.array([0, 120, 92, 64, 38], np.uint8)[stufe]
-        rgba = np.dstack([grau, grau, grau, np.where(stufe > 0, 215, 0).astype(np.uint8)])
+        # Blau = Grau + Art (0 unbekannt, 1 Regen, 2 Schneeregen, 3 Schnee, 4 gefrierend, 5 Hagel): unsichtbar, für Ortstexte
+        rgba = np.dstack([grau, grau, (grau + np.where(stufe > 0, arten[name], 0)).astype(np.uint8),
+                          np.where(stufe > 0, 215, 0).astype(np.uint8)])
         if name == "eu":                                       # im D2-Gebiet liegt das feinere D2-Echobild
             yy = (merc(R.la1) - (np.arange(R.h) + 0.5) / R.h * (merc(R.la1) - merc(R.la0)))
             la_ = np.degrees(np.arctan(np.sinh(yy)))

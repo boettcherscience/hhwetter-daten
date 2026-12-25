@@ -218,7 +218,47 @@ function nebelJetzt(lat, lon) {
   const y = Math.min(NJ.h - 1, Math.floor((merc(la1) - merc(lat)) / (merc(la1) - merc(la0)) * NJ.h));
   return NJ.d[(y * NJ.w + x) * 4 + 3] >= 45;
 }
+// „Jetzt“: ergänzte Echos aus Stationsmeldungen auch in den Ortstexten (Stärke aus dem Grauwert, Art aus Blau bzw. Temperatur)
+let EJ = [];
+async function echoJetztLaden() {
+  EJ = [];
+  if (!ECHO) return;
+  for (const n of ['d2', 'eu']) {
+    if (!ECHO[n]) continue;
+    try {
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.src = 'stationen/echo_' + n + '.png?v=' + encodeURIComponent(ECHO.zeit || ver); await im.decode();
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+      const b = ECHO[n].bounds;
+      EJ.push({ d: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, box: [b[0][0], b[0][1], b[1][0], b[2][1]] });
+    } catch (e) { /* ohne Echo */ }
+  }
+}
+const ECHO_ART = [null, 'rain', 'sleet', 'snow', 'freezing', 'hail'];
+const ECHO_WORT = { rain: ['leichter Regen', 'mäßiger Regen', 'starker Regen'], sleet: ['leichter Schneeregen', 'mäßiger Schneeregen', 'starker Schneeregen'],
+  snow: ['leichter Schneefall', 'mäßiger Schneefall', 'starker Schneefall'], freezing: ['leichter gefrierender Regen', 'gefrierender Regen', 'starker gefrierender Regen'],
+  hail: ['Graupel', 'Hagel/Graupel', 'Hagel/Graupel'] };
+function echoJetzt(lat, lon, temp) {
+  for (const E of EJ) {
+    const [lo0, la1, lo1, la0] = E.box;
+    if (lon < lo0 || lon > lo1 || lat < la0 || lat > la1) continue;
+    const x0 = Math.floor((lon - lo0) / (lo1 - lo0) * E.w), y0 = Math.floor((merc(la1) - merc(lat)) / (merc(la1) - merc(la0)) * E.h);
+    let g = 999, art = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x >= E.w || y >= E.h) continue;
+      const o = (y * E.w + x) * 4;
+      if (E.d[o + 3] > 100 && E.d[o] < g) { g = E.d[o]; art = E.d[o + 2] - E.d[o]; }
+    }
+    if (g === 999) continue;
+    const st = g >= 110 ? 0 : g >= 80 ? 1 : 2;               // 120 schwach, 92 mäßig, 64/38 stark
+    let a = ECHO_ART[art] || null;
+    if (!a) a = temp == null ? 'rain' : temp <= 0.5 ? 'snow' : temp <= 2 ? 'sleet' : 'rain';
+    return (ECHO_WORT[a] || ECHO_WORT.rain)[st];
+  }
+  return null;
+}
 function nebelOrte() {
+  for (const o of orte) { const z = echoJetzt(o.lat, o.lon, o.temp[0]); if (z) o.zustand[0] = z; }
   if (!NJ) return;
   for (const o of orte) if (KLAR_Z.includes(o.zustand[0]) && nebelJetzt(o.lat, o.lon)) o.zustand[0] = 'Nebel';
 }
@@ -232,7 +272,7 @@ function wxWert(lat, lon) {
     const o = (y * r.w + x) * 4;
     if (r.d[o + 3] < 128) continue;
     let z = (meta.zustaende || [])[r.d[o + 1]] || '';
-    if (idx === 0 && KLAR_Z.includes(z) && nebelJetzt(lat, lon)) z = 'Nebel';
+    if (idx === 0 && KLAR_Z.concat(['Nebel']).includes(z)) { const ze = echoJetzt(lat, lon, r.d[o] / 2 - 50); if (ze) z = ze; else if (z !== 'Nebel' && nebelJetzt(lat, lon)) z = 'Nebel'; }
     return { t: r.d[o] / 2 - 50, z };
   }
   return null;
@@ -1124,7 +1164,7 @@ async function laden() {
     if (SATD2 && (!SAT || SATD2.zeit !== SAT.zeit)) SATD2 = null;
     if (SAT && (Date.now() - new Date(SAT.zeit)) / 60000 > 120) SAT = null;      // zu alt: nur Modell
   } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }
-  await nebelJetztLaden(); nebelOrte(); await echoLaden();
+  await echoLaden(); await echoJetztLaden(); await nebelJetztLaden(); nebelOrte();
   const zt = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '–';
   document.getElementById('stand').innerHTML = 'Stand ' + zt(meta.radarzeit || meta.erstellt) + ' Uhr' +
     '<small>Radar ' + zt(meta.radarzeit) + ' · ICON-D2-RUC-Lauf ' + zt(meta.modelllauf) + ' Uhr' +
