@@ -689,7 +689,7 @@ function satZeigen(s) {
   // "Wolken 2": echte Satellitenhelligkeit (Dateien w2_f<k>.png) statt Bedeckung in Grau
   const w2 = document.getElementById('w-var').value === 'w2' ? 'w2_' : '';
   // „Jetzt“: ganz Europa in hoher Auflösung als Kartenkacheln (Zoom 3–7, darüber vergrößert)
-  const kNull = SAT && Math.round((new Date(s.zeit) - new Date(SAT.zeit)) / 60000 / 15) <= 0;
+  const kNull = SAT && (s === meta.schritte[0] || Math.round((new Date(s.zeit) - new Date(SAT.zeit)) / 60000 / 15) <= 0);   // „jetzt“: neuestes Satellitenbild in voller Auflösung
   const kach = !!(KACH && ws > 0 && kNull);
   if (kach) {
     const tiles = [location.href.replace(/[^/]*$/, '') + 'sat/kacheln/{z}/{x}/{y}.webp?v=' + encodeURIComponent(KACH.zeit)];
