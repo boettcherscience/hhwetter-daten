@@ -1,0 +1,373 @@
+"""Echte Stationsmeldungen: Abruf, 10-Stunden-Verlauf (SQLite, 10-Minuten-Takt) und ergänzte Niederschlagsechos.
+
+Quellen
+- DWD Open Data, 10-Minuten-Niederschlag "now" (Deutschland, ca. 480 Stationen, RWS_10 in mm je 10 min)
+- METAR der Flughäfen (aviationweather.gov, NOAA), ganz Europa, Wettergeschehen (wxString), meist alle 30 min
+
+Ergebnis (im Ordner site/stationen)
+- verlauf.json : letzte 10 h je Station im 10-Minuten-Raster (Niederschlag mm/10 min bzw. Meldung)
+- aktuell.json : neueste Meldung je Station
+- echo_d2.png / echo_eu.png / echo.json : Niederschlagsechos in dunklen Grautönen (Testdarstellung) dort,
+  wo eine Station aktuell Niederschlag meldet, die Karte (Radar/Modell) im Umkreis aber keinen zeigt.
+Die Datenbank (stationen/stationen.db) wird im Workflow über den Cache von Lauf zu Lauf weitergegeben.
+"""
+import datetime as dt
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+import urllib.parse
+import urllib.request
+
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DBDIR = os.path.join(HERE, "..", "stationen")
+SITE = os.path.join(HERE, "..", "site")
+ZIEL = os.path.join(SITE, "stationen")
+DWD10 = "https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/10_minutes/precipitation/now/"
+METAR = "https://aviationweather.gov/api/data/metar"
+EU_BOX = (-23.5, 45.0, 29.5, 70.5)          # wie ICON-EU auf der Karte
+STUNDEN = 10
+TAKT = 600                                  # 10 min
+UA = {"User-Agent": "boettcher.science Wetterkarte (Hamburg-Wetter)"}
+
+
+def holen(url, params=None, timeout=40):
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        return r.read()
+
+
+def log(*a):
+    print("stationen:", *a, flush=True)
+
+
+def slot(t):
+    return int(t // TAKT * TAKT)
+
+
+def db_oeffnen():
+    os.makedirs(DBDIR, exist_ok=True)
+    con = sqlite3.connect(os.path.join(DBDIR, "stationen.db"))
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS station (quelle TEXT, id TEXT, name TEXT, lat REAL, lon REAL, PRIMARY KEY (quelle, id));
+        CREATE TABLE IF NOT EXISTS messung (quelle TEXT, id TEXT, t INTEGER, rr10 REAL, ww TEXT, art TEXT, staerke INTEGER,
+                                            PRIMARY KEY (quelle, id, t));
+        CREATE TABLE IF NOT EXISTS info (k TEXT PRIMARY KEY, v TEXT);
+    """)
+    return con
+
+
+def info(con, k, v=None):
+    if v is None:
+        r = con.execute("SELECT v FROM info WHERE k=?", (k,)).fetchone()
+        return r[0] if r else None
+    con.execute("INSERT OR REPLACE INTO info VALUES (?,?)", (k, str(v)))
+
+
+# ---------------------------------------------------------------- METAR (Europa)
+PRECIP = re.compile(r"^(-|\+|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)*((DZ|RA|SN|SG|IC|PL|GR|GS|UP)+)$")
+
+
+def metar_wetter(wx):
+    """wxString -> (art, staerke 1..3, Kurztext) oder (None, 0, Text)."""
+    if not wx:
+        return None, 0, ""
+    best = (None, 0)
+    for tok in wx.split():
+        m = PRECIP.match(tok)
+        if not m or (m.group(1) == "VC"):
+            continue
+        ph = m.group(3)
+        st = 1 if m.group(1) == "-" else 3 if m.group(1) == "+" else 2
+        if ph == "DZ":
+            st = 1
+        if "FZ" in tok:
+            art = "freezing"
+        elif "GR" in ph or "GS" in ph:
+            art = "hail"
+        elif ("SN" in ph or "SG" in ph) and ("RA" in ph or "DZ" in ph) or "PL" in ph:
+            art = "sleet"
+        elif "SN" in ph or "SG" in ph or "IC" in ph:
+            art = "snow"
+        else:
+            art = "rain"
+        if st > best[1]:
+            best = (art, st)
+    return best[0], best[1], wx
+
+
+def metar_holen(con):
+    lo0, lo1, la0, la1 = EU_BOX
+    daten = json.loads(holen(METAR, {"bbox": f"{la0},{lo0},{la1},{lo1}", "format": "json", "hours": 2}))
+    n = 0
+    for d in daten:
+        try:
+            sid = d.get("icaoId")
+            t = d.get("obsTime")
+            if isinstance(t, str):
+                t = dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+            if not sid or t is None or d.get("lat") is None:
+                continue
+            art, st, txt = metar_wetter(d.get("wxString") or "")
+            con.execute("INSERT OR REPLACE INTO station VALUES ('metar',?,?,?,?)", (sid, d.get("name") or sid, float(d["lat"]), float(d["lon"])))
+            con.execute("INSERT OR REPLACE INTO messung VALUES ('metar',?,?,?,?,?,?)", (sid, slot(t), None, txt, art, st))
+            n += 1
+        except Exception:  # noqa: BLE001
+            continue
+    log(f"METAR: {len(daten)} Meldungen, {n} gespeichert")
+
+
+# ---------------------------------------------------------------- DWD 10-Minuten-Niederschlag (Deutschland)
+def dwd_stationen(con):
+    """Stationsliste (Koordinaten) aus der Beschreibungsdatei, einmal am Tag."""
+    if info(con, "dwd_liste") == dt.date.today().isoformat():
+        return
+    idx = holen(DWD10).decode("latin-1")
+    m = re.search(r'href="([^"]*Beschreibung_Stationen[^"]*\.txt)"', idx)
+    if not m:
+        log("DWD: Stationsliste nicht gefunden"); return
+    txt = holen(DWD10 + m.group(1)).decode("latin-1")
+    n = 0
+    for z in txt.splitlines()[2:]:
+        p = z.split()
+        if len(p) < 7 or not p[0].isdigit():
+            continue
+        try:
+            sid, lat, lon = p[0].zfill(5), float(p[4]), float(p[5])
+        except ValueError:
+            continue
+        name = " ".join(p[6:-2]) if len(p) > 8 else p[6]
+        con.execute("INSERT OR REPLACE INTO station VALUES ('dwd',?,?,?,?)", (sid, name, lat, lon)); n += 1
+    info(con, "dwd_liste", dt.date.today().isoformat())
+    log(f"DWD: Stationsliste {n} Stationen")
+
+
+def dwd_holen(con):
+    jetzt = time.time()
+    letzt = float(info(con, "dwd_abruf") or 0)
+    if jetzt - letzt < 9 * 60:
+        log("DWD: letzter Abruf vor < 10 min, übersprungen"); return
+    dwd_stationen(con)
+    idx = holen(DWD10).decode("latin-1")
+    dateien = sorted(set(re.findall(r'href="(10minutenwerte_nieder_\d+_now\.zip)"', idx)))
+    grenze = slot(jetzt - STUNDEN * 3600)
+
+    def eine(name):
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(holen(DWD10 + name, timeout=30)))
+            prod = [n for n in zf.namelist() if n.startswith("produkt")]
+            if not prod:
+                return []
+            zeilen = zf.read(prod[0]).decode("latin-1").splitlines()
+            kopf = [k.strip().upper() for k in zeilen[0].split(";")]
+            iz, ir = kopf.index("MESS_DATUM"), kopf.index("RWS_10")
+            iid = kopf.index("STATIONS_ID")
+            aus = []
+            for z in zeilen[-80:]:              # 80 x 10 min > 10 h
+                p = [x.strip() for x in z.split(";")]
+                if len(p) <= ir or not p[iz].isdigit():
+                    continue
+                t = dt.datetime.strptime(p[iz][:12], "%Y%m%d%H%M").replace(tzinfo=dt.timezone.utc).timestamp()
+                v = float(p[ir])
+                if t < grenze or v < 0:          # -999: fehlt
+                    continue
+                aus.append((p[iid].zfill(5), int(t), v))
+            return aus
+        except Exception:  # noqa: BLE001
+            return None
+
+    with ThreadPoolExecutor(16) as pool:
+        erg = list(pool.map(eine, dateien))
+    n = fehl = 0
+    for e in erg:
+        if e is None:
+            fehl += 1; continue
+        for sid, t, v in e:
+            con.execute("INSERT OR REPLACE INTO messung VALUES ('dwd',?,?,?,?,?,?)", (sid, t, v, None, None, 2 if v >= 0.5 else 1 if v > 0 else 0))
+            n += 1
+    info(con, "dwd_abruf", jetzt)
+    log(f"DWD: {len(dateien)} Dateien, {n} Werte, {fehl} Fehler")
+
+
+# ---------------------------------------------------------------- Ausgabe
+def verlauf_schreiben(con):
+    os.makedirs(ZIEL, exist_ok=True)
+    jetzt = time.time()
+    t1 = slot(jetzt); t0 = t1 - STUNDEN * 3600 + TAKT
+    zeiten = list(range(t0, t1 + 1, TAKT))
+    st = {f"{q}:{i}": (n, la, lo) for q, i, n, la, lo in con.execute("SELECT quelle,id,name,lat,lon FROM station")}
+    reihen, akt = {}, {}
+    for q, i, t, rr, ww, art, s in con.execute("SELECT quelle,id,t,rr10,ww,art,staerke FROM messung WHERE t>=? ORDER BY t", (t0,)):
+        k = f"{q}:{i}"
+        if k not in st:
+            continue
+        r = reihen.setdefault(k, [None] * len(zeiten))
+        j = (t - t0) // TAKT
+        if 0 <= j < len(zeiten):
+            r[j] = round(rr, 2) if q == "dwd" else (ww or "")
+        akt[k] = {"t": t, "rr10": rr, "ww": ww, "art": art, "st": s}
+    json.dump({"takt_min": 10, "zeiten": [dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ") for t in zeiten],
+               "stationen": {k: {"name": st[k][0], "lat": st[k][1], "lon": st[k][2]} for k in reihen},
+               "werte": reihen}, open(os.path.join(ZIEL, "verlauf.json"), "w"), separators=(",", ":"), ensure_ascii=False)
+    json.dump({k: dict(v, name=st[k][0], lat=st[k][1], lon=st[k][2]) for k, v in akt.items()},
+              open(os.path.join(ZIEL, "aktuell.json"), "w"), separators=(",", ":"), ensure_ascii=False)
+    log(f"Verlauf: {len(reihen)} Stationen, {len(zeiten)} Zeitschritte")
+    return st, akt
+
+
+def merc(la):
+    return math.log(math.tan(math.pi / 4 + math.radians(la) / 2))
+
+
+class Raster:
+    """Bild (PNG mit Alpha) mit Mercator-Grenzen [[W,N],[E,N],[E,S],[W,S]]."""
+    def __init__(self, pfad, b, w=None):
+        self.b = b
+        self.lo0, self.la1, self.lo1, self.la0 = b[0][0], b[0][1], b[1][0], b[2][1]
+        if pfad:
+            self.a = np.asarray(Image.open(pfad).convert("RGBA"))[..., 3]
+            self.h, self.w = self.a.shape
+        else:
+            self.w = w
+            self.h = int(round(w * (merc(self.la1) - merc(self.la0)) / math.radians(self.lo1 - self.lo0)))
+            self.a = None
+
+    def drin(self, la, lo):
+        return self.lo0 <= lo <= self.lo1 and self.la0 <= la <= self.la1
+
+    def px(self, la, lo):
+        return ((lo - self.lo0) / (self.lo1 - self.lo0) * self.w,
+                (merc(self.la1) - merc(la)) / (merc(self.la1) - merc(self.la0)) * self.h)
+
+    def km_px(self, la):
+        return (self.lo1 - self.lo0) / self.w * 111.32 * math.cos(math.radians(la))
+
+    def max_um(self, la, lo, km):
+        x, y = self.px(la, lo); r = max(1, int(km / self.km_px(la)))
+        x, y = int(x), int(y)
+        if self.a is None or not (0 <= x < self.w and 0 <= y < self.h):
+            return 0
+        return int(self.a[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1].max())
+
+
+def echos(st, akt):
+    meta_p = os.path.join(SITE, "meta.json")
+    if not os.path.exists(meta_p):
+        log("Echos: meta.json fehlt"); return
+    meta = json.load(open(meta_p))
+    s0 = meta["schritte"][0]
+    karte = []
+    for pfad, b in ((os.path.join(SITE, "precip_hh_0.png"), meta.get("hh_bounds")), (os.path.join(SITE, "precip_0.png"), meta.get("bounds")),
+                    (os.path.join(SITE, "eu", f"{s0.get('eu')}_precip.png"), (meta.get("eu") or {}).get("bounds"))):
+        if b and os.path.exists(pfad):
+            try:
+                karte.append(Raster(pfad, b))
+            except Exception as e:  # noqa: BLE001
+                log("Echos: Kartenbild nicht lesbar", pfad, repr(e))
+    d2 = Raster(None, meta["bounds"], 2400)
+    eu = Raster(None, meta["eu"]["bounds"], 2400) if meta.get("eu") else None
+    felder = {"d2": np.zeros((d2.h, d2.w), np.float32)}
+    if eu:
+        felder["eu"] = np.zeros((eu.h, eu.w), np.float32)
+    jetzt = time.time()
+    n_meld = n_echo = 0
+    for k, a in akt.items():
+        q = k.split(":")[0]
+        alter = jetzt - a["t"]
+        if q == "dwd":
+            if alter > 40 * 60 or not a["rr10"] or a["rr10"] < 0.1:
+                continue
+            rate = a["rr10"] * 6.0
+        else:
+            if alter > 75 * 60 or not a["art"]:
+                continue
+            rate = {1: 0.5, 2: 2.0, 3: 6.0}.get(a["st"], 1.0)
+        n_meld += 1
+        _, la, lo = st[k]
+        # zeigt die Karte hier schon Niederschlag? (Radar bzw. Modell im Umkreis 6 km)
+        if any(r.drin(la, lo) and r.max_um(la, lo, 6) >= 60 for r in karte):
+            continue
+        ziel = "d2" if d2.drin(la, lo) else "eu" if eu and eu.drin(la, lo) else None
+        if not ziel:
+            continue
+        R = d2 if ziel == "d2" else eu
+        F = felder[ziel]
+        kp = R.km_px(la)
+        seed = int(hashlib.md5(f"{k}{slot(a['t'])}".encode()).hexdigest()[:8], 16)
+        rng = np.random.default_rng(seed)
+        x0, y0 = R.px(la, lo)
+        rad = int(16 / kp) + 2
+        xs0, ys0 = int(x0) - rad, int(y0) - rad
+        gx, gy = np.meshgrid(np.arange(2 * rad + 1) + xs0, np.arange(2 * rad + 1) + ys0)
+        f = np.zeros(gx.shape, np.float32)
+        for _ in range(rng.integers(3, 7)):                       # 3–6 Zellen im Umkreis von ca. 10 km
+            d = rng.normal(0, 4.5) ; w = rng.uniform(0, 2 * math.pi)
+            cx, cy = x0 + d * math.cos(w) / kp, y0 + d * math.sin(w) / kp
+            rr = rng.uniform(1.5, 4.0) / kp
+            sx, sy = rr * rng.uniform(0.7, 1.4), rr * rng.uniform(0.7, 1.4)
+            f += rng.uniform(0.6, 1.0) * np.exp(-(((gx - cx) / sx) ** 2 + ((gy - cy) / sy) ** 2) / 2)
+        rau = rng.normal(0, 1, f.shape).astype(np.float32)
+        try:
+            import cv2
+            rau = cv2.GaussianBlur(rau, (0, 0), max(0.8, 0.9 / kp))
+        except Exception:  # noqa: BLE001
+            pass
+        rau = rau / (rau.std() + 1e-6)
+        f = f * (1 + 0.35 * rau) * rate
+        y_0, y_1, x_0, x_1 = max(0, ys0), min(F.shape[0], ys0 + f.shape[0]), max(0, xs0), min(F.shape[1], xs0 + f.shape[1])
+        if y_1 <= y_0 or x_1 <= x_0:
+            continue
+        F[y_0:y_1, x_0:x_1] = np.maximum(F[y_0:y_1, x_0:x_1], f[y_0 - ys0:y_1 - ys0, x_0 - xs0:x_1 - xs0])
+        n_echo += 1
+    os.makedirs(ZIEL, exist_ok=True)
+    aus = {"zeit": s0["zeit"], "meldungen": n_meld, "ergaenzt": n_echo}
+    for name, R in (("d2", d2), ("eu", eu)):
+        if R is None:
+            continue
+        F = felder[name]
+        stufe = np.digitize(F, [0.25, 1.0, 3.0, 8.0])          # 0 = nichts, 1..4 = schwach … stark
+        grau = np.array([0, 120, 92, 64, 38], np.uint8)[stufe]
+        rgba = np.dstack([grau, grau, grau, np.where(stufe > 0, 215, 0).astype(np.uint8)])
+        if name == "eu":                                       # im D2-Gebiet liegt das feinere D2-Echobild
+            yy = (merc(R.la1) - (np.arange(R.h) + 0.5) / R.h * (merc(R.la1) - merc(R.la0)))
+            la_ = np.degrees(np.arctan(np.sinh(yy)))
+            lo_ = R.lo0 + (np.arange(R.w) + 0.5) / R.w * (R.lo1 - R.lo0)
+            innen = ((la_ >= d2.la0) & (la_ <= d2.la1))[:, None] & ((lo_ >= d2.lo0) & (lo_ <= d2.lo1))[None, :]
+            rgba[innen, 3] = 0
+        Image.fromarray(rgba, "RGBA").save(os.path.join(ZIEL, f"echo_{name}.png"))
+        aus[name] = {"bounds": R.b}
+    json.dump(aus, open(os.path.join(ZIEL, "echo.json"), "w"))
+    log(f"Echos: {n_meld} Stationen melden Niederschlag, {n_echo} ohne Niederschlag auf der Karte -> ergänzt")
+
+
+def main():
+    con = db_oeffnen()
+    for name, f in (("METAR", metar_holen), ("DWD", dwd_holen)):
+        try:
+            f(con); con.commit()
+        except Exception as e:  # noqa: BLE001
+            log(f"{name} fehlgeschlagen:", repr(e))
+    con.execute("DELETE FROM messung WHERE t < ?", (slot(time.time() - STUNDEN * 3600 - 3600),))
+    con.commit()
+    st, akt = verlauf_schreiben(con)
+    try:
+        echos(st, akt)
+    except Exception as e:  # noqa: BLE001
+        log("Echos fehlgeschlagen:", repr(e))
+    con.execute("VACUUM"); con.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

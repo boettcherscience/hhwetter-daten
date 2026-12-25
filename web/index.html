@@ -76,6 +76,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 <div id="legende" class="box">
 <div id="ebenen">
   <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
+  <div style="font-size:10px;opacity:.8;margin:-1px 0 2px 18px"><span style="display:inline-block;width:9px;height:9px;background:#4a4a4a;vertical-align:-1px"></span> aus Stationsmeldung ergänzt (Test)</div>
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
   <input type="hidden" id="w-var" value="w2">
@@ -676,6 +677,7 @@ function zeigen(i) {
     }
   }
   satZeigen(s);
+  echoZeigen(i);
   map.once('idle', schneeSymbole);
   if (map.hasImage('sonne')) himmel();
   // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
@@ -821,6 +823,27 @@ function flockeBild() {
 }
 // Schneefall: kleine weiße Schneeflocken über den Schnee-Flächen des Niederschlags (Radar und Modell),
 // gleichmäßiges Bildschirmraster, Art aus der Farbe des sichtbaren Niederschlagsbildes
+// Test: Niederschlagsechos aus echten Stationsmeldungen (DWD 10 min, METAR), wo Radar/Modell nichts zeigt – dunkles Grau
+let ECHO = null;
+async function echoLaden() {
+  try { ECHO = await (await fetch('stationen/echo.json?v=' + Date.now())).json(); } catch (e) { ECHO = null; }
+}
+function echoZeigen(i) {
+  const an = i === 0 && ECHO && document.getElementById('e-precip').checked;
+  for (const n of ['eu', 'd2']) {
+    const id = 'echo-' + n, E = ECHO && ECHO[n];
+    if (an && E) {
+      const url = 'stationen/echo_' + n + '.png?v=' + encodeURIComponent(ECHO.zeit || ver), src = map.getSource(id);
+      if (src) src.updateImage({ url, coordinates: E.bounds });
+      else {
+        map.addSource(id, { type: 'image', url, coordinates: E.bounds });
+        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 0.9, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } },
+          map.getLayer('b6') ? 'b6' : undefined);
+      }
+    }
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an && E ? 'visible' : 'none');
+  }
+}
 function flockeWeiss() {
   const n = 24, c = document.createElement('canvas'); c.width = c.height = n;
   const x = c.getContext('2d'); x.lineCap = 'round'; x.translate(n / 2, n / 2);
@@ -1101,7 +1124,7 @@ async function laden() {
     if (SATD2 && (!SAT || SATD2.zeit !== SAT.zeit)) SATD2 = null;
     if (SAT && (Date.now() - new Date(SAT.zeit)) / 60000 > 120) SAT = null;      // zu alt: nur Modell
   } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }
-  await nebelJetztLaden(); nebelOrte();
+  await nebelJetztLaden(); nebelOrte(); await echoLaden();
   const zt = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '–';
   document.getElementById('stand').innerHTML = 'Stand ' + zt(meta.radarzeit || meta.erstellt) + ' Uhr' +
     '<small>Radar ' + zt(meta.radarzeit) + ' · ICON-D2-RUC-Lauf ' + zt(meta.modelllauf) + ' Uhr' +
@@ -1266,7 +1289,7 @@ map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); if (meta
   map.once('idle', () => { orteMinimum(); map.once('idle', wasserAuswahl); });
   if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());
-document.getElementById('e-precip').addEventListener('change', () => setTimeout(() => meta && schneeSymbole(), 0));
+document.getElementById('e-precip').addEventListener('change', () => setTimeout(() => { if (meta) { schneeSymbole(); echoZeigen(idx); } }, 0));
 map.on('load', () => { if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }
 </script>

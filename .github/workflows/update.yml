@@ -81,6 +81,25 @@ jobs:
             gribcache
           key: d2-${{ steps.d2.outputs.key }}-${{ github.run_id }}
 
+      - name: Stationsdaten aus dem Cache holen
+        uses: actions/cache/restore@v4
+        with:
+          path: stationen
+          key: stat-${{ github.run_id }}
+          restore-keys: stat-
+
+      - name: Stationsmeldungen (DWD 10 min, METAR) und ergänzte Echos
+        continue-on-error: true
+        timeout-minutes: 6
+        run: python scripts/stationen.py
+
+      - name: Stationsdaten im Cache sichern
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: stationen
+          key: stat-${{ github.run_id }}
+
       - name: Fronten-Versuche (Demo)
         continue-on-error: true
         timeout-minutes: 5
