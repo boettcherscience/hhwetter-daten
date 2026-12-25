@@ -256,6 +256,85 @@ def main():
             pass
 
 
+def wolken_s64(geo, ir, t0_, tg_, ok, km_px):
+    """Satellitenwolken in der Optik des Testbildes S6.4 (RGBA float, 0..255):
+    - nachts: GeoColour-Helligkeit über dem dunklen Grund (Stadtlichter entfernt), tags: Wolkenhelligkeit t0_,
+    - kantenerhaltend entrauscht, Schwelle 0,5 x Bildrauschen, Tonwertkompression (starke Signale behalten Struktur),
+    - Feinstruktur in dichten Wolken verstärkt, leichtes Relief (Licht von Nordwesten), WetterOnline-Grautöne,
+    - Cirrus aus IR 10,5 µm als faseriger Schleier (Faserrichtung aus den Streifen im IR-Bild)."""
+    import cv2
+    sk = 0.77 / max(km_px, 0.1)                       # Testbilder: ca. 0,77 km je Pixel
+    px = lambda v: max(0.6, v * sk)                   # noqa: E731
+    R, Bc = geo[..., 0], geo[..., 2]
+    L = geo.mean(-1).astype(np.float32)
+    m15 = cv2.medianBlur(np.clip(L, 0, 255).astype(np.uint8), 15).astype(np.float32)
+    licht = (((R - Bc) > 12) & (L > 30)) | ((L - m15) > 22) & ((R - Bc) > 0)
+    licht = cv2.dilate(licht.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    Lc = L.copy()
+    for k in (9, 21, 41):
+        med = cv2.medianBlur(np.clip(np.where(licht, m15, Lc), 0, 255).astype(np.uint8), k).astype(np.float32)
+        Lc = np.where(licht, med, Lc)
+    gueltig = ok > 0.5
+    bg = float(np.percentile(Lc[gueltig], 4)) if gueltig.any() else 15.0
+    den = cv2.bilateralFilter(Lc, 5, 6, 3)
+    s_n = np.clip(den - bg, 0, None)
+    hpn = Lc - cv2.GaussianBlur(Lc, (0, 0), 2)
+    frei = gueltig & (s_n < np.percentile(s_n[gueltig], 30)) if gueltig.any() else gueltig
+    sig = float(np.std(hpn[frei])) if frei.any() else 3.5
+    s_t = np.clip(t0_, 0, 1) * 160.0                  # tagsüber: Wolkenhelligkeit aus dem Sichtkanal
+    sg = (1 - tg_) * s_n + tg_ * s_t
+    t0, t1 = 0.5 * sig, 55.0
+    a = np.clip((sg - t0) / (t1 - t0), 0, 1) ** 0.5 * 0.95
+    v = 1 - np.exp(-sg / 70.0)
+    Lw = 150 + 100 * np.power(v, 0.75)
+    hp = sg - cv2.GaussianBlur(sg, (0, 0), px(5))
+    stark = np.clip((sg - 40) / 60, 0, 1)
+    Lw = Lw + 1.4 * stark * hp
+    d = max(1, int(round(2 * sk)))
+    bf = cv2.GaussianBlur(sg, (0, 0), px(2))
+    sh = np.zeros_like(bf); sh[d:-d, d:-d] = bf[:-2 * d, :-2 * d] - bf[2 * d:, 2 * d:]
+    Lw = np.clip(Lw + 2.5 * np.clip((sg - 30) / 60, 0, 1) * sh, 120, 250)
+    tint = np.clip((Bc - R) / 40, -0.3, 1) * 0.5 * (1 - tg_)
+    rgb = np.dstack([Lw - 4 * tint, Lw - 1 * tint, np.minimum(255, Lw + 3 * tint + 3)])
+    A = a
+    if ir is not None:
+        I = ir.mean(-1).astype(np.float32)
+        # klarer Grund im IR schwankt mit der Breite: unteres Perzentil je Breitenstreifen (~300 km) als Bezug
+        n = max(16, int(300 / km_px))
+        zeilen = []
+        for r0 in range(0, I.shape[0], n):
+            teil = I[r0:r0 + n][gueltig[r0:r0 + n]]
+            zeilen.append(float(np.percentile(teil, 4)) if teil.size > 100 else np.nan)
+        zeilen = np.array(zeilen); zeilen = np.where(np.isfinite(zeilen), zeilen, np.nanmedian(zeilen))
+        mitte = np.arange(len(zeilen)) * n + n / 2
+        bgi = np.interp(np.arange(I.shape[0]), mitte, zeilen).astype(np.float32)[:, None]
+        sir = np.clip(cv2.bilateralFilter(I, 5, 6, 3) - bgi, 0, None)
+        h = cv2.GaussianBlur(np.clip((sir - 10) / 60, 0, 1) ** 1.1, (0, 0), px(1.2))
+        h = h * (1 - 0.6 * np.clip((sg - 40) / 60, 0, 1)) * gueltig
+        try:
+            import build as B
+            # Faserrichtung: Ausrichtung der IR-Streifen (Strukturtensor auf 1/4 Auflösung)
+            hpI = I - cv2.GaussianBlur(I, (0, 0), px(8))
+            hh_, ww_ = hpI.shape; c0_ = max(0, hh_ // 2 - 256); c1_ = max(0, ww_ // 2 - 256)
+            fen = np.ascontiguousarray(hpI[c0_:c0_ + 512, c1_:c1_ + 512])
+            def ori(x):
+                x = cv2.resize(x, None, fx=0.5, fy=0.5)
+                gx_ = cv2.Sobel(x, cv2.CV_32F, 1, 0); gy_ = cv2.Sobel(x, cv2.CV_32F, 0, 1)
+                return float(np.degrees(0.5 * np.arctan2(2 * (gx_ * gy_).mean(), (gx_ * gx_).mean() - (gy_ * gy_).mean())))
+            o_ir = ori(cv2.resize(hpI, None, fx=0.5, fy=0.5))
+            best = min(range(0, 180, 10), key=lambda wk: abs((ori(B._wo_fasern(fen.shape, sk, wk)) - o_ir + 90) % 180 - 90))
+            print('sat: Cirrus-Faserrichtung', best, round(o_ir, 1))
+            fz = B._wo_fasern(I.shape, sk, best)
+            av = np.clip(0.55 * 0.6 * h + 0.55 * h * fz, 0, 0.8)
+        except Exception as e:  # noqa: BLE001
+            print("sat: Cirrusfasern nicht möglich:", repr(e)); av = 0.5 * h
+        av = av[..., None]; A3 = A[..., None]
+        na = av + A3 * (1 - av)
+        rgb = np.where(na > 1e-6, (np.array((236, 241, 250), np.float32) * av + rgb * A3 * (1 - av)) / np.maximum(na, 1e-6), 0)
+        A = na[..., 0]
+    return np.dstack([rgb, A * 255 * gueltig]).clip(0, 255).astype(np.float32)
+
+
 def bereich(zeit, box, breite, vor, name, loch=False):
     import cv2
     LON0, LON1, LAT0, LAT1 = box
@@ -280,11 +359,11 @@ def bereich(zeit, box, breite, vor, name, loch=False):
     nebel0 = nebel_aus_rgb(fog0, zeit, lat, lon)
     km_px = (LON1 - LON0) / w * 111.32 * math.cos(math.radians(50))
     try:
-        ir0 = bild(zeit, w, h, box, "ir105_hrfi", VIS_WMS) if tagant < 0.98 else None
+        ir0 = bild(zeit, w, h, box, "ir105_hrfi", VIS_WMS)
     except Exception as e:  # noqa: BLE001
         print(f"sat[{name}]: Infrarot fehlt:", repr(e)); ir0 = None
-    t0_ = textur(geo0, vis0, fog0, zeit, lat, lon, ir=ir0, km_px=km_px).astype(np.float32)
-    if ir0 is None:
+    t0_ = textur(geo0, vis0, fog0, zeit, lat, lon, ir=ir0 if tagant < 0.98 else None, km_px=km_px).astype(np.float32)
+    if ir0 is None or tagant >= 0.98:
         # Einzelne helle/dunkle Pixel (Rauschen im Nebel-RGB, Stadtlichter) entfernen: Median, bevor geglättet wird
         t0_ = _cv.medianBlur((t0_ * 255).astype(np.uint8), 5 if km_px < 1.2 else 3).astype(np.float32) / 255
     # Bedeckung für die Zugbahn auch um tiefe Wolken ergänzen
@@ -330,6 +409,11 @@ def bereich(zeit, box, breite, vor, name, loch=False):
     zeiten = []
     nebel_frames = []
     tg_ = np.clip((sonnenhoehe(zeit, lat, lon) - 3) / 7, 0, 1).astype(np.float32)   # Tagesanteil (Sichtkanal)
+    try:
+        s64 = wolken_s64(geo0, ir0, t0_, tg_, ok0.astype(np.float32), km_px)
+        print(f"sat[{name}]: Darstellung S6.4")
+    except Exception as e:  # noqa: BLE001
+        print(f"sat[{name}]: S6.4 fehlgeschlagen, bisherige Darstellung:", repr(e)); s64 = None
     for k in range(SCHRITTE + 1):
         s = k * SCHRITT_MIN / 30.0
         mx_, my_ = gx - fluss[..., 0] * s, gy - fluss[..., 1] * s
@@ -352,7 +436,14 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         a2 = a2 * aussen
         L2 = 165 + 70 * np.power(np.clip(tk, 0, 1), 0.7)          # dünn = durchscheinend grau, dicht = deckend hell
         bild_w2 = np.dstack([L2, L2, np.minimum(255, L2 + 4), a2]).astype(np.uint8)
-        if w > 1800:                               # Ladezeit: auf ca. 1,4 km je Pixel verkleinern
+        if s64 is not None:
+            b64 = cv2.remap(s64, mx_, my_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            b64[..., 3] *= (gk > 0.5)
+            if vor:
+                b64[..., 3] *= rampe
+            b64[..., 3] *= aussen
+            bild_w2 = b64.clip(0, 255).astype(np.uint8)
+        if w > 1800 and k > 0:                     # Ladezeit: Folgebilder auf ca. 1,4 km je Pixel, „jetzt“ in voller Auflösung
             bild_w2 = cv2.resize(bild_w2, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
         Image.fromarray(bild_w2, "RGBA").save(os.path.join(ZIEL, f"{vor}w2_f{k}.webp"), "WEBP",
                                               quality=70, alpha_quality=70, method=4)
