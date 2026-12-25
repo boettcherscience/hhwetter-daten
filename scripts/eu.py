@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 28 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 29 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -380,7 +380,8 @@ def main():
     for liste in orte_def.values():
         for o in liste:
             _, k = tree.query(B.xyz(float(o[1]), float(o[2])))
-            orte[o[0]] = {"k": int(k), "temp": {}, "zustand": {}}
+            gi = int(np.argmin(np.abs(GLAT[:, 0] - float(o[1])))); gj = int(np.argmin(np.abs(GLON[0, :] - float(o[2]))))
+            orte[o[0]] = {"k": int(k), "ij": (gi, gj), "temp": {}, "zustand": {}}
 
     stunden = []
     SIG = 1.2
@@ -448,6 +449,7 @@ def main():
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
         B.save_png(B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
+        fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)   # wie die Nebelebene der Karte
 
         c = np.clip(gaussian_filter(np.nan_to_num(G(cl), nan=0.0), 0.8) / 100.0, 0, 1)
         kv = np.where(np.isin(w, [95, 96, 97, 98, 99]), 1.0, np.where(np.isin(w, [80, 81, 82, 83, 84, 85, 86]), 0.55, 0.0))
@@ -474,7 +476,7 @@ def main():
             cc = np.nan_to_num(G(cl)[sl], nan=0.0)
             zc = np.where(cc < 10, 0, np.where(cc < 40, 1, np.where(cc < 80, 2, 3)))
             zc = np.where(r2 >= B.STUFEN[0], 5 + typ[sl].astype(int), zc)
-            zc = np.where(np.isin(w[sl], [45, 48]), 4, zc)
+            zc = np.where((fogf[sl] >= 0.4) & (r2 < B.STUFEN[0]), 4, zc)      # Nebel wie auf der Karte
             wx = np.zeros(tt.shape + (4,), dtype=np.uint8)
             wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
             wx[..., 1] = zc.astype(np.uint8)
@@ -484,7 +486,6 @@ def main():
             B.log("EU-Wetterraster fehlgeschlagen:", repr(e))
 
 
-        fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)
         e = np.clip((fogf - 0.25) / 0.35, 0.0, 1.0)
         e = e * e * (3 - 2 * e)                                  # wie ICON-D2 (weicher Rand)
         rgba = np.zeros(GLAT.shape + (4,), dtype=np.uint8)
@@ -553,10 +554,11 @@ def main():
             r_here = float(rr[k])
             if r_here >= B.STARK and t > 0:
                 t = max(t - 1.0, 0.0)
-            ti = B.TYPEN.index("snow") if wk in (71, 73, 75, 77, 85, 86) else B.TYPEN.index("sleet") if wk in (68, 69, 83, 84) else \
-                B.TYPEN.index("freezing") if wk in (56, 57, 66, 67) else B.TYPEN.index("hail") if wk in (96, 99) else B.TYPEN.index("rain")
+            gi, gj = o["ij"]
+            ti = int(typ[gi, gj])                     # Niederschlagsart wie auf der Karte (Temperatur, Schneeanteil, Wettercode)
+            nebel_hier = wk in (45, 48) or float(fogf[gi, gj]) >= 0.4
             boe = float(vmax[k]) * 3.6 if vmax is not None and np.isfinite(vmax[k]) else 0.0
-            z = B.ZUSTAENDE[int(B.zustand_index(ti, r_here, float(np.nan_to_num(cl[k])), wk in (45, 48), boe,
+            z = B.ZUSTAENDE[int(B.zustand_index(ti, r_here, float(np.nan_to_num(cl[k])), nebel_hier, boe,
                                                 B.sonnenhoehe_grad(float(lat[k]), float(lon[k]), valid) < -1))]
             o["temp"][key] = round(t, 1)
             o["zustand"][key] = z
@@ -572,7 +574,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 28, "stunden": stunden,
+    json.dump({"lauf": run, "version": 29, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
