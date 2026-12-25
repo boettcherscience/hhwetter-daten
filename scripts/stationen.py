@@ -110,7 +110,21 @@ def metar_wetter(wx):
 
 def metar_holen(con):
     lo0, lo1, la0, la1 = EU_BOX
-    daten = json.loads(holen(METAR, {"bbox": f"{la0},{lo0},{la1},{lo1}", "format": "json", "hours": 2}))
+    # die Schnittstelle liefert höchstens 400 Meldungen je Abfrage: Europa in Felder teilen
+    daten, gesehen = [], set()
+    for a in np.linspace(la0, la1, 5)[:-1]:
+        for b in np.linspace(lo0, lo1, 6)[:-1]:
+            a1, b1 = a + (la1 - la0) / 4, b + (lo1 - lo0) / 5
+            try:
+                teil = json.loads(holen(METAR, {"bbox": f"{a:.2f},{b:.2f},{a1:.2f},{b1:.2f}", "format": "json", "hours": 2}) or b"[]")
+            except Exception as e:  # noqa: BLE001
+                log("METAR-Feld fehlgeschlagen:", repr(e)); continue
+            if len(teil) >= 400:
+                log(f"METAR: Feld {a:.0f}/{b:.0f} hat 400 Meldungen (evtl. gekappt)")
+            for d in teil:
+                k = (d.get("icaoId"), d.get("obsTime"))
+                if k not in gesehen:
+                    gesehen.add(k); daten.append(d)
     n = 0
     for d in daten:
         try:
