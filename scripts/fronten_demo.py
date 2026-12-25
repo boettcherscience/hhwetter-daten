@@ -814,8 +814,10 @@ def seite_bestimmen(F, H, a, pts):
         nx, ny = _normale(pts, k)
         p = pts[k]
         if a in ("kalt", "warm"):
-            tl = F.probe(H.the, *F.rc(*_pkm(p, nx * 120, ny * 120)))
-            tr = F.probe(H.the, *F.rc(*_pkm(p, -nx * 120, -ny * 120)))
+            # warme/kalte Seite aus der Temperatur in 850 hPa (250 km beiderseits); theta_e hat im feuchten
+            # Frontband oft ein Maximum und taugt dafür schlechter
+            tl = F.probe(F.T, *F.rc(*_pkm(p, nx * 250, ny * 250)))
+            tr = F.probe(F.T, *F.rc(*_pkm(p, -nx * 250, -ny * 250)))
             s += (tl - tr) * (1 if a == "kalt" else -1)
         else:
             r, c = F.rc(*p)
