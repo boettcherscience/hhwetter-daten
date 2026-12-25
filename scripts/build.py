@@ -48,17 +48,17 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-CACHE_VERSION = 2   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
+CACHE_VERSION = 3   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
 
 PALETTE = {
     "rain":     ["#aaffff", "#53d2ff", "#33adff", "#f29f43", "#ff3d2e", "#982281"],   # Stufen 1–3 wie WetterOnline
-    "sleet":    ["#ffd8a8", "#ffc078", "#ffa94d", "#fd7e14", "#e8590c", "#b8430b"],
-    "snow":     ["#ffdeeb", "#fcc2d7", "#faa2c1", "#f06595", "#d6336c", "#a61e4d"],
-    "freezing": ["#ffc9c9", "#ffa8a8", "#ff6b6b", "#f03e3e", "#c92a2a", "#8f1717"],
-    "hail":     ["#fff3bf", "#ffec99", "#ffe066", "#ffd43b", "#fcc419", "#f59f00"],
+    "sleet":    ["#d4e0f8", "#a9b3f0", "#9986e8", "#f2677e", "#e4285e", "#931674"],   # Mitte zwischen Regen und Schnee
+    "snow":     ["#ffc2f0", "#ff94e0", "#ff5fd0", "#f22fb8", "#c9128f", "#8e0a66"],   # kräftiges Rosa
+    "freezing": ["#ff9e9e", "#ff6b6b", "#f03e3e", "#d01f1f", "#a30f0f", "#6e0606"],   # rötlicher
+    "hail":     ["#fff07a", "#ffe033", "#ffcc00", "#f0a800", "#cc8500", "#996100"],   # kräftiges Gelb bis Ocker
 }
 TYPEN = ["rain", "sleet", "snow", "freezing", "hail"]  # aufsteigende Priorität
 WORT = {"rain": "Regen", "sleet": "Schneeregen", "snow": "Schnee",
