@@ -1093,6 +1093,142 @@ def aktiv_trimmen_mild(F, H, linien):
 
 
 # ----------------------------------------------------------------------------------------------
+# Runde 5 (ausgehend von V4.3)
+# ----------------------------------------------------------------------------------------------
+def zugseite(F, pts):
+    """Zugrichtung quer zur Linie: +1 = nach links (bezogen auf die Linienrichtung), -1 = nach rechts."""
+    s = 0.0
+    for k in range(0, len(pts), 2):
+        nx, ny = _normale(pts, k)
+        r, c = F.rc(*pts[k])
+        s += F.probe(F.U, r, c) * nx + F.probe(F.V, r, c) * ny
+    return 1 if s >= 0 else -1
+
+
+def richtungsregel(F, segs):
+    """Ein Wechsel Kalt <-> Warm entlang einer Linie ist nur erlaubt, wenn sich dabei auch die Zugrichtung
+    umkehrt (retrograde Front). Sonst übernimmt der kürzere Abschnitt den Typ des längeren."""
+    segs = [[a, p] for a, p in segs]
+    for _ in range(len(segs)):
+        geaendert = False
+        for i in range(len(segs) - 1):
+            a, b = segs[i], segs[i + 1]
+            if {a[0], b[0]} == {"kalt", "warm"} and zugseite(F, a[1]) == zugseite(F, b[1]):
+                if laenge(F, a[1]) >= laenge(F, b[1]):
+                    b[0] = a[0]
+                else:
+                    a[0] = b[0]
+                geaendert = True
+        # gleiche Nachbarn zusammenlegen
+        neu = []
+        for a, p in segs:
+            if neu and neu[-1][0] == a:
+                neu[-1][1] = neu[-1][1] + p[1:]
+            else:
+                neu.append([a, p])
+        segs = neu
+        if not geaendert:
+            break
+    return [(a, p) for a, p in segs]
+
+
+def trog_ziehen(F, pts, gew=0.5, max_km=150):
+    """Linie quer verschieben zum besten Punkt aus Bodentrog (Isobarenknick, LAP > 0) und theta_e-Zone."""
+    from scipy.ndimage import gaussian_filter
+    if not hasattr(F, "_LAPn"):
+        L = gaussian_filter(F.LAP, 1.5)
+        F._LAPn = np.clip(L / max(float(np.percentile(L, 95)), 1e-6), 0, 1)
+    vers = []
+    for k, p in enumerate(pts):
+        nx, ny = _normale(pts, k)
+        best, bo = -1e9, 0
+        for off in range(-max_km, max_km + 1, 15):
+            q = _pkm(p, nx * off, ny * off)
+            r, c = F.rc(*q)
+            w = gew * F.probe(F._LAPn, r, c) + (1 - gew) * F.probe(F._Gn, r, c) - 0.0015 * abs(off)
+            if w > best:
+                best, bo = w, off
+        vers.append((nx * bo, ny * bo))
+    V = np.array(vers)
+    k = 8
+    Vs = np.array([V[max(0, i - k):i + k + 1].mean(axis=0) for i in range(len(V))])
+    return [_pkm(p, v[0], v[1]) for p, v in zip(pts, Vs)]
+
+
+def okkl_regengebiete(F, H, tiefs, max_abstand=1300):
+    """Regengebiet eines tiefen Tiefs (<= 1000 hPa) als Okklusion: Achse längs durch das Niederschlagsfeld,
+    das in der Nähe des Tiefs liegt (Gebiete ab 500 km Länge)."""
+    tief = [t for t in tiefs if t["hpa"] <= 1000]
+    out = []
+    if not tief:
+        return out
+    for p in niederschlagsachsen(F, H, min_km=500):
+        m = p[len(p) // 2]
+        d = min(min(F.km(q, (t["lon"], t["lat"])) for q in p[::3]) for t in tief)
+        if d < 500 and min(F.km(m, (t["lon"], t["lat"])) for t in tief) < max_abstand:
+            out.append(glaetten(F, _zerlegen(F, p, 25.0), 4))
+    return out
+
+
+def geojson5(F, linien):
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"typ": a, "seite": zugseite(F, p)},
+         "geometry": {"type": "LineString", "coordinates": [[round(x, 2), round(y, 2)] for x, y in p]}}
+        for a, p in linien]}
+
+
+def verfahren_runde5(F, kerne):
+    F.tiefs = tiefs_mit_rand(F, kerne)
+    tiefs = F.tiefs
+    H = Hilfsfelder(F, F.theta(2.5))
+    F._H = H
+    tief_ok = [t for t in tiefs if t["hpa"] <= 1000]
+
+    def bauen(sigma, perz, min_km, trog=None, okkl_nah=False):
+        lines, th = tfp_linien(F, sigma, perz, min_km)
+        H.the = th
+        gx, gy = F.grad(th)
+        G = np.hypot(gx, gy)
+        F._Gn = np.clip(G / max(float(np.percentile(G, 95)), 1e-9), 0, 1)
+        okk = okkl_regengebiete(F, H, tiefs)
+        lin = []
+        for p in lines:
+            q = _zerlegen(F, glaetten(F, _zerlegen(F, p, 25.0), 4), 25.0)
+            q = warmrand(F, th, q, anteil=0.75, max_km=100)
+            if trog is not None:
+                q = trog_ziehen(F, q, gew=trog)
+            # Teile, die im Okklusions-Regengebiet liegen, gehören zur Okklusion
+            if okk:
+                q_ = [x for x in q if min(F.km(x, y) for o in okk for y in o[::3]) > 180]
+                if len(q_) < len(q):
+                    # zusammenhängende Reststücke
+                    stuecke, cur = [], []
+                    for x in q:
+                        if min(F.km(x, y) for o in okk for y in o[::3]) > 180:
+                            cur.append(x)
+                        else:
+                            if len(cur) >= 8: stuecke.append(cur)
+                            cur = []
+                    if len(cur) >= 8: stuecke.append(cur)
+                else:
+                    stuecke = [q]
+            else:
+                stuecke = [q]
+            for st in stuecke:
+                segs = typ_wind(F, th, st, tiefs_okkl=tief_ok if okkl_nah else None)
+                lin += richtungsregel(F, segs)
+        lin = aktiv_trimmen_mild(F, H, lin)
+        lin += [("okkl", o) for o in okk]
+        lin = [(a, _zerlegen(F, chaikin(vereinfachen(p, 0.08), 2), 25.0)) for a, p in lin]
+        return kreuzungsfrei(F, lin)
+
+    return {"v1": bauen(5.5, 72, 400),
+            "v2": bauen(4.5, 68, 300),
+            "v3": bauen(4.5, 68, 300, trog=0.5),
+            "v4": bauen(4.5, 68, 300, trog=0.7, okkl_nah=True)}
+
+
+# ----------------------------------------------------------------------------------------------
 def main():
     if not os.path.exists(AKTIV):
         return
@@ -1122,11 +1258,11 @@ def main():
     np.savez_compressed(os.path.join(ZIEL, "felder.npz"), t8=t8[::8, ::8].astype(np.float32), r8=r8[::8, ::8].astype(np.float32),
                         u8=u8[::8, ::8].astype(np.float32), v8=v8[::8, ::8].astype(np.float32), pm=pm[::8, ::8].astype(np.float32),
                         rr=rr[::8, ::8].astype(np.float32), cl=cl[::8, ::8].astype(np.float32), kerne=json.dumps(kerne))
-    erg = verfahren_runde4(F, kerne)
+    erg = verfahren_runde5(F, kerne)
     for k, lin in erg.items():
-        json.dump(geojson3(F, F._H, lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
+        json.dump(geojson5(F, lin), open(os.path.join(ZIEL, f"fronten_{k}.json"), "w"), separators=(",", ":"))
     json.dump({"lauf": run, "gueltig": valid.isoformat(), "eu_key": valid.strftime("%Y%m%d%H"),
-               "tiefs": F.tiefs, "runde": 4,
+               "tiefs": F.tiefs, "runde": 5,
                "anzahl": {k: len(v) for k, v in erg.items()}}, open(os.path.join(ZIEL, "fronten_meta.json"), "w"))
     B.log("Fronten-Demo:", valid.isoformat(), {k: len(v) for k, v in erg.items()})
 

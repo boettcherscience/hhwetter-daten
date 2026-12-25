@@ -51,8 +51,8 @@ def neuester_lauf():
 
 
 def druckkerne(p):
-    """Hoch-/Tiefkerne im Luftdruckfeld (hPa) auf dem EU-Gitter: lokale Extrema im Umkreis ~900 km,
-    die sich deutlich (>= 3 hPa) vom Mittel im Umkreis abheben. Rückgabe [{t, lat, lon, hpa}]."""
+    """Hoch-/Tiefkerne im Luftdruckfeld (hPa) auf dem EU-Gitter: lokale Extrema im Umkreis ~550 km,
+    die sich (>= 2 hPa) vom Mittel im Umkreis abheben, auch Nebenzentren. Rückgabe [{t, lat, lon, hpa}]."""
     from scipy.ndimage import gaussian_filter, maximum_filter, minimum_filter, uniform_filter
     GLON, GLAT = gitter()
     st = 6                                            # ~17 km Raster
@@ -61,14 +61,14 @@ def druckkerne(p):
     gueltig = np.isfinite(q)
     qf = gaussian_filter(np.where(gueltig, q, np.nanmean(q)), 2.0)
     km = (LON1 - LON0) / WIDTH * st * 111.2 * math.cos(math.radians(50))
-    n = int(900 / km) | 1
-    umfeld = uniform_filter(qf, size=int(1400 / km) | 1, mode="nearest")
-    rand = int(150 / km)
+    n = int(550 / km) | 1
+    umfeld = uniform_filter(qf, size=int(1000 / km) | 1, mode="nearest")
+    rand = int(60 / km)
     innen = np.zeros_like(gueltig)
     innen[rand:-rand, rand:-rand] = True
     out = []
-    for typ, ext, cond in (("H", maximum_filter, lambda v, u: v >= 1013 and v - u >= 3),
-                           ("T", minimum_filter, lambda v, u: v <= 1012 and u - v >= 3)):
+    for typ, ext, cond in (("H", maximum_filter, lambda v, u: v >= 1013 and v - u >= 2),
+                           ("T", minimum_filter, lambda v, u: v <= 1014 and u - v >= 2)):
         m = (qf == ext(qf, size=n, mode="nearest")) & gueltig & innen
         for i, j in zip(*np.nonzero(m)):
             v, u = float(qf[i, j]), float(umfeld[i, j])
@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 21 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 22 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -567,7 +567,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 21, "stunden": stunden,
+    json.dump({"lauf": run, "version": 22, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
