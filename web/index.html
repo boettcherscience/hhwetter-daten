@@ -847,6 +847,70 @@ function naechsterText(o) {
   const z = new Date(Math.round(new Date(n.zeit).getTime() / 300000) * 300000);
   return 'nächster ' + n.art + ': ' + uhr(z) + ' Uhr';
 }
+// Niederschlag aus dem Wettertext erkennen und „trocken ab …“ bestimmen
+const NASS = /regen|schnee|schauer|niesel|graupel|hagel|gewitter|gefr/i;
+function trockenText(zustaende, zeiten) {
+  if (!zustaende.length || !NASS.test(zustaende[0] || '')) return null;
+  for (let i = 1; i < zustaende.length; i++) if (zustaende[i] != null && !NASS.test(zustaende[i])) return 'trocken ab ' + uhr(new Date(zeiten[i])) + ' Uhr';
+  return 'Niederschlag hält bis mindestens ' + uhr(new Date(zeiten[zeiten.length - 1])) + ' Uhr an';
+}
+// Zeitschritte der Vorschau: gewählter Zeitpunkt, dann die kommenden 6 vollen Stunden
+function vorschauSchritte() {
+  const s0 = meta.schritte[idx], t0 = new Date(s0.zeit).getTime(), h0 = Math.floor(t0 / 3600e3) * 3600e3, out = [[idx, idx === 0 ? uhr(new Date()) : uhr(new Date(s0.zeit))]];
+  for (let k = 1; k <= 6; k++) {
+    const ziel = h0 + k * 3600e3;
+    let best = -1, bd = 8 * 60e3 + 1;
+    meta.schritte.forEach((s, i) => { const dd = Math.abs(new Date(s.zeit).getTime() - ziel); if (dd < bd) { bd = dd; best = i; } });
+    if (best >= 0) out.push([best, uhr(new Date(ziel))]);
+  }
+  return out;
+}
+// Wetter an beliebigen Punkten (Orte aus dem Ortsverzeichnis/OSM): Pixel aus den Wetterbildern der Zeitschritte
+const WXBILD = new Map();
+function wxBild(url) {
+  if (!WXBILD.has(url)) WXBILD.set(url, new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = url; }));
+  return WXBILD.get(url);
+}
+const PIX = document.createElement('canvas'); PIX.width = PIX.height = 1;
+async function wxPunkt(s, lat, lon) {
+  const quellen = [['wx_' + s.n + '.png?v=' + ver, meta.bounds]];
+  if (meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu)) quellen.push(['eu/' + s.eu + '_wx.png?v=' + ver, meta.eu.bounds]);
+  for (const [url, b] of quellen) {
+    const lo0 = b[0][0], la1 = b[0][1], lo1 = b[1][0], la0 = b[2][1];
+    if (lon < lo0 || lon > lo1 || lat < la0 || lat > la1) continue;
+    const im = await wxBild(url); if (!im) continue;
+    const x = Math.min(im.width - 1, Math.floor((lon - lo0) / (lo1 - lo0) * im.width));
+    const y = Math.min(im.height - 1, Math.floor((merc(la1) - merc(lat)) / (merc(la1) - merc(la0)) * im.height));
+    const c = PIX.getContext('2d', { willReadFrequently: true }); c.clearRect(0, 0, 1, 1); c.drawImage(im, x, y, 1, 1, 0, 0, 1, 1);
+    const d = c.getImageData(0, 0, 1, 1).data;
+    if (d[3] < 128) continue;
+    return { t: d[0] / 2 - 50, z: (meta.zustaende || [])[d[1]] || '' };
+  }
+  return null;
+}
+function vorschauDyn(name, lat, lon) {
+  const tab = document.createElement('table'); tab.className = 'vh';
+  const cap = document.createElement('caption'); cap.textContent = name; tab.appendChild(cap);
+  const warte = tab.insertRow().insertCell(); warte.colSpan = 3; warte.textContent = 'lädt …';
+  (async () => {
+    const reihen = vorschauSchritte();
+    const werte = await Promise.all(reihen.map(([i]) => wxPunkt(meta.schritte[i], lat, lon)));
+    tab.deleteRow(0);
+    reihen.forEach(([i, text], k) => {
+      const w = werte[k]; if (!w) return;
+      const tr = tab.insertRow(); tr.insertCell().textContent = text; tr.insertCell().textContent = w.z;
+      const c = tr.insertCell(); c.className = 't'; c.textContent = Math.round(w.t) + '°'; c.style.color = tfarbe(w.t);
+    });
+    // trocken ab: alle Zeitschritte bis +6 h prüfen
+    const ende = new Date(meta.schritte[idx].zeit).getTime() + 6 * 3600e3;
+    const idxs = meta.schritte.map((s, i) => i).filter(i => i >= idx && new Date(meta.schritte[i].zeit).getTime() <= ende);
+    const zs = await Promise.all(idxs.map(i => wxPunkt(meta.schritte[i], lat, lon)));
+    const tt = trockenText(zs.map(w => w ? w.z : null), idxs.map(i => meta.schritte[i].zeit));
+    if (tt) { const tr = tab.insertRow(), c = tr.insertCell(); c.colSpan = 3; c.className = 'nx'; c.textContent = tt; }
+    if (!tab.rows.length) { const c = tab.insertRow().insertCell(); c.colSpan = 3; c.textContent = 'keine Daten'; }
+  })();
+  return tab;
+}
 function vorschau(name) {
   const o = orte.find(x => x.name === name); if (!o) return null;
   const s0 = meta.schritte[idx], tab = document.createElement('table'); tab.className = 'vh';
@@ -868,7 +932,10 @@ function vorschau(name) {
     meta.schritte.forEach((s, i) => { const dd = Math.abs(new Date(s.zeit).getTime() - ziel); if (dd < bd) { bd = dd; best = i; } });
     if (best >= 0) zeile(best, uhr(new Date(ziel)));
   }
-  const nx = naechsterText(o);
+  const ende = t0 + 6 * 3600e3;
+  const idxs = meta.schritte.map((s, i) => i).filter(i => i >= idx && new Date(meta.schritte[i].zeit).getTime() <= ende);
+  const tt = trockenText(idxs.map(i => o.zustand[i]), idxs.map(i => meta.schritte[i].zeit));
+  const nx = tt || naechsterText(o);
   if (nx) { const tr = tab.insertRow(), c = tr.insertCell(); c.colSpan = 3; c.className = 'nx'; c.textContent = nx; }
   return tab;
 }
@@ -932,7 +999,8 @@ async function laden() {
     orteStil();
     const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: true, maxWidth: '260px', offset: 14 });
     for (const [id] of STUFE) {
-      const auf = e => { const p = e.features[0].properties, el = vorschau(p.name);
+      const auf = e => { const p = e.features[0].properties, g = e.features[0].geometry.coordinates;
+        const el = vorschau(p.name) || vorschauDyn(p.name, g[1], g[0]);
         if (el) pop.setLngLat(e.features[0].geometry.coordinates).setDOMContent(el).addTo(map); };
       map.on('mouseenter', id, e => { map.getCanvas().style.cursor = 'pointer'; auf(e); });
       map.on('click', id, auf);
