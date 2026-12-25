@@ -91,7 +91,7 @@ def zustand_index(typ, rate, wolken, nebel, boe_kmh, nacht):
     schnee = typ == TYPEN.index("snow")
     grenzen = np.where(schnee, 0.5, 1.0), np.where(schnee, 2.0, 4.0)
     stufe = np.where(rate < grenzen[0], 0, np.where(rate < grenzen[1], 1, 2))
-    nied = (rate >= STUFEN[0]) & (typ >= 0)
+    nied = (rate >= 0.85 * STUFEN[0]) & (typ >= 0)          # ab da ist der Niederschlag auf der Karte gut sichtbar (weicher Rand)
     z = np.where(nied, 6 + 3 * np.clip(typ, 0, len(TYPEN) - 1) + stufe, z)
     basis = 6 + 3 * len(TYPEN)
     z = np.where(nied & schnee & (boe >= 65), basis, z)
