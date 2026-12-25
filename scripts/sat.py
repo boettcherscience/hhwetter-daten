@@ -461,6 +461,17 @@ def kacheln_jetzt(zeit):
 _FASER = None
 
 
+# Farbwelt der Satellitenwolken. "s64": bisher (hell, Relief, leicht bläulich);
+# Werte nach WetterOnline: neutrales Mittelgrau (~180), dichte Wolken bis ~225, wenig Relief, dünne Wolken durchscheinend
+FARBEN = {
+    "s64": dict(L0=150, LS=100, LE=0.75, HP=1.4, REL=2.5, LO=120, HI=250, TINT=1.0, CI=(236, 241, 250), CA=1.0, AE=0.5),
+    "wo1": dict(L0=140, LS=56, LE=0.85, HP=0.7, REL=1.0, LO=125, HI=228, TINT=0.0, CI=(188, 190, 193), CA=0.85, AE=0.5),
+    "wo2": dict(L0=145, LS=62, LE=0.85, HP=1.2, REL=1.8, LO=125, HI=235, TINT=0.0, CI=(196, 198, 201), CA=0.9, AE=0.5),
+    "wo3": dict(L0=140, LS=56, LE=0.85, HP=0.7, REL=1.0, LO=125, HI=228, TINT=0.0, CI=(188, 190, 193), CA=0.75, AE=0.8),
+}
+FARBWELT = "wo1"   # S7.1 (WetterOnline-Grau)
+
+
 def wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=False, fz_extern=None, ir_bg=None):
     """Satellitenwolken in der Optik des Testbildes S6.4 (RGBA float, 0..255):
     - nachts: GeoColour-Helligkeit über dem dunklen Grund (Stadtlichter entfernt), tags: Wolkenhelligkeit t0_,
@@ -491,17 +502,18 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=False, fz_extern=None, ir
     s_t = np.clip(t0_, 0, 1) * 160.0                  # tagsüber: Wolkenhelligkeit aus dem Sichtkanal
     sg = (1 - tg_) * s_n + tg_ * s_t
     t0, t1 = 0.5 * sig, 55.0
-    a = np.clip((sg - t0) / (t1 - t0), 0, 1) ** 0.5 * 0.95
+    P = FARBEN[FARBWELT]
+    a = np.clip((sg - t0) / (t1 - t0), 0, 1) ** P["AE"] * 0.95
     v = 1 - np.exp(-sg / 70.0)
-    Lw = 150 + 100 * np.power(v, 0.75)
+    Lw = P["L0"] + P["LS"] * np.power(v, P["LE"])
     hp = sg - cv2.GaussianBlur(sg, (0, 0), px(5))
     stark = np.clip((sg - 40) / 60, 0, 1)
-    Lw = Lw + 1.4 * stark * hp
+    Lw = Lw + P["HP"] * stark * hp
     d = max(1, int(round(2 * sk)))
     bf = cv2.GaussianBlur(sg, (0, 0), px(2))
     sh = np.zeros_like(bf); sh[d:-d, d:-d] = bf[:-2 * d, :-2 * d] - bf[2 * d:, 2 * d:]
-    Lw = np.clip(Lw + 2.5 * np.clip((sg - 30) / 60, 0, 1) * sh, 120, 250)
-    tint = np.clip((Bc - R) / 40, -0.3, 1) * 0.5 * (1 - tg_)
+    Lw = np.clip(Lw + P["REL"] * np.clip((sg - 30) / 60, 0, 1) * sh, P["LO"], P["HI"])
+    tint = np.clip((Bc - R) / 40, -0.3, 1) * 0.5 * (1 - tg_) * P["TINT"]
     rgb = np.dstack([Lw - 4 * tint, Lw - 1 * tint, np.minimum(255, Lw + 3 * tint + 3)])
     A = a
     if ir is not None:
@@ -544,9 +556,9 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=False, fz_extern=None, ir
             av = np.clip(0.55 * 0.6 * h + 0.55 * h * fz_extern, 0, 0.8)
         except Exception as e:  # noqa: BLE001
             print("sat: Cirrusfasern nicht möglich:", repr(e)); av = 0.5 * h
-        av = av[..., None]; A3 = A[..., None]
+        av = av[..., None] * P["CA"]; A3 = A[..., None]
         na = av + A3 * (1 - av)
-        rgb = np.where(na > 1e-6, (np.array((236, 241, 250), np.float32) * av + rgb * A3 * (1 - av)) / np.maximum(na, 1e-6), rgb)
+        rgb = np.where(na > 1e-6, (np.array(P["CI"], np.float32) * av + rgb * A3 * (1 - av)) / np.maximum(na, 1e-6), rgb)
         A = na[..., 0]
     return np.dstack([rgb, A * 255 * gueltig]).clip(0, 255).astype(np.float32)
 
