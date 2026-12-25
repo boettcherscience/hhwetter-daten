@@ -63,8 +63,11 @@ def bild(zeit, w, h, box, ebene=None, wms=None):
             url = ((wms or WMS) + f"?service=WMS&version=1.3.0&request=GetMap&layers={ebene or EBENE}&styles=&crs=EPSG:3857"
                    f"&bbox={bx0:.1f},{by0:.1f},{bx1:.1f},{by1:.1f}&width={cw}&height={ch}&format=image/jpeg"
                    f"&time={zeit.strftime('%Y-%m-%dT%H:%M:%SZ')}")
-            for versuch in range(4):                  # Server antwortet bei Last gelegentlich mit Fehlertext
-                daten = holen(url)
+            for versuch in range(4):                  # Server antwortet bei Last gelegentlich mit Fehlertext oder 503
+                try:
+                    daten = holen(url)
+                except Exception as e:  # noqa: BLE001
+                    daten = str(e).encode()
                 try:
                     a = np.asarray(Image.open(io.BytesIO(daten)).convert("RGB"), np.float32)
                     break
