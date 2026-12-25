@@ -900,6 +900,45 @@ function flockeWeiss() {
   }
   return x.getImageData(0, 0, n, n);
 }
+function tropfenZeichnen(x, cx, cy, r) {
+  x.beginPath(); x.moveTo(cx, cy - 2.2 * r);
+  x.bezierCurveTo(cx + 0.4 * r, cy - 1.2 * r, cx + r, cy - 0.4 * r, cx + r, cy + 0.2 * r);
+  x.arc(cx, cy + 0.2 * r, r, 0, Math.PI, false);
+  x.bezierCurveTo(cx - r, cy - 0.4 * r, cx - 0.4 * r, cy - 1.2 * r, cx, cy - 2.2 * r); x.closePath();
+}
+function schneeregenBild() {
+  // Schneeflocke + Regentropfen nebeneinander
+  const fl = flockeWeiss(), n = 24, c = document.createElement('canvas'); c.width = 40; c.height = n;
+  const x = c.getContext('2d'); const t = document.createElement('canvas'); t.width = t.height = n; t.getContext('2d').putImageData(fl, 0, 0);
+  x.drawImage(t, 0, 0);
+  tropfenZeichnen(x, 31, 14, 4.2); x.fillStyle = '#ffffff'; x.strokeStyle = 'rgba(60,20,70,0.55)'; x.lineWidth = 1.6; x.fill(); x.stroke();
+  return x.getImageData(0, 0, 40, n);
+}
+function kugelnBild() {
+  // Hagel/Graupel: kleine weiße Kugeln
+  const n = 24, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
+  for (const [cx, cy, r] of [[7, 8, 3.6], [16, 7, 3.0], [12, 16, 3.8], [19.5, 16.5, 2.8]]) {
+    x.beginPath(); x.arc(cx, cy, r, 0, 2 * Math.PI); x.fillStyle = '#ffffff'; x.fill();
+    x.lineWidth = 1.4; x.strokeStyle = 'rgba(60,40,10,0.6)'; x.stroke();
+  }
+  return x.getImageData(0, 0, n, n);
+}
+function glaetteBild() {
+  // Warnschild nach Zeichen 114 (Schleuder-/Rutschgefahr): rot umrandetes Dreieck, schleuderndes Auto
+  const n = 44, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
+  const dr = (m) => { x.beginPath(); x.moveTo(n / 2, 3 + m); x.lineTo(n - 3 - m * 1.15, n - 5 - m * 0.6); x.lineTo(3 + m * 1.15, n - 5 - m * 0.6); x.closePath(); };
+  dr(0); x.fillStyle = '#d0021b'; x.fill(); x.lineWidth = 1.2; x.strokeStyle = 'rgba(0,0,0,0.45)'; x.stroke();
+  dr(5.5); x.fillStyle = '#ffffff'; x.fill();
+  // Auto von hinten (Dach, Karosserie, Räder) und zwei geschwungene Schleuderspuren darunter
+  x.fillStyle = '#111'; const m = n / 2;
+  x.beginPath(); x.moveTo(m - 4, 15); x.lineTo(m + 4, 15); x.lineTo(m + 6, 19.5); x.lineTo(m - 6, 19.5); x.closePath(); x.fill();
+  x.fillRect(m - 8, 19.5, 16, 5); x.fillRect(m - 7.5, 24.5, 3.4, 2.6); x.fillRect(m + 4.1, 24.5, 3.4, 2.6);
+  x.fillStyle = '#fff'; x.fillRect(m - 6.5, 21, 2.6, 1.6); x.fillRect(m + 3.9, 21, 2.6, 1.6);
+  x.lineWidth = 1.6; x.strokeStyle = '#111'; x.lineCap = 'round';
+  for (const dx of [-4, 4]) { x.beginPath(); x.moveTo(m + dx, 28); x.bezierCurveTo(m + dx - 6, 30.5, m + dx + 6, 33, m + dx - 1, 36.5); x.stroke(); }
+  return x.getImageData(0, 0, n, n);
+}
+const NSYM = { snow: 'flocke-w', sleet: 'sym-schneeregen', hail: 'sym-kugeln', freezing: 'sym-glaette' };
 const NBILD = new Map();
 async function nBild(url) {
   if (NBILD.has(url)) return NBILD.get(url);
@@ -945,7 +984,10 @@ async function schneeSymbole() {
           const py = Math.min(b.h - 1, Math.floor((merc(la1) - merc(ll.lat)) / (merc(la1) - merc(la0)) * b.h));
           const o = (py * b.w + px) * 4;
           if (b.d[o + 3] < 90) continue;                    // hier kein (sichtbarer) Niederschlag in dieser Quelle
-          if (nArt(b.d[o], b.d[o + 1], b.d[o + 2]) === 'snow') feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [ll.lng, ll.lat] }, properties: {} });
+          const art = nArt(b.d[o], b.d[o + 1], b.d[o + 2]);
+          // Glättewarnschild seltener (jedes 2. Feld in jeder 2. Reihe), es ist größer
+          if (NSYM[art] && (art !== 'freezing' || (row % 2 === 0 && Math.round(x / A) % 2 === 0)))
+            feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [ll.lng, ll.lat] }, properties: { bild: NSYM[art] } });
           break;
         }
       }
@@ -953,11 +995,14 @@ async function schneeSymbole() {
   }
   const daten = { type: 'FeatureCollection', features: feats };
   if (!map.hasImage('flocke-w')) map.addImage('flocke-w', flockeWeiss(), { pixelRatio: 2 });
+  if (!map.hasImage('sym-schneeregen')) map.addImage('sym-schneeregen', schneeregenBild(), { pixelRatio: 2 });
+  if (!map.hasImage('sym-kugeln')) map.addImage('sym-kugeln', kugelnBild(), { pixelRatio: 2 });
+  if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 });
   if (map.getSource('schnee-sym')) map.getSource('schnee-sym').setData(daten);
   else {
     map.addSource('schnee-sym', { type: 'geojson', data: daten });
     map.addLayer({ id: 'schnee-sym', type: 'symbol', source: 'schnee-sym',
-      layout: { 'icon-image': 'flocke-w', 'icon-size': 1, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+      layout: { 'icon-image': ['get', 'bild'], 'icon-size': 1, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
       paint: { 'icon-opacity': 0.9 } }, map.getLayer('b6') ? 'b6' : undefined);
   }
 }
