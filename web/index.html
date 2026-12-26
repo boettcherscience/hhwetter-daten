@@ -997,7 +997,11 @@ async function schneeSymbole() {
   if (!map.hasImage('flocke-w')) map.addImage('flocke-w', flockeWeiss(), { pixelRatio: 2 });
   if (!map.hasImage('sym-schneeregen')) map.addImage('sym-schneeregen', schneeregenBild(), { pixelRatio: 2 });
   if (!map.hasImage('sym-kugeln')) map.addImage('sym-kugeln', kugelnBild(), { pixelRatio: 2 });
-  if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 });
+  if (!map.hasImage('sym-glaette')) {
+    // Glättewarnung: Zeichen 114 als Bild (72 px hoch, 24 px auf der Karte); bis es geladen ist, die gezeichnete Fassung
+    map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 });
+    map.loadImage('glaette114.png').then(r => { if (map.hasImage('sym-glaette')) map.removeImage('sym-glaette'); map.addImage('sym-glaette', r.data, { pixelRatio: 3 }); }).catch(() => {});
+  }
   if (map.getSource('schnee-sym')) map.getSource('schnee-sym').setData(daten);
   else {
     map.addSource('schnee-sym', { type: 'geojson', data: daten });
