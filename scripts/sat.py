@@ -364,6 +364,23 @@ def modell_bedeckung(zeit):
     return None
 
 
+def schnee_entfernen(rgba, schnee, tg_, km_px):
+    """B1.2: Schneeflächen aus dem Satbild nehmen. Snow RGB: Schnee hell im Rot (0,8 µm), dunkel im Grün (1,6 µm)
+    und nicht lavendel (Eiswolken). Weiche Schwelle, Ränder um 1,5 km erweitert, nur bei Tageslicht."""
+    import cv2
+    R, G, B = schnee[..., 0], schnee[..., 1], schnee[..., 2]
+    def ss(x):
+        x = np.clip(x, 0, 1); return x * x * (3 - 2 * x)
+    w = ss((R - G - 40) / 60) * ss((R - 110) / 50) * (1 - ss((B - 140) / 40))
+    r = max(1, int(round(1.5 / km_px)))
+    w = cv2.dilate(w.astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    w = cv2.GaussianBlur(w, (0, 0), 0.8 / km_px)
+    w = np.clip(w, 0, 1) * np.clip(tg_ * 2, 0, 1)        # in der Dämmerung auslaufend
+    out = rgba.copy()
+    out[..., 3] = rgba[..., 3] * (1 - w)
+    return out
+
+
 def nacht_auffuellen(rgba, lat, lon, tg_, bed, tex):
     """N2.4: nachts dort, wo das Modell ab 6/8 bedeckt ist (voll bei 8/8), Lücken im Satbild mit Wolken
     in der Optik der Modellwolken füllen; das vorhandene Satsignal bleibt obenauf."""
@@ -455,9 +472,10 @@ def kacheln_jetzt(zeit):
                 print(f"sat[kacheln]: {ebene} fehlt ({str(e)[:80]})"); return None
         vis = opt("vis06_hrfi", tagant > 0.02)
         fog = opt("rgb_fog", tagant < 0.98)          # Nebel-RGB gibt es tagsüber nicht
-        return b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant
+        schnee = opt("rgb_snow", tagant > 0.05)      # Snow RGB (0,8 / 1,6 / 3,9 µm): Schnee rot-orange
+        return b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant, schnee
     with ThreadPoolExecutor(2) as pool:
-        for b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant in pool.map(holen_block, bloecke):
+        for b, (ex, ey), box, w, h, lat, lon, ys, geo, ir, vis, fog, tagant, schnee in pool.map(holen_block, bloecke):
             bx, by = b
             global _VERSATZ
             _VERSATZ = ((by - y0) * 256 - KRAND, (bx - x0) * 256 - KRAND)
@@ -468,6 +486,11 @@ def kacheln_jetzt(zeit):
             fz = FZ[np.ix_(gy % FZ.shape[0], gx % FZ.shape[1])]
             irb = np.interp(ys, mitten, zeilen)
             rgba = wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=True, fz_extern=fz, ir_bg=irb)
+            if schnee is not None:
+                try:
+                    rgba = schnee_entfernen(rgba, schnee, tg_, km_px)
+                except Exception as e:  # noqa: BLE001
+                    print("sat[kacheln]: Schneefilter fehlgeschlagen:", repr(e))
             if BED is not None and tagant < 0.98:
                 try:
                     rgba = nacht_auffuellen(rgba, lat, lon, tg_, BED, TX[np.ix_(gy % TX.shape[0], gx % TX.shape[1])])

@@ -1258,8 +1258,9 @@ async function laden() {
       layout: { 'icon-image': ['get', 'tk'], 'icon-anchor': 'center', 'icon-allow-overlap': false,
         'text-field': ['case', ['>', ['get', 's'], 0],
           ['format',
-            ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '  ', {},
-            ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.92, 'text-color': '#9fdcff' }, '\n', {},
+            // Schneehöhe linksbündig über dem Ortsnamen
+            ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.85, 'text-color': '#9fdcff' }, '\n', {},
+            ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
             ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }],
           ['format',
             ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
