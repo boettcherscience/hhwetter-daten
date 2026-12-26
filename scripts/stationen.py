@@ -504,7 +504,7 @@ def echos(st, akt):
 
 def bild_schreiben(name, R, F, arten, d2, datei, alpha=215):
     if True:
-        stufe = np.digitize(F, [0.25, 1.0, 3.0, 8.0])          # 0 = nichts, 1..4 = schwach … stark
+        stufe = np.digitize(F, [0.06, 1.0, 3.0, 8.0])          # 0 = nichts, 1..4 = schwach … stark
         grau = np.array([0, 120, 92, 64, 38], np.uint8)[stufe]
         # Blau = Grau + Art (0 unbekannt, 1 Regen, 2 Schneeregen, 3 Schnee, 4 gefrierend, 5 Hagel): unsichtbar, für Ortstexte
         # nur noch Datenbild für die Ortstexte (sichtbar sind die Vektorflächen): deckend, damit der Browser
