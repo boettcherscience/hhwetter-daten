@@ -246,7 +246,7 @@ function echoJetzt(lat, lon, temp) {
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
       const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x >= E.w || y >= E.h) continue;
       const o = (y * E.w + x) * 4;
-      if (E.d[o + 3] > 100 && E.d[o] < g) { g = E.d[o]; art = E.d[o + 2] - E.d[o]; }
+      if (E.d[o + 3] > 100 && E.d[o] < g) { g = E.d[o]; art = Math.round(E.d[o + 2] / 40); }
     }
     if (g === 999) continue;
     const st = g >= 110 ? 0 : g >= 80 ? 1 : 2;               // 120 schwach, 92 mäßig, 64/38 stark

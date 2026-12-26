@@ -487,8 +487,10 @@ def bild_schreiben(name, R, F, arten, d2, datei, alpha=215):
         stufe = np.digitize(F, [0.25, 1.0, 3.0, 8.0])          # 0 = nichts, 1..4 = schwach … stark
         grau = np.array([0, 120, 92, 64, 38], np.uint8)[stufe]
         # Blau = Grau + Art (0 unbekannt, 1 Regen, 2 Schneeregen, 3 Schnee, 4 gefrierend, 5 Hagel): unsichtbar, für Ortstexte
-        rgba = np.dstack([grau, grau, (grau + np.where(stufe > 0, arten, 0)).astype(np.uint8),
-                          np.where(stufe > 0, int(alpha), 0).astype(np.uint8)])
+        # nur noch Datenbild für die Ortstexte (sichtbar sind die Vektorflächen): deckend, damit der Browser
+        # beim Lesen nichts rundet; R = Stärke (Grauwert), B = Art x 40 (1 Regen, 2 Schneeregen, 3 Schnee, 4 gefrierend, 5 Hagel)
+        rgba = np.dstack([grau, np.zeros_like(grau), np.where(stufe > 0, arten.astype(np.uint16) * 40, 0).astype(np.uint8),
+                          np.where(stufe > 0, 255, 0).astype(np.uint8)])
         if name == "eu":                                       # im D2-Gebiet liegt das feinere D2-Echobild
             yy = (merc(R.la1) - (np.arange(R.h) + 0.5) / R.h * (merc(R.la1) - merc(R.la0)))
             la_ = np.degrees(np.arctan(np.sinh(yy)))
