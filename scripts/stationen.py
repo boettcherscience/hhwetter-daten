@@ -394,20 +394,40 @@ def echos(st, akt):
         n = int(2 * RAD_KM / PX_KM) + 1
         km = (np.arange(n) - n // 2) * PX_KM
         gx, gy = np.meshgrid(km, km)
-        f = np.zeros(gx.shape, np.float32)
-        for _ in range(rng.integers(3, 7)):
+        import cv2
+        ww_ = (a.get("ww") or "") if q == "metar" else ""
+        nur_niesel = bool(re.search(r"(DZ|SG)", ww_)) and not re.search(r"(RA|SN|PL|GR|GS|IC|UP)", ww_)
+        if nur_niesel:
+            # Sprühregen / Schneegriesel: nur Stufe 1, als offenes, lückiges Muster aus vielen kleinen Flecken
+            env = np.exp(-((gx / rng.uniform(6, 8.5)) ** 2 + (gy / rng.uniform(6, 8.5)) ** 2) / 2)
+            bp = cv2.GaussianBlur(rng.normal(0, 1, gx.shape).astype(np.float32), (0, 0), 0.7 / PX_KM) \
+                - 0.6 * cv2.GaussianBlur(rng.normal(0, 1, gx.shape).astype(np.float32), (0, 0), 2.5 / PX_KM)
+            bp /= (bp.std() + 1e-6)
+            fein = cv2.GaussianBlur(rng.normal(0, 1, gx.shape).astype(np.float32), (0, 0), 0.25 / PX_KM)
+            bp += 0.35 * fein / (fein.std() + 1e-6)
+            schwelle = 1.6 - 1.2 * env                      # innen dichter, außen nur noch einzelne Flecken
+            f = np.where(bp > schwelle, 1.0, 0.0).astype(np.float32) * (env > 0.2)
+            f = cv2.GaussianBlur(f, (0, 0), 0.12 / PX_KM)
+            st0, st1 = (meta.get("stufen_mm_h") or [0.06, 0.4])[:2]
+            f = np.where(f > 0.5, st0 * 1.0 + (st1 - st0) * 0.5 * f, f * st0 * 1.9).astype(np.float32)
+            f = np.minimum(f, st1 * 0.9)
+            art = "snow" if "SG" in ww_ and "DZ" not in ww_ else ("freezing" if "FZDZ" in ww_ else art)
+            vektor.append({"la": la, "lo": lo, "f": f, "art": art})
+            rate = 0
+        f = np.zeros(gx.shape, np.float32) if not nur_niesel else f
+        for _ in range(0 if nur_niesel else rng.integers(3, 7)):
             d = rng.normal(0, 4.5); w = rng.uniform(0, 2 * math.pi)
             cx, cy = d * math.cos(w), d * math.sin(w)
             rr = rng.uniform(1.5, 4.0)
             sx, sy = rr * rng.uniform(0.7, 1.4), rr * rng.uniform(0.7, 1.4)
             f += rng.uniform(0.6, 1.0) * np.exp(-(((gx - cx) / sx) ** 2 + ((gy - cy) / sy) ** 2) / 2)
-        import cv2
         rau = np.zeros_like(f)
         for sig_km, gew in ((3.0, 0.8), (1.0, 0.35), (0.3, 0.15)):       # grobe bis feine Unregelmäßigkeit
             r_ = cv2.GaussianBlur(rng.normal(0, 1, f.shape).astype(np.float32), (0, 0), sig_km / PX_KM)
             rau += gew * r_ / (r_.std() + 1e-6)
-        f = np.clip(f * (1 + 0.45 * rau), 0, None) * rate
-        vektor.append({"la": la, "lo": lo, "f": f, "art": art})
+        if not nur_niesel:
+            f = np.clip(f * (1 + 0.45 * rau), 0, None) * rate
+            vektor.append({"la": la, "lo": lo, "f": f, "art": art})
         # grobes Raster (Ortstexte, Art im Blaukanal)
         x0, y0 = R.px(la, lo)
         m_ = max(3, int(round(2 * RAD_KM / kp)) | 1)
