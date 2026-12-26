@@ -997,11 +997,6 @@ async function schneeSymbole() {
   if (!map.hasImage('flocke-w')) map.addImage('flocke-w', flockeWeiss(), { pixelRatio: 2 });
   if (!map.hasImage('sym-schneeregen')) map.addImage('sym-schneeregen', schneeregenBild(), { pixelRatio: 2 });
   if (!map.hasImage('sym-kugeln')) map.addImage('sym-kugeln', kugelnBild(), { pixelRatio: 2 });
-  if (!map.hasImage('sym-glaette')) {
-    // Glättewarnung: Zeichen 114 als Bild (72 px hoch, 24 px auf der Karte); bis es geladen ist, die gezeichnete Fassung
-    map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 });
-    map.loadImage('glaette114.png').then(r => { if (map.hasImage('sym-glaette')) map.removeImage('sym-glaette'); map.addImage('sym-glaette', r.data, { pixelRatio: 3 }); }).catch(() => {});
-  }
   if (map.getSource('schnee-sym')) map.getSource('schnee-sym').setData(daten);
   else {
     map.addSource('schnee-sym', { type: 'geojson', data: daten });
@@ -1382,7 +1377,9 @@ map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); if (meta
   if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());
 document.getElementById('e-precip').addEventListener('change', () => setTimeout(() => { if (meta) { schneeSymbole(); echoZeigen(idx); } }, 0));
-map.on('load', () => { if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
+map.on('load', () => { map.loadImage('glaette114.png').then(r => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', r.data, { pixelRatio: 3 }); })
+    .catch(() => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 }); });
+  if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 }
 </script>
 </body>
