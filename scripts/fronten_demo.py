@@ -1232,12 +1232,59 @@ def verfahren_runde5(F, kerne, nur=None):
     return {k: f() for k, f in rezepte.items() if nur is None or k in nur}
 
 
+def knicke_trennen(p, max_winkel=60.0, fenster_km=60.0, luecke_km=70.0, min_km=150.0):
+    """Keine scharfen Kurven: dreht die Front (gemessen über ±60 km) um mehr als 60°, endet sie dort
+    und setzt nach einer Lücke neu an. Zu kurze Reststücke entfallen."""
+    p = [tuple(q) for q in p]
+    if len(p) < 3:
+        return [p]
+    la0 = math.radians(sum(q[1] for q in p) / len(p))
+    xy = np.array([[q[0] * 111.32 * math.cos(la0), q[1] * 110.57] for q in p])
+    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    n = len(p)
+    winkel = np.zeros(n)
+    for i in range(n):
+        a = np.searchsorted(d, d[i] - fenster_km); b = np.searchsorted(d, d[i] + fenster_km)
+        a = max(0, min(a, i - 1)); b = min(n - 1, max(b, i + 1))
+        if a >= i or b <= i:
+            continue
+        v1 = xy[i] - xy[a]; v2 = xy[b] - xy[i]
+        if np.hypot(*v1) < 1e-6 or np.hypot(*v2) < 1e-6:
+            continue
+        cw = np.clip(np.dot(v1, v2) / (np.hypot(*v1) * np.hypot(*v2)), -1, 1)
+        winkel[i] = math.degrees(math.acos(cw))
+    schnitte = []
+    i = 0
+    while i < n:
+        if winkel[i] > max_winkel:
+            j = i
+            while j + 1 < n and winkel[j + 1] > max_winkel:
+                j += 1
+            k = i + int(np.argmax(winkel[i:j + 1]))
+            schnitte.append(k)
+            i = j + 1
+        else:
+            i += 1
+    if not schnitte:
+        return [p]
+    teile, start = [], 0
+    for k in schnitte:
+        ende = np.searchsorted(d, d[k] - luecke_km / 2)
+        if ende - start >= 2:
+            teile.append((start, ende))
+        start = np.searchsorted(d, d[k] + luecke_km / 2)
+    if n - start >= 2:
+        teile.append((start, n))
+    return [p[a:b] for a, b in teile if b - a >= 2 and d[b - 1] - d[a] >= min_km]
+
+
 def live_fronten(t850, rh850, u850, v850, pmsl, rr, cl, kerne):
     """Fronten für die Wetterkarte (Verfahren V5.4). Jede Linie ist so ausgerichtet, dass ihre Zugrichtung links
     der Linienrichtung liegt (dort zeichnet die Karte die Symbole)."""
     F = Felder(t850, rh850, u850, v850, pmsl, rr, cl, kerne)
     lin = verfahren_runde5(F, kerne, nur=("v4",))["v4"]
     feats = []
+    lin = [(a, t) for a, p in lin for t in knicke_trennen(p)]
     for a, p in lin:
         # Kaltfront zur warmen, Warmfront zur kalten Seite (theta_e der Frontzone); Okklusion/stationär nach dem Wind
         if seite_bestimmen(F, F._H, a, p) < 0:

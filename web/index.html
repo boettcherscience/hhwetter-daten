@@ -607,6 +607,15 @@ async function frontLaden(s) {
   sym('front-okkl', ['==', ['get', 'typ'], 'okkl'], 'f-okkl', 70);
 }
 const FRONT_EBENEN = ['front-linie', 'front-stat', 'front-kalt', 'front-warm', 'front-stat-w', 'front-okkl'];
+// Reihenfolge: Isobaren < Fronten < Hoch/Tief < Orte
+function ebenenOrdnen() {
+  const st = map.getStyle(); if (!st) return;
+  const ids = st.layers.map(l => l.id);
+  const orte = ids.find(id => /^orte-/.test(id));
+  if (!orte) return;
+  for (const id of FRONT_EBENEN) if (map.getLayer(id)) map.moveLayer(id, orte);
+  if (map.getLayer('druck')) map.moveLayer('druck', orte);
+}
 async function isoLaden(s) {
   let fc = { type: 'FeatureCollection', features: [] };
   if (s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu)) {
@@ -717,6 +726,7 @@ function zeigen(i) {
   }
   satZeigen(s);
   echoZeigen(i);
+  map.once('idle', ebenenOrdnen);
   map.once('idle', schneeSymbole);
   if (map.hasImage('sonne')) himmel();
   // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
