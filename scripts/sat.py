@@ -585,10 +585,16 @@ def wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=False, fz_extern=None, ir
     R, Bc = geo[..., 0], geo[..., 2]
     L = geo.mean(-1).astype(np.float32)
     m15 = cv2.medianBlur(np.clip(L, 0, 255).astype(np.uint8), ip(15)).astype(np.float32)
-    licht = (((R - Bc) > 12) & (L > 30)) | ((L - m15) > 22) & ((R - Bc) > 0)
+    gelb = ((R - Bc) > 12) & (L > 30)
+    licht = gelb | ((L - m15) > 22) & ((R - Bc) > 0)
+    # weiß übersteuerte Kerne großer Städte (z. B. Hamburg, Berlin): deutlich heller als die Umgebung (15/41 km)
+    # und in der Nähe gelber Lichter – sonst bleibt nachts ein heller „Klops“ über der Wolkendecke
+    m41 = cv2.medianBlur(np.clip(L, 0, 255).astype(np.uint8), ip(41)).astype(np.float32)
+    nahe = cv2.dilate(gelb.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ip(5), ip(5)))) > 0
+    licht = licht | ((((L - m15) > 15) | ((L - m41) > 25)) & nahe)
     licht = cv2.dilate(licht.astype(np.uint8), np.ones((ip(7), ip(7)), np.uint8)) > 0
     Lc = L.copy()
-    for k in (9, 21, 41):
+    for k in (9, 21, 41, 61):
         med = cv2.medianBlur(np.clip(np.where(licht, m15, Lc), 0, 255).astype(np.uint8), ip(k)).astype(np.float32)
         Lc = np.where(licht, med, Lc)
     gueltig = ok > 0.5
