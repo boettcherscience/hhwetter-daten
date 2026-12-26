@@ -613,6 +613,8 @@ function ebenenOrdnen() {
   const ids = st.layers.map(l => l.id);
   const orte = ids.find(id => /^orte-/.test(id));
   if (!orte) return;
+  const isos = ids.filter(id => /^iso\d/.test(id));
+  for (const id of isos) map.moveLayer(id, orte);           // Isobaren (mit Beschriftung) zuunterst dieser Gruppe
   for (const id of FRONT_EBENEN) if (map.getLayer(id)) map.moveLayer(id, orte);
   if (map.getLayer('druck')) map.moveLayer('druck', orte);
 }
