@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 32 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 33 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -456,6 +456,9 @@ def main():
         kv = np.clip(gaussian_filter(kv.astype("float32"), 1.0) * 1.5, 0, 1)
         # Darstellung wie die Satellitenwolken: 1,5-fache Auflösung, geschärfte Ränder, Schauerwolken heller
         B.save_webp(B.wolken_echt(c, w_eu.astype("float32"), up=1.0, kv=kv, km_px=2.87), f"eu/{key}_clouds.webp")
+        if s <= 12:                                     # Bedeckung im ganzen Europa-Gebiet (für das Nacht-Satbild, sat.py)
+            B.save_png(np.dstack([(np.clip(np.nan_to_num(G(cl), nan=0.0) / 100.0, 0, 1) * 255).astype(np.uint8)] * 3
+                                 + [np.full(c.shape, 255, np.uint8)]), f"eu/{key}_bed.png")
         if s <= 10:                                     # Testebene: Modellbedeckung unbearbeitet
             roh = np.zeros(c.shape + (4,), np.uint8); roh[..., :3] = 255
             roh[..., 3] = (np.clip(c, 0, 1) * 230 * w_eu).astype(np.uint8)
@@ -576,7 +579,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 32, "stunden": stunden,
+    json.dump({"lauf": run, "version": 33, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

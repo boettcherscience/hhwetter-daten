@@ -326,6 +326,71 @@ def _fasern_periodisch(sk, winkel, n=1024):
     return np.clip(0.55 + 0.35 * (0.6 * out[0] + 0.4 * out[1]), 0, 1).astype(np.float32)
 
 
+def _textur_periodisch(sk, n=1024):
+    """Wattige Mehrskalen-Textur wie die Modellwolken (build._wo_textur), aber nahtlos kachelbar."""
+    import cv2
+    rng = np.random.default_rng(4242)
+    wn = rng.standard_normal((n, n)).astype(np.float32)
+    rd = int(40 * sk + 20)
+    wp = np.pad(wn, rd, mode="wrap")
+    t = np.zeros_like(wp)
+    for sig, gw in ((0.8, 0.2), (2.8, 0.3), (5.8, 0.3), (11.5, 0.2)):
+        o = cv2.GaussianBlur(wp, (0, 0), max(0.5, sig * sk))
+        t += gw * o / max(float(o.std()), 1e-6)
+    return t[rd:rd + n, rd:rd + n]
+
+
+def modell_bedeckung(zeit):
+    """ICON-EU-Gesamtbedeckung (0..1) zur Satellitenzeit aus eu/<Stunde>_bed.png, mit Grenzen; sonst None."""
+    import glob
+    meta_eu = os.path.join(ZIEL, "..", "eu", "meta.json")
+    kand = []
+    for d in (0, -1, 1, -2, 2):
+        k = (zeit + dt.timedelta(minutes=30) + dt.timedelta(hours=d)).strftime("%Y%m%d%H")
+        kand.append(os.path.join(ZIEL, "..", "eu", f"{k}_bed.png"))
+    for pf in kand:
+        if os.path.exists(pf):
+            try:
+                b = json.load(open(meta_eu))["bounds"] if os.path.exists(meta_eu) else None
+            except Exception:  # noqa: BLE001
+                b = None
+            if b is None:
+                LON0, LON1, LAT0, LAT1 = BEREICHE["eu"][0]
+                b = [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]
+            c = np.asarray(Image.open(pf).convert("L"), np.float32) / 255.0
+            print("sat: Modellbedeckung für die Nacht aus", os.path.basename(pf))
+            return c, b
+    print("sat: keine Modellbedeckung gefunden", glob.glob(os.path.join(ZIEL, "..", "eu", "*_bed.png"))[:3])
+    return None
+
+
+def nacht_auffuellen(rgba, lat, lon, tg_, bed, tex):
+    """N2.4: nachts dort, wo das Modell ab 6/8 bedeckt ist (voll bei 8/8), Lücken im Satbild mit Wolken
+    in der Optik der Modellwolken füllen; das vorhandene Satsignal bleibt obenauf."""
+    import cv2
+    c_img, b = bed
+    lo0, la1, lo1, la0 = b[0][0], b[0][1], b[1][0], b[2][1]
+    h, w = c_img.shape
+    mx = ((lon - lo0) / (lo1 - lo0) * w).astype(np.float32)
+    ys = np.array([merc(v) for v in lat])
+    my = ((merc(la1) - ys) / (merc(la1) - merc(la0)) * h).astype(np.float32)
+    MX, MY = np.meshgrid(mx, my)
+    c = cv2.remap(cv2.GaussianBlur(c_img, (0, 0), 0.8), MX, MY, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    x = np.clip((c - 0.75) / 0.25, 0, 1); wgt = x * x * (3 - 2 * x) * (1 - tg_)
+    if wgt.max() < 0.01:
+        return rgba
+    f = np.clip(c + 0.16 * tex * (0.4 + 4 * c * (1 - c)), 0, 1)
+    af = np.power(np.clip((f - 0.08) / 0.55, 0, 1), 0.85) * 0.94 * wgt
+    Lf = np.clip(140 + 60 * np.power(f, 0.85), 125, 228)
+    a_s = rgba[..., 3] / 255.0
+    A = a_s + af * (1 - a_s)
+    out = rgba.copy()
+    for i in range(3):
+        out[..., i] = np.where(A > 1e-4, (rgba[..., i] * a_s + Lf * af * (1 - a_s)) / np.maximum(A, 1e-4), rgba[..., i])
+    out[..., 3] = A * 255
+    return out
+
+
 def kacheln_jetzt(zeit):
     import cv2
     from concurrent.futures import ThreadPoolExecutor
@@ -349,6 +414,8 @@ def kacheln_jetzt(zeit):
     zeilen, mitten = np.array(zeilen)[::-1], np.array(mitten)[::-1]
     winkel = _FASER if _FASER is not None else 40
     FZ = _fasern_periodisch(sk, winkel)
+    BED = modell_bedeckung(zeit)
+    TX = _textur_periodisch(sk * 0.66 / 0.77) if BED is not None else None
     ziel = os.path.join(ZIEL, "kacheln")
     import shutil
     shutil.rmtree(ziel, ignore_errors=True)
@@ -401,6 +468,11 @@ def kacheln_jetzt(zeit):
             fz = FZ[np.ix_(gy % FZ.shape[0], gx % FZ.shape[1])]
             irb = np.interp(ys, mitten, zeilen)
             rgba = wolken_s64(geo, ir, t0_, tg_, ok, km_px, km_filter=True, fz_extern=fz, ir_bg=irb)
+            if BED is not None and tagant < 0.98:
+                try:
+                    rgba = nacht_auffuellen(rgba, lat, lon, tg_, BED, TX[np.ix_(gy % TX.shape[0], gx % TX.shape[1])])
+                except Exception as e:  # noqa: BLE001
+                    print("sat[kacheln]: Nacht-Auffüllung fehlgeschlagen:", repr(e))
             rgba = rgba[KRAND:-KRAND, KRAND:-KRAND].clip(0, 255)
             # nur innerhalb des Europa-Datengebiets (wie Niederschlag/Modell), sonst ragt das Satbild darüber hinaus
             lo_c, la_c = lon[KRAND:-KRAND], lat[KRAND:-KRAND]
