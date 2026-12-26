@@ -48,7 +48,7 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-CACHE_VERSION = 5   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
+CACHE_VERSION = 6   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
@@ -80,6 +80,12 @@ def sonnenhoehe_grad(lat, lon, zeit):
     dekl = np.radians(-23.44) * np.cos(2 * np.pi * (zeit.timetuple().tm_yday + 10) / 365)
     stw = np.radians(15 * (zeit.hour + zeit.minute / 60 - 12)) + lon
     return np.degrees(np.arcsin(np.sin(lat) * np.sin(dekl) + np.cos(lat) * np.cos(dekl) * np.cos(stw)))
+
+
+def schnee_code(cm):
+    """Schneehöhe (cm) für das Wetterraster: bis 150 cm direkt, darüber 150 + (cm - 150) / 5 (bis 670 cm)."""
+    cm = np.clip(np.nan_to_num(np.asarray(cm, dtype=np.float64), nan=0.0), 0, 670)
+    return np.where(cm <= 150, np.round(cm), 150 + np.round((cm - 150) / 5)).astype(np.uint8)
 
 
 def zustand_index(typ, rate, wolken, nebel, boe_kmh, nacht):
@@ -1121,7 +1127,7 @@ def main():
                 e = eu_orte.get(o["name"], {})
                 o["temp"].append(e.get("temp", {}).get(eu_key))
                 o["zustand"].append(e.get("zustand", {}).get(eu_key))
-                o["schnee"].append(None)
+                o["schnee"].append(e.get("schnee", {}).get(eu_key))
                 continue
             k = o["_k"]
             j, i = o["_ji"]
@@ -1152,6 +1158,7 @@ def main():
             wx = np.zeros(k4.shape + (4,), dtype=np.uint8)
             wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
             wx[..., 1] = zc.astype(np.uint8)
+            wx[..., 2] = schnee_code(hsnow[k4] * 100.0 if hsnow is not None else np.zeros(k4.shape))
             wx[..., 3] = np.where(inside[sl] & (tt > -98), 255, 0).astype(np.uint8)
             save_png(wx, f"wx_{n}.png")
         except Exception as e:  # noqa: BLE001

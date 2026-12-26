@@ -272,7 +272,9 @@ function wxWert(lat, lon) {
     if (r.d[o + 3] < 128) continue;
     let z = (meta.zustaende || [])[r.d[o + 1]] || '';
     if (idx === 0 && KLAR_Z.concat(['Nebel']).includes(z)) { const ze = echoJetzt(lat, lon, r.d[o] / 2 - 50); if (ze) z = ze; else if (z !== 'Nebel' && nebelJetzt(lat, lon)) z = 'Nebel'; }
-    return { t: r.d[o] / 2 - 50, z };
+    // B = Schneehöhe: bis 150 cm direkt, darüber 150 + (cm - 150) / 5
+    const b = r.d[o + 2], sn = b <= 150 ? b : 150 + (b - 150) * 5;
+    return { t: r.d[o] / 2 - 50, z, s: sn };
   }
   return null;
 }
@@ -342,7 +344,7 @@ function orteMinimum(erzwingen) {
       if (!gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst)) continue;
       const w = wxWert(o[1], o[2]);
       if (!w) continue;
-      gew.push(p); gaz.push({ name: o[0], lat: o[1], lon: o[2], t: w.t, z: w.z });
+      gew.push(p); gaz.push({ name: o[0], lat: o[1], lon: o[2], t: w.t, z: w.z, s: w.s || 0 });
     }
   }
   // Kleinste Orte (Dörfer, Weiler, Ortsteile) direkt aus den OpenStreetMap-Kartenkacheln
@@ -364,7 +366,7 @@ function orteMinimum(erzwingen) {
         if (verdeckt(p) || !gew.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= abst * fak)) continue;
         const w = wxWert(o.lat, o.lon);
         if (!w) continue;
-        namen.add(o.name); gew.push(p); gaz.push({ name: o.name, lat: o.lat, lon: o.lon, t: w.t, z: w.z });
+        namen.add(o.name); gew.push(p); gaz.push({ name: o.name, lat: o.lat, lon: o.lon, t: w.t, z: w.z, s: w.s || 0 });
       }
     }
   }
@@ -385,7 +387,7 @@ function orteDaten() {
         stufe: o.gruppe === 'hamburg' ? 4 : o.prio, extra: EXTRA.has(o.name) ? 1 : 0 } };
   });
   for (const g of GAZWAHL) f.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [g.lon, g.lat] },
-    properties: { name: g.name, z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), tk: 'tk|' + Math.round(g.t) + '|' + tfarbe(g.t), s: 0, sc: '', stufe: 9, extra: 1, gaz: 1 } });
+    properties: { name: g.name, z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), tk: 'tk|' + Math.round(g.t) + '|' + tfarbe(g.t), s: g.s > 0 ? g.s : 0, sc: g.s > 0 ? ' ' + g.s + ' cm' : '', stufe: 9, extra: 1, gaz: 1 } });
   return { type: 'FeatureCollection', features: f };
 }
 

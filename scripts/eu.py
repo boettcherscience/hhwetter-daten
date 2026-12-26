@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 34 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 35 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -381,7 +381,7 @@ def main():
         for o in liste:
             _, k = tree.query(B.xyz(float(o[1]), float(o[2])))
             gi = int(np.argmin(np.abs(GLAT[:, 0] - float(o[1])))); gj = int(np.argmin(np.abs(GLON[0, :] - float(o[2]))))
-            orte[o[0]] = {"k": int(k), "ij": (gi, gj), "temp": {}, "zustand": {}}
+            orte[o[0]] = {"k": int(k), "ij": (gi, gj), "temp": {}, "zustand": {}, "schnee": {}}
 
     stunden = []
     SIG = 1.2
@@ -391,7 +391,7 @@ def main():
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=8)
     futs = {}
-    VARS = ["T_2M", "CLCT", "WW", "TOT_PREC", "SNOW_GSP", "VMAX_10M", "U_10M", "V_10M", "PMSL"] + \
+    VARS = ["T_2M", "CLCT", "WW", "TOT_PREC", "SNOW_GSP", "VMAX_10M", "U_10M", "V_10M", "PMSL", "H_SNOW"] + \
            [f"{v}/lvt1/100/lv1/85000" for v in ("T", "RELHUM", "U", "V")]
 
     def vorladen(ld, alle=True):
@@ -418,6 +418,7 @@ def main():
             if ld >= 0:
                 vorladen(ld, alle=ld >= lead)
         t2, cl, ww = f("T_2M", lead), f("CLCT", lead), f("WW", lead)
+        hs = f("H_SNOW", lead)                                   # Schneehöhe (m)
         tp1, tp0 = f("TOT_PREC", lead), f("TOT_PREC", lead - 1)
         sn1, sn0 = f("SNOW_GSP", lead), f("SNOW_GSP", lead - 1)
         vmax, u, v = f("VMAX_10M", lead), f("U_10M", lead), f("V_10M", lead)
@@ -484,6 +485,7 @@ def main():
             wx = np.zeros(tt.shape + (4,), dtype=np.uint8)
             wx[..., 0] = np.clip(np.round((tt + 50.0) * 2.0), 0, 254).astype(np.uint8)
             wx[..., 1] = zc.astype(np.uint8)
+            wx[..., 2] = B.schnee_code(G(hs)[sl] * 100.0 if hs is not None else np.zeros(tt.shape))
             wx[..., 3] = np.where(tt > -98, 255, 0).astype(np.uint8)
             B.save_png(wx, f"eu/{key}_wx.png")
         except Exception as e:  # noqa: BLE001
@@ -567,6 +569,9 @@ def main():
                                                 B.sonnenhoehe_grad(float(lat[k]), float(lon[k]), valid) < -1))]
             o["temp"][key] = round(t, 1)
             o["zustand"][key] = z
+            if hs is not None and np.isfinite(hs[k]):
+                cm = float(hs[k]) * 100.0
+                o["schnee"][key] = int(round(cm)) if cm >= 0.5 else 0
         stunden.append(key)
         B.log("EU Stunde", key, "fertig")
 
@@ -579,7 +584,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 34, "stunden": stunden,
+    json.dump({"lauf": run, "version": 35, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
