@@ -76,7 +76,6 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 <div id="legende" class="box">
 <div id="ebenen">
   <label><input type="checkbox" id="e-precip" checked> Niederschlag</label>
-  <div style="font-size:10px;opacity:.8;margin:-1px 0 2px 18px"><span style="display:inline-block;width:9px;height:9px;background:#4a4a4a;vertical-align:-1px"></span> aus Stationsmeldung ergänzt (Test)</div>
   <label><input type="checkbox" id="e-fog" checked> Nebel</label>
   <label><input type="checkbox" id="e-clouds" checked> Wolken</label>
   <input type="hidden" id="w-var" value="w2">
@@ -873,19 +872,19 @@ function echoZeigen(i) {
   const sn = meta.schritte[i] && meta.schritte[i].n;
   const folge = i > 0 && ECHO && (ECHO.schritte || []).includes(sn);
   const an = (i === 0 || folge) && ECHO && document.getElementById('e-precip').checked;
-  for (const n of ['eu', 'd2']) {
-    const id = 'echo-' + n, E = ECHO && ECHO[n];
-    if (an && E) {
-      const url = 'stationen/echo_' + n + (i === 0 ? '' : '_' + sn) + '.png?v=' + encodeURIComponent(ECHO.zeit || ver), src = map.getSource(id);
-      if (src) src.updateImage({ url, coordinates: E.bounds });
-      else {
-        map.addSource(id, { type: 'image', url, coordinates: E.bounds });
-        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 0.9, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } },
-          map.getLayer('b6') ? 'b6' : undefined);
-      }
+  // Darstellung als Vektorflächen (200-m-Ränder, Radarfarben); die Rasterbilder dienen nur noch den Ortstexten
+  for (const n of ['eu', 'd2']) if (map.getLayer('echo-' + n)) map.setLayoutProperty('echo-' + n, 'visibility', 'none');
+  const url = ECHO && ECHO.vec ? 'stationen/echo_vec' + (i === 0 ? '' : '_' + sn) + '.geojson?v=' + encodeURIComponent(ECHO.zeit || ver) : null;
+  if (an && url) {
+    const src = map.getSource('echo-vec');
+    if (src) src.setData(url);
+    else {
+      map.addSource('echo-vec', { type: 'geojson', data: url });
+      map.addLayer({ id: 'echo-vec', type: 'fill', source: 'echo-vec', paint: { 'fill-color': ['get', 'c'], 'fill-opacity': ['get', 'a'], 'fill-antialias': true } },
+        map.getLayer('b6') ? 'b6' : undefined);
     }
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an && E ? 'visible' : 'none');
   }
+  if (map.getLayer('echo-vec')) map.setLayoutProperty('echo-vec', 'visibility', an && url ? 'visible' : 'none');
 }
 function flockeWeiss() {
   const n = 24, c = document.createElement('canvas'); c.width = c.height = n;

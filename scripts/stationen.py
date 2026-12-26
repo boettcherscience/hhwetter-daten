@@ -276,6 +276,61 @@ class Raster:
         return int(self.a[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1].max())
 
 
+RAD_KM = 17.0
+PX_KM = 0.2                                    # 200 m
+
+
+def art_aus_temperatur(temp_raster, la, lo):
+    for R, im in temp_raster:
+        if not R.drin(la, lo):
+            continue
+        h, w = im.shape[:2]
+        x = int((lo - R.lo0) / (R.lo1 - R.lo0) * w); y = int((merc(R.la1) - merc(la)) / (merc(R.la1) - merc(R.la0)) * h)
+        x, y = min(max(x, 0), w - 1), min(max(y, 0), h - 1)
+        if im[y, x, 3] < 128:
+            continue
+        t = im[y, x, 0] / 2.0 - 50.0
+        return "snow" if t <= 0.5 else "sleet" if t <= 2.0 else "rain"
+    return "rain"
+
+
+def konturen(vektor, palette, stufen, faktor=1.0, versatz=None, deckkraft=0.92):
+    """Gefüllte Konturen (GeoJSON) der Echofelder in den Radarfarben, je Stufe ein Band."""
+    import contourpy
+    feats = []
+    for i, e in enumerate(vektor):
+        f = e["f"] * faktor
+        if f.max() < stufen[0]:
+            continue
+        n = f.shape[0]; c0 = n // 2
+        la, lo = e["la"], e["lo"]
+        if versatz is not None:
+            dlo, dla = versatz[i]; la, lo = la + dla, lo + dlo
+        kx = PX_KM / (111.32 * math.cos(math.radians(la))); ky = PX_KM / 110.57
+        gen = contourpy.contour_generator(z=np.pad(f, 1), fill_type=contourpy.FillType.OuterOffset)
+        farben = palette.get(e["art"]) or palette["rain"]
+        for si in range(len(stufen)):
+            unten = stufen[si]; oben = stufen[si + 1] if si + 1 < len(stufen) else 1e9
+            if f.max() < unten:
+                break
+            punkte, offs = gen.filled(unten, oben)
+            polys = []
+            for pts, of in zip(punkte, offs):
+                ringe = []
+                for r0, r1 in zip(of[:-1], of[1:]):
+                    ring = pts[r0:r1]
+                    if len(ring) < 4:
+                        continue
+                    xs = lo + (ring[:, 0] - 1 - c0) * kx; ys = la - (ring[:, 1] - 1 - c0) * ky
+                    ringe.append([[round(float(a), 5), round(float(b), 5)] for a, b in zip(xs, ys)])
+                if ringe:
+                    polys.append(ringe)
+            if polys:
+                feats.append({"type": "Feature", "properties": {"c": farben[min(si, len(farben) - 1)], "a": deckkraft},
+                              "geometry": {"type": "MultiPolygon", "coordinates": polys}})
+    return {"type": "FeatureCollection", "features": feats}
+
+
 def echos(st, akt):
     meta_p = os.path.join(SITE, "meta.json")
     if not os.path.exists(meta_p):
@@ -298,6 +353,15 @@ def echos(st, akt):
         felder["eu"] = np.zeros((eu.h, eu.w), np.float32)
         arten["eu"] = np.zeros((eu.h, eu.w), np.uint8)
     ART = {"rain": 1, "sleet": 2, "snow": 3, "freezing": 4, "hail": 5}
+    vektor = []
+    temp_raster = []
+    for pfad, b in ((os.path.join(SITE, "wx_0.png"), meta.get("bounds")),
+                    (os.path.join(SITE, "eu", f"{s0.get('eu')}_wx.png"), (meta.get("eu") or {}).get("bounds"))):
+        if b and os.path.exists(pfad):
+            try:
+                temp_raster.append((Raster(None, b, 10), np.asarray(Image.open(pfad).convert("RGBA"))))
+            except Exception as e:  # noqa: BLE001
+                log("Echos: Wetterraster nicht lesbar", pfad, repr(e))
     jetzt = time.time()
     n_meld = n_echo = 0
     for k, a in akt.items():
@@ -322,35 +386,40 @@ def echos(st, akt):
         R = d2 if ziel == "d2" else eu
         F = felder[ziel]
         kp = R.km_px(la)
+        # Niederschlagsart: Meldung (METAR), sonst aus der Temperatur am Ort (Wetterraster des Modells)
+        art = a["art"] or art_aus_temperatur(temp_raster, la, lo)
         seed = int(hashlib.md5(f"{k}{slot(a['t'])}".encode()).hexdigest()[:8], 16)
         rng = np.random.default_rng(seed)
-        x0, y0 = R.px(la, lo)
-        rad = int(16 / kp) + 2
-        xs0, ys0 = int(x0) - rad, int(y0) - rad
-        gx, gy = np.meshgrid(np.arange(2 * rad + 1) + xs0, np.arange(2 * rad + 1) + ys0)
+        # Feld im 200-m-Raster (34 km x 34 km um die Station): 3–6 Zellen, feiner unregelmäßiger Rand
+        n = int(2 * RAD_KM / PX_KM) + 1
+        km = (np.arange(n) - n // 2) * PX_KM
+        gx, gy = np.meshgrid(km, km)
         f = np.zeros(gx.shape, np.float32)
-        for _ in range(rng.integers(3, 7)):                       # 3–6 Zellen im Umkreis von ca. 10 km
-            d = rng.normal(0, 4.5) ; w = rng.uniform(0, 2 * math.pi)
-            cx, cy = x0 + d * math.cos(w) / kp, y0 + d * math.sin(w) / kp
-            rr = rng.uniform(1.5, 4.0) / kp
+        for _ in range(rng.integers(3, 7)):
+            d = rng.normal(0, 4.5); w = rng.uniform(0, 2 * math.pi)
+            cx, cy = d * math.cos(w), d * math.sin(w)
+            rr = rng.uniform(1.5, 4.0)
             sx, sy = rr * rng.uniform(0.7, 1.4), rr * rng.uniform(0.7, 1.4)
             f += rng.uniform(0.6, 1.0) * np.exp(-(((gx - cx) / sx) ** 2 + ((gy - cy) / sy) ** 2) / 2)
-        rau = rng.normal(0, 1, f.shape).astype(np.float32)
-        try:
-            import cv2
-            rau = cv2.GaussianBlur(rau, (0, 0), max(0.8, 0.9 / kp))
-        except Exception:  # noqa: BLE001
-            pass
-        rau = rau / (rau.std() + 1e-6)
-        f = f * (1 + 0.35 * rau) * rate
-        y_0, y_1, x_0, x_1 = max(0, ys0), min(F.shape[0], ys0 + f.shape[0]), max(0, xs0), min(F.shape[1], xs0 + f.shape[1])
+        import cv2
+        rau = np.zeros_like(f)
+        for sig_km, gew in ((3.0, 0.8), (1.0, 0.35), (0.3, 0.15)):       # grobe bis feine Unregelmäßigkeit
+            r_ = cv2.GaussianBlur(rng.normal(0, 1, f.shape).astype(np.float32), (0, 0), sig_km / PX_KM)
+            rau += gew * r_ / (r_.std() + 1e-6)
+        f = np.clip(f * (1 + 0.45 * rau), 0, None) * rate
+        vektor.append({"la": la, "lo": lo, "f": f, "art": art})
+        # grobes Raster (Ortstexte, Art im Blaukanal)
+        x0, y0 = R.px(la, lo)
+        m_ = max(3, int(round(2 * RAD_KM / kp)) | 1)
+        fr = cv2.resize(f, (m_, m_), interpolation=cv2.INTER_AREA)
+        xs0, ys0 = int(round(x0)) - m_ // 2, int(round(y0)) - m_ // 2
+        y_0, y_1, x_0, x_1 = max(0, ys0), min(F.shape[0], ys0 + m_), max(0, xs0), min(F.shape[1], xs0 + m_)
         if y_1 <= y_0 or x_1 <= x_0:
             continue
-        teil = f[y_0 - ys0:y_1 - ys0, x_0 - xs0:x_1 - xs0]
+        teil = fr[y_0 - ys0:y_1 - ys0, x_0 - xs0:x_1 - xs0]
         hoeher = teil > F[y_0:y_1, x_0:x_1]
         F[y_0:y_1, x_0:x_1] = np.where(hoeher, teil, F[y_0:y_1, x_0:x_1])
-        # Niederschlagsart der Meldung (METAR) für die Ortstexte; DWD-Messung ohne Art = 0
-        arten[ziel][y_0:y_1, x_0:x_1] = np.where(hoeher, ART.get(a["art"] or "", 0), arten[ziel][y_0:y_1, x_0:x_1])
+        arten[ziel][y_0:y_1, x_0:x_1] = np.where(hoeher, ART.get(art, 0), arten[ziel][y_0:y_1, x_0:x_1])
         n_echo += 1
     os.makedirs(ZIEL, exist_ok=True)
     aus = {"zeit": s0["zeit"], "meldungen": n_meld, "ergaenzt": n_echo, "schritte": []}
@@ -359,6 +428,9 @@ def echos(st, akt):
             continue
         bild_schreiben(name, R, felder[name], arten[name], d2, f"echo_{name}.png")
         aus[name] = {"bounds": R.b}
+    PAL, STF = meta.get("palette") or {}, meta.get("stufen_mm_h") or [0.06, 0.4, 1.9, 8.1, 35.8, 150]
+    json.dump(konturen(vektor, PAL, STF), open(os.path.join(ZIEL, "echo_vec.geojson"), "w"), separators=(",", ":"))
+    aus["vec"] = True
     # Folgeschritte: mit der Zugbahn (Satellit, Europa) verschieben und bis +2 h ins Modell ausblenden
     fl = os.path.join(HERE, "..", "satfluss.npz")
     if n_echo and os.path.exists(fl):
@@ -391,6 +463,17 @@ def echos(st, akt):
                     F = cv2.remap(felder[name], gx - fx * k, gy - fy * k, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
                     Ar = cv2.remap(arten[name], gx - fx * k, gy - fy * k, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
                     bild_schreiben(name, R, F * w_, Ar, d2, f"echo_{name}_{s['n']}.png", alpha=215 * math.sqrt(w_))
+                # Vektor-Echos: Verschiebung je Station aus der Zugbahn am Stationsort
+                vs = []
+                for e in vektor:
+                    px_ = min(max(int((e["lo"] - EL0) / (EL1 - EL0) * fw), 0), fw - 1)
+                    py_ = min(max(int((merc(EB1) - merc(e["la"])) / (merc(EB1) - merc(EB0)) * fh), 0), fh - 1)
+                    fx_, fy_ = float(flr[py_, px_, 0]), float(flr[py_, px_, 1])
+                    dlo = fx_ * (EL1 - EL0) / ew * (mn / 30.0)
+                    dla = -math.degrees(fy_ * (merc(EB1) - merc(EB0)) / eh * (mn / 30.0)) * math.cos(math.radians(e["la"]))
+                    vs.append((dlo, dla))
+                json.dump(konturen(vektor, PAL, STF, faktor=w_, versatz=vs, deckkraft=0.92 * math.sqrt(w_)),
+                          open(os.path.join(ZIEL, f"echo_vec_{s['n']}.geojson"), "w"), separators=(",", ":"))
                 aus["schritte"].append(s["n"])
         except Exception as e:  # noqa: BLE001
             log("Echos: Folgeschritte fehlgeschlagen:", repr(e))
