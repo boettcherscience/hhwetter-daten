@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 46 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 47 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -439,6 +439,7 @@ def main():
             orte[o[0]] = {"k": int(k), "ij": (gi, gj), "temp": {}, "zustand": {}, "schnee": {}}
 
     stunden = []
+    kach_stunden = []
     SIG = 1.2
     cache = {}
 
@@ -528,7 +529,22 @@ def main():
                 _s1_bild = B.niederschlag_rgba(_s1_t, _s1_typ, _s1_gr(w_eu), up=1.0)
             except Exception as e:  # noqa: BLE001
                 B.log("Radartextur S1 (EU) fehlgeschlagen:", repr(e))
-        B.save_png(_s1_bild if _s1_bild is not None else B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
+        if _s1_bild is not None:
+            # hoch aufgelöst als Kartenkacheln (nur der sichtbare Ausschnitt wird geladen), dazu ein halb so großes Bild
+            # für die Symbole und als Rückfall
+            try:
+                import shutil
+                shutil.rmtree(os.path.join(OUT, "k", key), ignore_errors=True)
+                n_k = B.kacheln_pal(_s1_bild, (LON0, LAT0, LON1, LAT1), os.path.join(OUT, "k", key), 3, 7)
+                if n_k:
+                    kach_stunden.append(key)
+                B.log("EU Niederschlag", key, "als", n_k, "Kacheln")
+            except Exception as e:
+                B.log("Kacheln Niederschlag (EU) fehlgeschlagen:", repr(e))
+            _s1_h2, _s1_w2 = _s1_bild.shape[0] // 2, _s1_bild.shape[1] // 2
+            B.save_png_pal(cv2.resize(_s1_bild, (_s1_w2, _s1_h2), interpolation=cv2.INTER_NEAREST), f"eu/{key}_precip.png")
+        else:
+            B.save_png_pal(B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
         fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)   # wie die Nebelebene der Karte
 
         c = np.clip(gaussian_filter(np.nan_to_num(G(cl), nan=0.0), 0.8) / 100.0, 0, 1)
@@ -691,12 +707,17 @@ def main():
     for fn in os.listdir(OUT):
         if fn[:10].isdigit() and fn[:10] not in stunden:
             os.remove(os.path.join(OUT, fn))
+    if os.path.isdir(os.path.join(OUT, "k")):
+        import shutil
+        for fn in os.listdir(os.path.join(OUT, "k")):
+            if fn not in kach_stunden:
+                shutil.rmtree(os.path.join(OUT, "k", fn), ignore_errors=True)
     for fn in os.listdir(os.path.join(OUT, "roh")):
         if fn[:10] not in stunden:
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 46, "stunden": stunden,
+    json.dump({"lauf": run, "version": 47, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

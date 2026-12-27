@@ -981,9 +981,25 @@ function zeigen(i) {
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const e of EBENEN) {
     const ext = e === 'clouds' ? '.webp' : '.png';      // Wolken als WebP (ca. 1/10 der PNG-Größe)
-    for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + ext, meta.eu && meta.eu.bounds, euOk],
+    for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + ext + '?v=' + encodeURIComponent((meta.eu && meta.eu.lauf) || ''), meta.eu && meta.eu.bounds, euOk],
                                          [e, e + '_' + s.n + ext + '?v=' + ver, meta.bounds, true]]) {
       if (!coords) continue;
+      // ICON-EU-Niederschlag der ersten Stunden: hoch aufgelöst als Kacheln (nur der Ausschnitt wird geladen)
+      const kach = id === 'eu-precip' && ok && meta.eu.kacheln && meta.eu.kacheln.includes(s.eu);
+      const istK = map.getSource(id) && map.getSource(id).type === 'raster';
+      if (map.getSource(id) && kach !== istK) { if (map.getLayer(id)) map.removeLayer(id); map.removeSource(id); }
+      if (kach) {
+        const tiles = ['eu/k/' + s.eu + '/{z}/{x}/{y}.png?v=' + encodeURIComponent(meta.eu.lauf || '')];
+        if (map.getSource(id)) map.getSource(id).setTiles(tiles);
+        else {
+          map.addSource(id, { type: 'raster', tiles, tileSize: 256, minzoom: 3, maxzoom: 7,
+            bounds: [coords[0][0], coords[2][1], coords[1][0], coords[0][1]] });
+          map.addLayer({ id, type: 'raster', source: id,
+            paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('precip') ? 'precip' : 'b6');
+        }
+        map.setLayoutProperty(id, 'visibility', document.getElementById('e-precip').checked ? 'visible' : 'none');
+        continue;
+      }
       const src = map.getSource(id);
       if (ok) {
         if (src) src.updateImage({ url, coordinates: coords });
@@ -1247,9 +1263,12 @@ async function schneeSymbole() {
   const quellen = [];
   if (an) for (const id of ['precip-hh', 'precip', 'eu-precip']) {
     const src = map.getSource(id);
-    if (!src || !map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none' || !src.url) continue;
-    const bild = await nBild(src.url);
-    if (bild) quellen.push([bild, src.coordinates]);
+    if (!src || !map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
+    // Kacheln (ICON-EU, erste Stunden): für die Symbole das halb so große Gesamtbild lesen
+    const url = src.url || (id === 'eu-precip' && meta && meta.eu ? 'eu/' + meta.schritte[idx].eu + '_precip.png' : null);
+    if (!url) continue;
+    const bild = await nBild(url);
+    if (bild) quellen.push([bild, src.coordinates || meta.eu.bounds]);
   }
   if (lauf !== schneeLauf) return;
   const feats = [];
@@ -1369,7 +1388,7 @@ function leiste() {
   if (fest) pool.unshift(Object.assign({}, fest, { anzeige: 'RHH Spitalerstraße' }));
   document.getElementById('leiste').innerHTML = '<button id="neu" title="Andere Orte zeigen und Karte neu laden" aria-label="Aktualisieren">⟳</button>' + pool.map(o =>
     '<div class="k' + (o.anzeige ? ' fest' : '') + '"><b>' + esc(o.anzeige || o.name) + '</b><span>' + esc(o.zustand[0] || '') + '</span></div>').join('');
-  document.getElementById('neu').onclick = async ev => { ev.currentTarget.classList.add('dreht'); await laden(); };
+  document.getElementById('neu').onclick = async ev => { ev.currentTarget.classList.add('dreht'); await laden(false, true); };
   document.querySelectorAll('#leiste .k').forEach((k, i) => { const o = pool[i], el = document.createElement('i');
     el.textContent = Math.round(o.temp[0]) + '°'; el.style.color = tfarbe(o.temp[0]); k.appendChild(el); });
 }
@@ -1479,20 +1498,35 @@ function vorschau(name) {
   return tab;
 }
 
-async function laden() {
-  ver = Date.now();
+// Laden: Daten nur neu aufbauen, wenn sich etwas geändert hat. Die Version (ver) kommt aus dem Inhalt der
+// Metadaten, damit unveränderte Bilder aus dem Browser-Zwischenspeicher kommen. Der letzte Stand liegt im
+// localStorage und wird beim Öffnen sofort gezeigt, bevor die frischen Daten da sind.
+const SPEICHER = 'hhw-stand-v1';
+function textHash(t) { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+let LADE_HASH = '';
+function datenSetzen(T) {
+  meta = JSON.parse(T.meta); orte = JSON.parse(T.orte);
+  SAT = T.sat ? JSON.parse(T.sat) : null; SATD2 = T.satd2 ? JSON.parse(T.satd2) : null; KACH = T.kach ? JSON.parse(T.kach) : null;
+  if (KACH && (!SAT || KACH.zeit !== SAT.zeit)) KACH = null;
+  if (SATD2 && (!SAT || SATD2.zeit !== SAT.zeit)) SATD2 = null;
+  if (SAT && (Date.now() - new Date(SAT.zeit)) / 60000 > 120) SAT = null;      // zu alt: nur Modell
+}
+async function laden(ausSpeicher, erzwingen) {
   DNAMEN = null;
-  try {
-    meta = await (await fetch('meta.json?v=' + ver, { cache: 'no-store' })).json();
-    orte = await (await fetch('orte.json?v=' + ver, { cache: 'no-store' })).json();
-    try { SAT = await (await fetch('sat/meta.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { SAT = null; }
-    try { SATD2 = await (await fetch('sat/d2_meta.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { SATD2 = null; }
-    try { KACH = await (await fetch('sat/kacheln.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { KACH = null; }
-    if (KACH && (!SAT || KACH.zeit !== SAT.zeit)) KACH = null;
-    if (SATD2 && (!SAT || SATD2.zeit !== SAT.zeit)) SATD2 = null;
-    if (SAT && (Date.now() - new Date(SAT.zeit)) / 60000 > 120) SAT = null;      // zu alt: nur Modell
-  } catch (e) { document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return; }
-  await echoLaden(); await echoJetztLaden(); await nebelJetztLaden(); nebelOrte();
+  let T = null;
+  if (ausSpeicher) { try { T = JSON.parse(localStorage.getItem(SPEICHER) || 'null'); } catch (e) { T = null; } if (!T || !T.meta) return false; }
+  else {
+    const holen = async u => { try { const r = await fetch(u + '?v=' + Date.now(), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch (e) { return null; } };
+    const [m, o, sa, sd, ka] = await Promise.all(['meta.json', 'orte.json', 'sat/meta.json', 'sat/d2_meta.json', 'sat/kacheln.json'].map(holen));
+    if (!m || !o) { if (!meta) document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return false; }
+    T = { meta: m, orte: o, sat: sa, satd2: sd, kach: ka };
+  }
+  const h = textHash(T.meta + '|' + (T.sat || '') + '|' + (T.kach || '') + '|' + T.orte.length);
+  if (h === LADE_HASH && !erzwingen) { standZeigen(); return true; }           // nichts Neues: nichts neu laden
+  try { datenSetzen(T); } catch (e) { return false; }
+  LADE_HASH = h; ver = h;
+  if (!ausSpeicher) { try { localStorage.setItem(SPEICHER, JSON.stringify(T)); } catch (e) { try { localStorage.removeItem(SPEICHER); } catch (e2) {} } }
+  await Promise.all([echoLaden().then(echoJetztLaden), nebelJetztLaden()]); nebelOrte();
   const zt = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) : '–';
   standZeigen();
   legende(meta);
@@ -1551,6 +1585,7 @@ async function laden() {
     }
   }
   zeigen(Math.min(idx, meta.schritte.length - 1));
+  return true;
 }
 
 document.getElementById('spur').addEventListener('click', ev => { const b = ev.target.closest('.p'); if (b) { if (spiel) document.getElementById('play').click(); zeigen(+b.dataset.i); } });
@@ -1714,7 +1749,7 @@ addEventListener('resize', () => meta && marken());
 document.getElementById('e-precip').addEventListener('change', () => setTimeout(() => { if (meta) { schneeSymbole(); echoZeigen(idx); } }, 0));
 map.on('load', () => { map.loadImage('glaette114.png').then(r => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', r.data, { pixelRatio: 3 }); })
     .catch(() => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 }); });
-  if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
+  if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(true).finally(() => laden()); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 if (DKG) {
   map.on('load', () => { for (const id of ['e-str', 'e-strname']) document.getElementById(id).dispatchEvent(new Event('change')); });
   // Werte wie auf der Karte: eigene Orte mit ihren genauen Werten, sonst der Ortspunkt des Verzeichnisses im Wetterraster

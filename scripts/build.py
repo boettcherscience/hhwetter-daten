@@ -670,6 +670,85 @@ def save_png(rgba, name):
     Image.fromarray(rgba, "RGBA").save(os.path.join(OUT, name), optimize=False, compress_level=3)
 
 
+ALPHA_STUFEN = np.array([0, 24, 48, 72, 96, 120, 144, 168, 192, 214, 235, 255], np.int16)
+
+
+def _palette(rgba):
+    """RGBA → (Index-Bild, Palette, Transparenz) mit gerundeter Deckkraft; None bei über 256 Farben."""
+    a = np.asarray(rgba, np.uint8).copy()
+    al = a[..., 3].astype(np.int16)
+    a[..., 3] = ALPHA_STUFEN[np.abs(al[..., None] - ALPHA_STUFEN[None, None, :]).argmin(axis=2)].astype(np.uint8)
+    a[a[..., 3] == 0] = 0
+    code = (a[..., 0].astype(np.uint32) << 24) | (a[..., 1].astype(np.uint32) << 16) | (a[..., 2].astype(np.uint32) << 8) | a[..., 3]
+    werte, inv = np.unique(np.concatenate([[0], code.ravel()]), return_inverse=True)
+    if len(werte) > 256:
+        return None
+    pal = np.zeros((256, 3), np.uint8); trns = np.full(256, 255, np.uint8)
+    pal[:len(werte), 0] = werte >> 24; pal[:len(werte), 1] = (werte >> 16) & 255; pal[:len(werte), 2] = (werte >> 8) & 255
+    trns[:len(werte)] = werte & 255
+    return inv[1:].reshape(a.shape[:2]).astype(np.uint8), pal, trns[:len(werte)]
+
+
+def kacheln_pal(rgba, box, ziel, zmin=3, zmax=7):
+    """Bild (Zeilen linear in Mercator, Grenzen box = lon0, lat0, lon1, lat1) in Kartenkacheln z/x/y.png (256 px,
+    Farbtabelle) zerlegen; leere Kacheln entfallen. Gibt die Zahl der Kacheln zurück."""
+    from PIL import Image
+    import math as _m
+    r = _palette(rgba)
+    if r is None:
+        return 0
+    idx, pal, trns = r
+    leer = int(np.where(trns == 0)[0][0])
+    H, W = idx.shape
+    lo0, la0, lo1, la1 = box
+    mer = lambda la: _m.log(_m.tan(_m.pi / 4 + _m.radians(la) / 2))
+    m0, m1 = mer(la0), mer(la1)
+    sicht = trns > 0
+    palb = pal.ravel().tolist(); trnsb = bytes(trns.tolist())
+    n_k = 0
+    i = (np.arange(256) + 0.5) / 256
+    for z in range(zmin, zmax + 1):
+        n = 2 ** z
+        tx0, tx1 = int((lo0 + 180) / 360 * n), int((lo1 + 180) / 360 * n - 1e-9)
+        yt = lambda la: (1 - mer(la) / _m.pi) / 2 * n
+        ty0, ty1 = int(yt(la1)), int(yt(la0) - 1e-9)
+        for tx in range(tx0, tx1 + 1):
+            lon = (tx + i) / n * 360 - 180
+            px = np.floor((lon - lo0) / (lo1 - lo0) * W).astype(int); okx = (px >= 0) & (px < W); px = np.clip(px, 0, W - 1)
+            for ty in range(ty0, ty1 + 1):
+                ym = _m.pi * (1 - 2 * (ty + i) / n)
+                py = np.floor((m1 - ym) / (m1 - m0) * H).astype(int); oky = (py >= 0) & (py < H); py = np.clip(py, 0, H - 1)
+                k = idx[py][:, px]
+                k[~(oky[:, None] & okx[None, :])] = leer
+                if not sicht[k].any():
+                    continue
+                d = os.path.join(ziel, str(z), str(tx)); os.makedirs(d, exist_ok=True)
+                im = Image.fromarray(k, "P"); im.putpalette(palb)
+                im.save(os.path.join(d, f"{ty}.png"), optimize=False, compress_level=6, transparency=trnsb)
+                n_k += 1
+    return n_k
+
+
+def save_png_pal(rgba, name):
+    """Bild mit wenigen Farben (Niederschlag) als PNG mit Farbtabelle: Deckkraft auf 12 Stufen gerundet
+    (sichtbar nur am weichen Rand), Farben unverändert. Viel kleiner als RGBA; bei über 256 Farben RGBA."""
+    from PIL import Image
+    a = np.asarray(rgba, np.uint8).copy()
+    al = a[..., 3].astype(np.int16)
+    a[..., 3] = ALPHA_STUFEN[np.abs(al[..., None] - ALPHA_STUFEN[None, None, :]).argmin(axis=2)].astype(np.uint8)
+    a[a[..., 3] == 0] = 0
+    code = (a[..., 0].astype(np.uint32) << 24) | (a[..., 1].astype(np.uint32) << 16) | (a[..., 2].astype(np.uint32) << 8) | a[..., 3]
+    werte, inv = np.unique(code.ravel(), return_inverse=True)
+    if len(werte) > 256:
+        return save_png(rgba, name)
+    pal = np.zeros((256, 3), np.uint8); trns = np.full(256, 255, np.uint8)
+    pal[:len(werte), 0] = werte >> 24; pal[:len(werte), 1] = (werte >> 16) & 255; pal[:len(werte), 2] = (werte >> 8) & 255
+    trns[:len(werte)] = werte & 255
+    im = Image.fromarray(inv.reshape(a.shape[:2]).astype(np.uint8), "P")
+    im.putpalette(pal.ravel().tolist())
+    im.save(os.path.join(OUT, name), optimize=False, compress_level=6, transparency=bytes(trns[:len(werte)].tolist()))
+
+
 def station_temp(sid):
     rows = [r.split(";") for r in get(POI.format(id=sid)).decode("latin-1").splitlines() if r.strip()]
     col = None
@@ -1008,7 +1087,7 @@ def main():
                 except Exception as e:  # noqa: BLE001
                     log("HX nicht verfügbar:", repr(e))
             hh = hh_niederschlag(rate_roh, anteil, fr)
-            save_png(hh, f"precip_hh_{n}.png")
+            save_png_pal(hh, f"precip_hh_{n}.png")
             j0, j1, i0, i1 = HH_SL
             f_ = rgba.shape[0] / GLAT.shape[0]
             rgba[int(j0 * f_):int(j1 * f_), int(i0 * f_):int(i1 * f_), 3] = 0
@@ -1016,7 +1095,7 @@ def main():
         except Exception as e:  # noqa: BLE001
             log("Feinausschnitt fehlgeschlagen:", repr(e))
             hh_ok = False
-        save_png(rgba, f"precip_{n}.png")
+        save_png_pal(rgba, f"precip_{n}.png")
 
         # Wolken wie WetterOnline: grau, je dichter desto deckender
         cl0 = clct[cidx] / 100.0

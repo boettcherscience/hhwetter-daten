@@ -12,14 +12,64 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
+  # Satellitenbilder laufen nebenher in eigenem Job (dauern ca. 7 min); die Karte nimmt jeweils den letzten fertigen Stand.
+  sat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: sat
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Pakete
+        run: pip install -r requirements.txt
+
+      - name: ICON-EU aus dem Cache holen (Bedeckung für die Nacht)
+        uses: actions/cache/restore@v4
+        with:
+          path: site/eu
+          key: eu-${{ github.run_id }}
+          restore-keys: eu-
+
+      - name: Satellitenbilder aus dem Cache holen
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            site/sat
+            sat_roh
+          key: sat-${{ github.run_id }}
+          restore-keys: sat-
+
+      - name: Satellitenwolken Europa (EUMETSAT)
+        id: sat
+        timeout-minutes: 16
+        continue-on-error: true
+        run: python scripts/sat.py
+
+      - name: Satellitenbilder im Cache sichern
+        if: steps.sat.outputs.neu == '1'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            site/sat
+            sat_roh
+          key: sat-${{ github.run_id }}
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -51,10 +101,14 @@ jobs:
           path: site/eu
           key: eu-${{ steps.eu.outputs.eu_run }}
 
-      - name: Satellitenwolken Europa (EUMETSAT)
-        timeout-minutes: 16
-        continue-on-error: true
-        run: python scripts/sat.py
+      - name: Satellitenbilder (letzter fertiger Stand aus dem Sat-Job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            site/sat
+            sat_roh
+          key: sat-${{ github.run_id }}
+          restore-keys: sat-
 
       - name: Modell-Zeitschritte aus dem Zwischenspeicher holen
         uses: actions/cache/restore@v4
@@ -129,6 +183,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

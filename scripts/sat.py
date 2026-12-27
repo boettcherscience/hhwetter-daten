@@ -260,6 +260,20 @@ def main():
     print(f"sat: GeoColour {zeit.isoformat()} ({alter:.0f} min alt)")
     if alter > 90:
         print("sat: zu alt, nicht verwendet"); return
+    # unverändert (gleiche Satellitenzeit wie im Zwischenspeicher): nichts neu rechnen
+    try:
+        with open(os.path.join(ZIEL, "meta.json")) as f:
+            alt = json.load(f).get("zeit")
+        with open(os.path.join(ZIEL, "kacheln.json")) as f:
+            altk = json.load(f).get("zeit")
+        if alt == zeit.isoformat() and altk == zeit.isoformat() and os.environ.get("SAT_IMMER") != "1":
+            print("sat: Satellitenzeit unverändert, Bilder aus dem Zwischenspeicher")
+            return
+    except (OSError, ValueError):
+        pass
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write("neu=1\n")
     d2_ok = False
     for name, (box, breite, vor) in BEREICHE.items():
         try:
