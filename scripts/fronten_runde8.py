@@ -929,6 +929,8 @@ def endbereinigung(F, lin):
     # Okklusionen zuerst behalten
     okk3 = [x for x in alle if x[0] == "okkl"]
     andere = [x for x in alle if x[0] != "okkl"]
+    # Ringe und Haarnadeln (Enden liegen dicht beieinander) sind keine Fronten
+    andere = [x for x in andere if not (laenge(F, x[1]) > 400 and F.km(x[1][0], x[1][-1]) < 0.25 * laenge(F, x[1]))]
     out = okk3 + uebereinander_weg(F, okk3, andere)
     return [x for x in out if laenge(F, x[1]) >= (200 if x[0] == "okkl" else 250)]
 
