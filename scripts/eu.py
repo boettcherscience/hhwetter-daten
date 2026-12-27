@@ -505,22 +505,22 @@ def main():
         anteil[B.TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
-        bild = None
+        _s1_bild = None
         if s <= 3:
             # Verfahren S1: dreifache Auflösung, Muster in festen Koordinaten (gleich wie im ICON-D2-Bild)
             try:
                 import cv2
                 import radar_textur as RT
-                Hh, Ww = rate.shape
-                gr = lambda a, art=cv2.INTER_LINEAR: cv2.resize(np.asarray(a, np.float32), (Ww * 3, Hh * 3), interpolation=art)  # noqa: E731
-                r2 = np.clip(gr(rate, cv2.INTER_CUBIC), 0, None)
-                t2 = RT.textur(r2, None, np.ones_like(r2), px_km / 3, int(valid.timestamp() // 3600) % 100000,
-                               lat=gr(GLAT), lon=gr(GLON))
-                ty2 = cv2.resize(typ.astype(np.uint8), (Ww * 3, Hh * 3), interpolation=cv2.INTER_NEAREST)
-                bild = B.niederschlag_rgba(t2, ty2, gr(w_eu), up=1.0)
+                _s1_h, _s1_w = rate.shape
+                _s1_gr = lambda a, art=cv2.INTER_LINEAR: cv2.resize(np.asarray(a, np.float32), (_s1_w * 3, _s1_h * 3), interpolation=art)  # noqa: E731
+                _s1_r = np.clip(_s1_gr(rate, cv2.INTER_CUBIC), 0, None)
+                _s1_t = RT.textur(_s1_r, None, np.ones_like(_s1_r), px_km / 3, int(valid.timestamp() // 3600) % 100000,
+                               lat=_s1_gr(GLAT), lon=_s1_gr(GLON))
+                _s1_typ = cv2.resize(typ.astype(np.uint8), (_s1_w * 3, _s1_h * 3), interpolation=cv2.INTER_NEAREST)
+                _s1_bild = B.niederschlag_rgba(_s1_t, _s1_typ, _s1_gr(w_eu), up=1.0)
             except Exception as e:  # noqa: BLE001
                 B.log("Radartextur S1 (EU) fehlgeschlagen:", repr(e))
-        B.save_png(bild if bild is not None else B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
+        B.save_png(_s1_bild if _s1_bild is not None else B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
         fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)   # wie die Nebelebene der Karte
 
         c = np.clip(gaussian_filter(np.nan_to_num(G(cl), nan=0.0), 0.8) / 100.0, 0, 1)
@@ -593,16 +593,16 @@ def main():
                 # jedes 3. Gitterfeld, Wert = (hPa - 900) * 100 als 16 bit in Rot/Grün, Alpha = gültig
                 try:
                     from scipy.ndimage import gaussian_filter as _g
-                    pp = G(pm) / 100.0
-                    okp = np.isfinite(pp)
-                    pp = _g(np.where(okp, pp, np.nanmean(pp)), 1.0)[::3, ::3]
-                    okp = okp[::3, ::3]
-                    v = np.clip(np.round((pp - 900.0) * 100.0), 0, 65535).astype(np.uint16)
-                    rgba_p = np.zeros(v.shape + (4,), np.uint8)
-                    rgba_p[..., 0] = v >> 8
-                    rgba_p[..., 1] = v & 255
-                    rgba_p[..., 3] = np.where(okp, 255, 0)
-                    B.save_png(rgba_p, f"eu/{key}_p.png")
+                    _p_wert = G(pm) / 100.0
+                    _p_ok = np.isfinite(_p_wert)
+                    _p_wert = _g(np.where(_p_ok, _p_wert, np.nanmean(_p_wert)), 1.0)[::3, ::3]
+                    _p_ok = _p_ok[::3, ::3]
+                    _p_v = np.clip(np.round((_p_wert - 900.0) * 100.0), 0, 65535).astype(np.uint16)
+                    _p_rgba = np.zeros(_p_v.shape + (4,), np.uint8)
+                    _p_rgba[..., 0] = _p_v >> 8
+                    _p_rgba[..., 1] = _p_v & 255
+                    _p_rgba[..., 3] = np.where(_p_ok, 255, 0)
+                    B.save_png(_p_rgba, f"eu/{key}_p.png")
                 except Exception as e:  # noqa: BLE001
                     B.log("Druckraster fehlgeschlagen:", repr(e))
         except Exception as e:  # noqa: BLE001
