@@ -1418,9 +1418,24 @@ map.on('load', () => { map.loadImage('glaette114.png').then(r => { if (!map.hasI
   if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
 if (DKG) {
   map.on('load', () => { for (const id of ['e-str', 'e-strname']) document.getElementById(id).dispatchEvent(new Event('change')); });
-  window.HHW = { map, wert: wxWert, farbe: tfarbe, bereit: () => !!(meta && (WX.d2 || WX.eu)),
+  // Werte wie auf der Karte: eigene Orte mit ihren genauen Werten, sonst der Ortspunkt des Verzeichnisses im Wetterraster
+  const nah = (lat, lon, liste, name) => { let best = null, d0 = 3; const c = Math.cos(lat * Math.PI / 180);
+    for (const q of liste) { const d = 111 * Math.hypot(q[1] - lat, (q[2] - lon) * c) - (name && q[4] === name ? 3 : 0); if (d < d0 && d + (name && q[4] === name ? 3 : 0) < 3) { d0 = d; best = q; } } return best; };
+  const kartenWert = (lat, lon, punkt, name) => {
+    const n = nah(lat, lon, orte.filter(o => o.temp && o.temp[idx] != null).map(o => [o, o.lat, o.lon, 0, o.name]), name);
+    if (n) return { t: n[0].temp[idx], z: n[0].zustand[idx] || '' };
+    return punkt ? wxWert(punkt[0], punkt[1]) : wxWert(lat, lon);
+  };
+  const ortspunkt = async (lat, lon, name) => {
+    const alle = [];
+    try { alle.push(...(GAZ0 && GAZ0.length ? GAZ0 : await (await fetch('orte/l0.json')).json())); } catch (e) { /* ohne */ }
+    for (const [lvl, g] of [['l1', 2], ['l2', 0.5]]) { const k = Math.floor(lat / g) * g + '_' + Math.floor(lon / g) * g;
+      try { const x = await fetch('orte/' + lvl + '/' + k + '.json'); if (x.ok) alle.push(...await x.json()); } catch (e) { /* ohne */ } }
+    const n = nah(lat, lon, alle.map(o => [0, o[1], o[2], 0, o[0]]), name); return n ? [n[1], n[2]] : null;
+  };
+  window.HHW = { map, wert: kartenWert, ortspunkt, farbe: tfarbe, bereit: () => !!(meta && (WX.d2 || WX.eu)),
     zeit: () => idx === 0 || !meta ? null : meta.schritte[idx].zeit, uhr };
-  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=2'; document.body.appendChild(sk);
+  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=3'; document.body.appendChild(sk);
 }
 }
 </script>

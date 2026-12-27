@@ -77,8 +77,16 @@
     zeichnen(); hin(o, 0);
   }
   const grad = t => (Math.round(t) || 0) + '°';
+  // Ortspunkt der Karte zum Ort (einmal je Ort nachgeladen), damit Spalte und Karte denselben Wert zeigen
+  const punkte = new Map();
+  function wert(o) {
+    if (!HHW.bereit()) return null;
+    const k = o.lat + '_' + o.lon;
+    if (!punkte.has(k)) { punkte.set(k, null); HHW.ortspunkt(o.lat, o.lon, o.name).then(p => { if (p) { punkte.set(k, p); zeichnen(); } }).catch(() => {}); }
+    return HHW.wert(o.lat, o.lon, punkte.get(k), o.name);
+  }
   function karte(o, art, i) {
-    const w = HHW.bereit() ? HHW.wert(o.lat, o.lon) : null, t = el('span', { class: 't', text: w ? grad(w.t) : '–' });
+    const w = wert(o), t = el('span', { class: 't', text: w ? grad(w.t) : '–' });
     if (w) t.style.background = HHW.farbe(w.t);
     if (w) { const c = HHW.farbe(w.t).match(/[0-9a-f]{2}/gi).map(x => parseInt(x, 16)); if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 140) t.style.color = '#fff'; }
     const k = el('div', { class: 'o ' + art }, el('button', { class: 'z', type: 'button', title: titel(o) + ' auf der Karte zeigen', onclick: () => hin(o) },
@@ -92,7 +100,7 @@
     return k;
   }
   function zeichnen() {
-    const w = heim && HHW.bereit() ? HHW.wert(heim.lat, heim.lon) : null, z = HHW.zeit();
+    const w = heim ? wert(heim) : null, z = HHW.zeit();
     const wann = z ? new Date(z).toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'Europe/Berlin' }) + ', ' + HHW.uhr(new Date(z)) + ' Uhr' : '';
     h1.textContent = !heim ? 'Aktuelles Wetter' : (z ? 'Wetter in ' + titel(heim) + ' am ' + wann : 'Aktuelles Wetter in ' + titel(heim)) + (w ? ': ' + (w.z ? w.z + ', ' : '') + grad(w.t) : '');
     const l = [];
