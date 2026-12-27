@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 42 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 43 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -485,6 +485,13 @@ def main():
         snow = np.clip(sn1 - sn0, 0, None) if (sn1 is not None and sn0 is not None) else np.zeros_like(rr)
         RR, T2, WW = G(rr), G(t2), G(ww)
         rate = gaussian_filter(np.nan_to_num(RR, nan=0.0).astype("float32"), SIG)
+        # Verfahren S1 für die ersten Stunden (Jetzt-Bild außerhalb ICON-D2): radarartige Struktur statt glatter Summen
+        if s <= 3:
+            try:
+                import radar_textur as RT
+                rate = RT.textur(rate, None, np.ones_like(rate), px_km, int(valid.timestamp() // 3600) % 100000)
+            except Exception as e:  # noqa: BLE001
+                B.log("Radartextur S1 (EU) fehlgeschlagen:", repr(e))
         w = np.nan_to_num(WW, nan=-1).astype(int)
         with np.errstate(invalid="ignore", divide="ignore"):
             snow_f = G(snow) / np.where(RR > 0.02, RR, np.nan)
@@ -656,7 +663,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 42, "stunden": stunden,
+    json.dump({"lauf": run, "version": 43, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

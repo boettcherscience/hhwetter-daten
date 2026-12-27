@@ -925,6 +925,16 @@ def main():
             wr = sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 50.0, 0, 1), 4), 0, 1))
         if R is not None and off == 0:
             rate = np.where(np.isfinite(R), wr * np.nan_to_num(R, nan=0.0) + (1 - wr) * np.nan_to_num(RR, nan=0.0), RR)
+            # Verfahren S1: außerhalb der Radarabdeckung radarartige Struktur statt glatter Modellsummen,
+            # randloser Übergang über 80 km (echte Radarstruktur läuft ins Muster weiter)
+            try:
+                import radar_textur as RT
+                w80 = 1.0 - sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 80.0, 0, 1), 4), 0, 1))
+                seed = int((radar.zeit or now).timestamp() // 3600) % 100000
+                rate = RT.textur(np.nan_to_num(RR, nan=0.0), R, w80, px_km, seed)
+                log("Radartextur S1 eingesetzt")
+            except Exception as e:  # noqa: BLE001
+                log("Radartextur S1 fehlgeschlagen:", repr(e))
             quelle = "Radar"
         elif R is not None:
             # bis +60 min Radar-Nowcast, dann über +60…+120 min gleitend zum Modell (im Log-Raum)
