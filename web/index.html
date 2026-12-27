@@ -30,6 +30,7 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #spur .p.akt i{transform:scale(1.45);background:#2f6fd6;border-color:#2f6fd6}
 #spur .p:hover i{transform:scale(1.3)}
 #spur .p span{font-size:10.5px;color:#3d4a55;white-space:nowrap;margin-top:3px;line-height:1}
+#warnz{position:absolute;left:0;right:0;top:0;z-index:5;box-sizing:border-box;font-size:13px;line-height:1.35;padding:4px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid rgba(0,0,0,.25)}#warnz.offen{white-space:normal}#warnz .mehr{font:inherit;font-size:12px;border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;padding:0 0 0 4px}
 #leiste{position:absolute;left:0;right:0;top:0;height:70px;display:flex;gap:6px;padding:6px;background:#16202a;overflow-x:auto}
 #leiste .k{flex:1 0 120px;background:#22303d;border-radius:6px;color:#fff;padding:5px 9px;display:flex;flex-direction:column;justify-content:center}
 #leiste .k.fest{background:#1d3f73}
@@ -72,6 +73,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 </head>
 <body>
 <div id="leiste" hidden></div>
+<div id="warnz" hidden role="status" aria-live="polite"></div>
 <div id="map"></div>
 <div id="legende" class="box">
 <div id="ebenen">
@@ -102,6 +104,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="wolken.js?v=2"></script>
+<script src="warnungen.js?v=1"></script>
 <script>
 {
 const OFM = 'https://tiles.openfreemap.org';
@@ -1403,11 +1406,13 @@ document.getElementById('suche').onsubmit = async ev => {
   const ziel = ZSTUFEN[13];
   const norm = t => t.toLocaleLowerCase('de').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const eigen = (orte || []).find(o => o && o.name && norm(o.name) === norm(q));
-  if (eigen && isFinite(eigen.lon) && isFinite(eigen.lat)) { map.flyTo({ center: [eigen.lon, eigen.lat], zoom: ziel, duration: 1200 }); return; }
+  if (eigen && isFinite(eigen.lon) && isFinite(eigen.lat)) { map.flyTo({ center: [eigen.lon, eigen.lat], zoom: ziel, duration: 1200 }); warnOrt({ name: eigen.name, lat: eigen.lat, lon: eigen.lon }); return; }
   try {
-    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=de&q=' + encodeURIComponent(q));
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&accept-language=de&q=' + encodeURIComponent(q));
     const d = await r.json();
-    if (d && d[0]) map.flyTo({ center: [+d[0].lon, +d[0].lat], zoom: ziel, duration: 1200 });
+    if (d && d[0]) { map.flyTo({ center: [+d[0].lon, +d[0].lat], zoom: ziel, duration: 1200 });
+      const a = d[0].address || {};
+      warnOrt({ name: d[0].name || a.city || a.town || a.village || q, lat: +d[0].lat, lon: +d[0].lon, land: (a.country_code || '').toUpperCase() }); }
     else info.textContent = 'Ort nicht gefunden';
   } catch (e) { info.textContent = 'Suche gerade nicht möglich'; }
 };
@@ -1416,7 +1421,36 @@ document.getElementById('home').onclick = () => {
   if (meta) zeigen(0);
   if (DKG && window.HHW && HHW.heimweg && HHW.heimweg()) return;
   map.easeTo({ center: [10.0, 53.55], zoom: 9, bearing: 0, pitch: 0, duration: 800 });
+  warnOrt(WARN_START);
 };
+// Warnleiste (Hauptkarte): Warnungen für Hamburg bzw. den zuletzt gesuchten Ort (DWD, Sturmflut, Lawinen; warnungen.js)
+const WARN_START = { name: 'Hamburg', lat: 53.55, lon: 10.0, land: 'DE' };
+let warnFokus = WARN_START, warnListe = [], warnOffen = false, warnLauf = 0;
+async function warnOrt(o) {
+  if (DKG || !window.HHWWARN) return;
+  warnFokus = o; const lauf = ++warnLauf;
+  let l = []; try { l = await HHWWARN.liste(o); } catch (e) { l = []; }
+  if (lauf !== warnLauf) return;
+  warnListe = l; warnZeigen();
+}
+function warnZeigen() {
+  const z = document.getElementById('warnz'), l = warnListe, war = !z.hidden;
+  if (!l.length) { z.hidden = true; z.replaceChildren(); }
+  else {
+    const f = l[0].farbe; z.style.background = f; z.style.color = /^#(ff|cc)/i.test(f) ? '#1b1205' : '#fff';
+    const b = document.createElement('b'); b.textContent = (l[0].extrem ? '⚠ ' : '') + warnFokus.name + ': ';
+    const kn = l.length > 1 ? Object.assign(document.createElement('button'), { type: 'button', className: 'mehr', textContent: warnOffen ? ' weniger' : ' (+' + (l.length - 1) + ' weitere)', onclick: () => { warnOffen = !warnOffen; warnZeigen(); } }) : '';
+    z.replaceChildren(b, warnOffen ? l.map(x => x.text).join(' · ') : l[0].text, kn);
+    z.classList.toggle('offen', warnOffen); z.hidden = false;
+  }
+  // Karte und Kästen unter die Leiste schieben
+  const basis = LEISTE ? 70 : 0, h = z.hidden ? 0 : z.offsetHeight;
+  z.style.top = basis + 'px';
+  document.getElementById('map').style.top = (basis + h) + 'px';
+  document.body.style.setProperty('--oben', ((LEISTE ? 78 : 8) + h) + 'px');
+  if (war !== !z.hidden || h) map.resize();
+}
+if (!DKG) { warnOrt(WARN_START); setInterval(() => warnOrt(warnFokus), 10 * 60 * 1000); addEventListener('resize', () => { if (warnListe.length) warnZeigen(); }); }
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const zz = map.getZoom(), z = ZSTUFEN.reduce((a, b) => Math.abs(b - zz) < Math.abs(a - zz) ? b : a); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
@@ -1450,7 +1484,7 @@ if (DKG) {
     for (const w of WASSER) { if (w.t == null) continue; const d = 111 * Math.hypot(w.la - lat, (w.lo - lon) * c); if (d < d0) { d0 = d; best = { n: w.n, t: w.t, km: Math.round(d) }; } } return best; };
   window.HHW = { map, wert: kartenWert, ortspunkt, farbe: tfarbe, wasser: wasserNah, bereit: () => !!(meta && (WX.d2 || WX.eu)),
     zeit: () => idx === 0 || !meta ? null : meta.schritte[idx].zeit, uhr };
-  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=5'; document.body.appendChild(sk);
+  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=6'; document.body.appendChild(sk);
 }
 }
 </script>
