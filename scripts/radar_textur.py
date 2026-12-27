@@ -24,15 +24,19 @@ def _feld(shape, beta, km_px, aniso=1.0, winkel=30.0, seed=1, gross_km=80.0):
     h, w = shape
     rng = np.random.default_rng(seed)
     n = rng.standard_normal(shape).astype(np.float32)
-    ky = np.fft.fftfreq(h)[:, None]
-    kx = np.fft.rfftfreq(w)[None, :]
+    ky = np.fft.fftfreq(h).astype(np.float32)[:, None]
+    kx = np.fft.rfftfreq(w).astype(np.float32)[None, :]
     a = math.radians(winkel)
     ku = kx * math.cos(a) + ky * math.sin(a)
     kv = -kx * math.sin(a) + ky * math.cos(a)
     k = np.hypot(ku, kv * aniso)
     k[0, 0] = 1.0
     k = np.maximum(k, km_px / gross_km)
-    f = np.fft.irfft2(np.fft.rfft2(n) * k ** (-beta / 2), s=shape).astype(np.float32)
+    import scipy.fft as sfft
+    filt = (k ** (-beta / 2)).astype(np.float32)
+    del k, ku, kv
+    f = sfft.irfft2(sfft.rfft2(n, workers=-1) * filt, s=shape, workers=-1).astype(np.float32)
+    del filt, n
     f = (f - f.mean()) / (f.std() + 1e-9)
     if len(_CACHE) > 8:
         _CACHE.clear()
@@ -45,13 +49,38 @@ def muster(shape, km_px, seed):
     return (g - g.mean()) / (g.std() + 1e-9)
 
 
-def textur(P, R, w, km_px, seed, anteil=0.60, menge=0.8):
+# Gemeinsames Muster in festen geografischen Koordinaten (Mercator, ~1,3 km), damit ICON-D2-Bild, Hamburg-Feinbild
+# und ICON-EU-Bild an ihren Rändern dieselbe Struktur haben (keine Kachelkanten)
+GEO_LON0, GEO_LON1, GEO_LAT0, GEO_LAT1, GEO_DLON = -25.0, 46.0, 28.0, 72.0, 0.012
+_GEO = {}
+
+
+def _merc(la):
+    return np.degrees(np.log(np.tan(np.pi / 4 + np.radians(la) / 2)))
+
+
+def muster_geo(lat, lon, seed):
+    if seed not in _GEO:
+        w = int(round((GEO_LON1 - GEO_LON0) / GEO_DLON))
+        h = int(round((_merc(GEO_LAT1) - _merc(GEO_LAT0)) / GEO_DLON))
+        km = GEO_DLON * 111.2 * math.cos(math.radians(52))
+        _GEO.clear()
+        _GEO[seed] = muster((h, w), km, seed)
+        _CACHE.clear()
+    from scipy.ndimage import map_coordinates
+    g = _GEO[seed]
+    x = (np.asarray(lon, np.float64) - GEO_LON0) / GEO_DLON
+    y = (_merc(GEO_LAT1) - _merc(np.asarray(lat, np.float64))) / GEO_DLON
+    return map_coordinates(g, [y, x], order=1, mode="nearest").astype(np.float32)
+
+
+def textur(P, R, w, km_px, seed, anteil=0.60, menge=0.8, lat=None, lon=None):
     """P: Modellrate (mm/h), R: Radarrate (mm/h, NaN = keine Abdeckung) oder None,
     w: Anteil Muster 0..1 (0 = reines Radar, 1 = reines Muster), km_px: Gitterweite, seed: je Stunde.
     Gibt die gemischte Rate zurück."""
     P = np.nan_to_num(np.asarray(P, np.float32), nan=0.0)
     w = np.clip(np.asarray(w, np.float32), 0.0, 1.0)
-    G = muster(P.shape, km_px, seed)
+    G = muster_geo(lat, lon, seed) if lat is not None else muster(P.shape, km_px, seed)
     hat_radar = R is not None and np.isfinite(R).any()
     if hat_radar:
         Rr = np.where(np.isfinite(R), np.nan_to_num(R, nan=0.0), 0.0).astype(np.float32)

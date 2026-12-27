@@ -925,16 +925,6 @@ def main():
             wr = sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 50.0, 0, 1), 4), 0, 1))
         if R is not None and off == 0:
             rate = np.where(np.isfinite(R), wr * np.nan_to_num(R, nan=0.0) + (1 - wr) * np.nan_to_num(RR, nan=0.0), RR)
-            # Verfahren S1: außerhalb der Radarabdeckung radarartige Struktur statt glatter Modellsummen,
-            # randloser Übergang über 80 km (echte Radarstruktur läuft ins Muster weiter)
-            try:
-                import radar_textur as RT
-                w80 = 1.0 - sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 80.0, 0, 1), 4), 0, 1))
-                seed = int((radar.zeit or now).timestamp() // 3600) % 100000
-                rate = RT.textur(np.nan_to_num(RR, nan=0.0), R, w80, px_km, seed)
-                log("Radartextur S1 eingesetzt")
-            except Exception as e:  # noqa: BLE001
-                log("Radartextur S1 fehlgeschlagen:", repr(e))
             quelle = "Radar"
         elif R is not None:
             # bis +60 min Radar-Nowcast, dann über +60…+120 min gleitend zum Modell (im Log-Raum)
@@ -961,6 +951,19 @@ def main():
         if EU is not None:
             rate_roh = np.where(inside, w_ue * rate_roh + (1 - w_ue) * EU["rr"], EU["rr"]).astype("float32")
         rate = gaussian_filter(rate_roh, SIG)
+        # Verfahren S1 (Jetzt): außerhalb der Radarabdeckung radarartige Struktur statt glatter Modellsummen.
+        # Erst nach Glättung und ICON-EU-Mischung, damit nichts Glattes übrig bleibt; randloser Übergang über 80 km,
+        # die echte Radarstruktur läuft ins Muster weiter; Muster in festen Koordinaten (gleich wie im ICON-EU-Bild)
+        if R is not None and off == 0:
+            try:
+                import radar_textur as RT
+                w80 = 1.0 - sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 80.0, 0, 1), 4), 0, 1))
+                seed = int((radar.zeit or now).timestamp() // 3600) % 100000
+                rate = RT.textur(rate, R, w80, px_km, seed, lat=GLAT, lon=GLON)
+                rate_roh = rate
+                log("Radartextur S1 eingesetzt")
+            except Exception as e:  # noqa: BLE001
+                log("Radartextur S1 fehlgeschlagen:", repr(e))
 
         # Art: Modell-WW und Ratenanteile, sonst Temperatur
         w = np.nan_to_num(WW, nan=-1).astype(int)

@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 43 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 44 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -486,12 +486,6 @@ def main():
         RR, T2, WW = G(rr), G(t2), G(ww)
         rate = gaussian_filter(np.nan_to_num(RR, nan=0.0).astype("float32"), SIG)
         # Verfahren S1 für die ersten Stunden (Jetzt-Bild außerhalb ICON-D2): radarartige Struktur statt glatter Summen
-        if s <= 3:
-            try:
-                import radar_textur as RT
-                rate = RT.textur(rate, None, np.ones_like(rate), px_km, int(valid.timestamp() // 3600) % 100000)
-            except Exception as e:  # noqa: BLE001
-                B.log("Radartextur S1 (EU) fehlgeschlagen:", repr(e))
         w = np.nan_to_num(WW, nan=-1).astype(int)
         with np.errstate(invalid="ignore", divide="ignore"):
             snow_f = G(snow) / np.where(RR > 0.02, RR, np.nan)
@@ -511,7 +505,22 @@ def main():
         anteil[B.TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
-        B.save_png(B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
+        bild = None
+        if s <= 3:
+            # Verfahren S1: doppelte Auflösung, Muster in festen Koordinaten (gleich wie im ICON-D2-Bild)
+            try:
+                import cv2
+                import radar_textur as RT
+                Hh, Ww = rate.shape
+                gr = lambda a, art=cv2.INTER_LINEAR: cv2.resize(np.asarray(a, np.float32), (Ww * 2, Hh * 2), interpolation=art)  # noqa: E731
+                r2 = np.clip(gr(rate, cv2.INTER_CUBIC), 0, None)
+                t2 = RT.textur(r2, None, np.ones_like(r2), px_km / 2, int(valid.timestamp() // 3600) % 100000,
+                               lat=gr(GLAT), lon=gr(GLON))
+                ty2 = cv2.resize(typ.astype(np.uint8), (Ww * 2, Hh * 2), interpolation=cv2.INTER_NEAREST)
+                bild = B.niederschlag_rgba(t2, ty2, gr(w_eu), up=1.0)
+            except Exception as e:  # noqa: BLE001
+                B.log("Radartextur S1 (EU) fehlgeschlagen:", repr(e))
+        B.save_png(bild if bild is not None else B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
         fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)   # wie die Nebelebene der Karte
 
         c = np.clip(gaussian_filter(np.nan_to_num(G(cl), nan=0.0), 0.8) / 100.0, 0, 1)
@@ -663,7 +672,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 43, "stunden": stunden,
+    json.dump({"lauf": run, "version": 44, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
