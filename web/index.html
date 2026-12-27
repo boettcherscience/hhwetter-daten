@@ -171,7 +171,7 @@ const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
 const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
 if (DKG) {
   document.body.classList.add('dkg');
-  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=2">');
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=3">');
   for (const id of ['e-str', 'e-strname', 'e-druck', 'e-himmel']) document.getElementById(id).checked = false;
 }
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
@@ -339,6 +339,16 @@ function orteMinimum(erzwingen) {
   }
   // Ortsverzeichnis
   const gaz = [];
+  // DKG-Ansicht: Städte mit mehr als 1 Mio. Einwohnern immer zeigen (sofern im Ausschnitt und mit Wetterdaten)
+  if (DKG && GAZ0) {
+    for (const o of GAZ0) {
+      if (o[3] < 1e6 || !b.contains([o[2], o[1]])) continue;
+      const eig = orte.find(e => Math.abs(e.lat - o[1]) < 0.08 && Math.abs(e.lon - o[2]) < 0.12);
+      if (eig) { if (!aktiv.includes(eig)) neu.add(eig.name); continue; }
+      const w = wxWert(o[1], o[2]); if (!w) continue;
+      gew.push(map.project([o[2], o[1]])); gaz.push({ name: o[0], lat: o[1], lon: o[2], t: w.t, z: w.z, s: w.s || 0 });
+    }
+  }
   if (aktiv.length + neu.size < MIN_ORTE && GAZ0) {
     const kand = [...GAZ0];
     for (const lvl of ['l1', 'l2']) for (const v of GAZK[lvl].values()) for (const o of v) kand.push(o);
@@ -346,6 +356,7 @@ function orteMinimum(erzwingen) {
     const eigene = orte.map(o => [o.lat, o.lon]);
     for (const o of imBild) {
       if (aktiv.length + neu.size + gaz.length >= MIN_ORTE) break;
+      if (gaz.some(g => g.name === o[0] && Math.abs(g.lat - o[1]) < 0.05)) continue;
       if (eigene.some(e => Math.abs(e[0] - o[1]) < 0.03 && Math.abs(e[1] - o[2]) < 0.045)) continue;   // schon als eigener Ort da
       const p = map.project([o[2], o[1]]);
       if (verdeckt(p)) continue;
@@ -1424,7 +1435,7 @@ if (DKG) {
     for (const q of liste) { const d = 111 * Math.hypot(q[1] - lat, (q[2] - lon) * c) - (name && q[4] === name ? 3 : 0); if (d < d0 && d + (name && q[4] === name ? 3 : 0) < 3) { d0 = d; best = q; } } return best; };
   const kartenWert = (lat, lon, punkt, name) => {
     const n = nah(lat, lon, orte.filter(o => o.temp && o.temp[idx] != null).map(o => [o, o.lat, o.lon, 0, o.name]), name);
-    if (n) return { t: n[0].temp[idx], z: n[0].zustand[idx] || '' };
+    if (n) return { t: n[0].temp[idx], z: n[0].zustand[idx] || '', s: n[0].schnee ? n[0].schnee[idx] || 0 : 0 };
     return punkt ? wxWert(punkt[0], punkt[1]) : wxWert(lat, lon);
   };
   const ortspunkt = async (lat, lon, name) => {
@@ -1434,9 +1445,12 @@ if (DKG) {
       try { const x = await fetch('orte/' + lvl + '/' + k + '.json'); if (x.ok) alle.push(...await x.json()); } catch (e) { /* ohne */ } }
     const n = nah(lat, lon, alle.map(o => [0, o[1], o[2], 0, o[0]]), name); return n ? [n[1], n[2]] : null;
   };
-  window.HHW = { map, wert: kartenWert, ortspunkt, farbe: tfarbe, bereit: () => !!(meta && (WX.d2 || WX.eu)),
+  // nächstgelegene Wassertemperatur (bis 60 km)
+  const wasserNah = (lat, lon) => { let best = null, d0 = 60; const c = Math.cos(lat * Math.PI / 180);
+    for (const w of WASSER) { if (w.t == null) continue; const d = 111 * Math.hypot(w.la - lat, (w.lo - lon) * c); if (d < d0) { d0 = d; best = { n: w.n, t: w.t, km: Math.round(d) }; } } return best; };
+  window.HHW = { map, wert: kartenWert, ortspunkt, farbe: tfarbe, wasser: wasserNah, bereit: () => !!(meta && (WX.d2 || WX.eu)),
     zeit: () => idx === 0 || !meta ? null : meta.schritte[idx].zeit, uhr };
-  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=3'; document.body.appendChild(sk);
+  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=4'; document.body.appendChild(sk);
 }
 }
 </script>

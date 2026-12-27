@@ -71,3 +71,25 @@ body.dkg #spur .p:last-child i{align-self:flex-end;margin-right:3px}
   body.dkg #legende{right:8px;top:calc(var(--kopfhoehe,0px) + 8px)}
   #mebenen{font-size:13px;padding:8px 10px}
 }
+/* Warnzeile zwischen Kopfleiste und Karte */
+#mwarn{flex:0 0 auto;font-size:13px;line-height:1.35;padding:4px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid rgba(0,0,0,.25)}
+#mwarn.offen{white-space:normal}
+#mwarn .mehr{font:inherit;font-size:12px;border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;padding:0 0 0 4px}
+/* Zoom und Startknopf oben links: + ⌂ − */
+#mnav{position:absolute;z-index:3;left:10px;top:calc(var(--kopfhoehe,0px) + 10px);display:flex;gap:4px}
+#mnav button{width:38px;height:38px;border:0;border-radius:7px;background:var(--dkg);color:var(--creme);font:inherit;font-size:22px;line-height:1;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.35);padding:0}
+#mnav button#home{font-size:19px}
+#mnav button:hover{background:#1d4a73}
+body.dkg #zoom{display:none}
+#mkarten{top:calc(var(--kopfhoehe,0px) + 58px);max-height:calc(100% - var(--kopfhoehe,0px) - var(--fusshoehe,70px) - 68px)}
+/* Zeitleiste mit Abstand zu den Knöpfen */
+body.dkg #spur{margin-left:26px}
+/* Zusatzzeile in den Ortskarten: Wasser und Schnee */
+#mkarten .x2{display:block;font-size:11px;line-height:1.25;color:#55697d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mkarten .warn{color:#c62828}
+#mkarten .warn.klein{font-size:11px}
+/* Namen an den Nadeln (eigener und gewählter Ort) */
+.mpin,.mwahl{position:relative}
+.mwahl{width:20px;height:27px}
+.mpin span,.mwahl span{position:absolute;left:50%;bottom:31px;transform:translateX(-50%);white-space:nowrap;font-size:12.5px;font-weight:700;color:#0F304E;background:rgba(255,255,255,.92);border-radius:5px;padding:1px 6px;box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none}
+@media(max-width:700px){#mnav{left:8px;top:calc(var(--kopfhoehe,0px) + 8px)}#mnav button{width:34px;height:34px}#mkarten{top:calc(var(--kopfhoehe,0px) + 50px)}body.dkg #spur{margin-left:0}}
