@@ -1,4 +1,4 @@
-"""Frontenverfahren W5.1 (abgenommen 27.12.2026), aufbauend auf K4.7.3:
+"""Frontenverfahren W9.4 (abgenommen 27.12.2026; vorher W5.1), aufbauend auf K4.7.3:
 - Tief-/Hochkerne neu (auch schwache, mit Klarheit), reife Tiefs (<= 990 hPa, Klarheit >= 4)
 - Wellenpunkte (y): schwache Tiefs bzw. Druckminima auf Fronten im Niederschlag
 - Okklusionspunkte (x): an der Warmfront reifer Tiefs dort, wo die ÄPT ringsum in >= 220° niedriger ist und die
@@ -8,6 +8,10 @@
 - Anziehung der Fronten an x und y, Kaltfront vom Okklusionspunkt zur Welle, Warmfrontteil an Wellen
 - Drehströmung gegen den Uhrzeigersinn, Zugrichtung nicht gegen den 850-hPa-Wind
 - Strichstärke mit der Wetteraktivität abgeschwächt
+- W6.3: kurze Wellenstücke bleiben, zweiter Anziehungsdurchgang (Wellenkette), Typ abschnittsweise je ~300 km
+- W8.3: Okklusionen in lang gestreckten Niederschlagsbändern ohne Front in zyklonal gekrümmter Isobarenzone
+  (streng 0,2 mm/h / empfindlich 0,1 mm/h kombiniert), schwache Enden bis 400 km verlängert und dünn auslaufend
+- W9.4: schwächste 15 % der Frontsignale an freien Enden weggeblendet
 Aus dem Sandkasten (kerne2.py, punkte3.py, wellen_fronten.py) zusammengeführt, ohne Zeichenteil.
 """
 import math
@@ -133,6 +137,9 @@ def nordsued(liste):
 
 
 
+KURZ_BEHALTEN = ZWEITER = ABSCHNITTE = False
+MIN_WELLE = 60.0
+
 def punkte():
     ys = nordsued(entdoppeln(wellen()))
     xs = nordsued([x for x in entdoppeln(okklusionen()) if all(F.km(x[1], y[1]) > 250 for y in ys)])
@@ -176,6 +183,8 @@ def anziehen(lin, P_, reichweite):
     bleiben dort (gesperrt)."""
     lin = [list(x) for x in lin]
     def frei(q): return all(F.km(q, b) > 60 for b in BELEGT)
+    def verknuepft(i, q):                                   # Ende ist schon Anschluss einer anderen Front
+        return KURZ_BEHALTEN and any(j != i and min(F.km(q, r[1][0]), F.km(q, r[1][-1])) < 20 for j, r in enumerate(lin))
     for typ in ("warm", "kalt"):
         best = None
         for i, (a, p) in enumerate(lin):
@@ -183,7 +192,7 @@ def anziehen(lin, P_, reichweite):
             for am_ende in (True, False):
                 e_ = p[-1] if am_ende else p[0]
                 d = F.km(e_, P_)
-                if d < reichweite and frei(e_) and (best is None or d < best[0]): best = (d, i, am_ende, None)
+                if d < reichweite and frei(e_) and not verknuepft(i, e_) and (best is None or d < best[0]): best = (d, i, am_ende, None)
             k = min(range(len(p)), key=lambda k: F.km(p[k], P_))
             dk = F.km(p[k], P_)
             if not (frei(p[0]) and frei(p[-1])): continue          # hängt schon an einem Punkt: nicht zerschneiden
@@ -328,6 +337,285 @@ def zirkulation(lin, km_=None):
         out.append((neu, p) + ((st,) if st else ()))
     return out
 ZIRK = []
+
+
+def an_welle(p, ys, km=60.0):
+    if any(min(F.km(g, x) for x in p) < 40 for g in GESCHUETZT): return True    # Kaltfront zur Welle / Wellenstück
+    return any(min(F.km(p[0], y), F.km(p[-1], y)) < km for w, y, txt in ys)
+
+def wellen_verbinden(lin, ys, reichweite=700.0):
+    """Zweiter Durchgang: freie Enden von Fronten, die schon an einem Wellenpunkt hängen, an einen anderen
+    Wellenpunkt heranziehen, der noch keine äquatorwärts abgehende Front hat (Wellenkette)."""
+    lin = [list(x) for x in lin]
+    for w, Y, txt in ys:
+        # hat Y schon eine Front, die äquatorwärts (südlich) abgeht?
+        def geht_sued(p):
+            if F.km(p[0], Y) < 60: return p[-1][1] < Y[1] - 1.0
+            if F.km(p[-1], Y) < 60: return p[0][1] < Y[1] - 1.0
+            return False
+        if any(geht_sued(p) for a, p in lin if a in ("kalt", "warm")): continue
+        best = None
+        for i, (a, p) in enumerate(lin):
+            if a not in ("kalt", "warm"): continue
+            for am_ende in (True, False):
+                e_, f_ = (p[-1], p[0]) if am_ende else (p[0], p[-1])
+                if any(F.km(e_, y) < 60 for _, y, _ in ys): continue        # Ende hängt schon an einer Welle
+                if not any(F.km(f_, y) < 60 for _, y, _ in ys if F.km(y, Y) > 100): continue
+                if e_[1] > Y[1] + 0.5: continue                              # nur von äquatorwärts heranziehen
+                d = F.km(e_, Y)
+                if d < reichweite and (best is None or d < best[0]): best = (d, i, am_ende)
+        if not best: continue
+        d, i, am_ende = best
+        p = lin[i][1]
+        # Ende zuerst bis zum Fußpunkt kürzen, wenn die Linie an Y vorbeiläuft
+        lin[i][1] = R6._bezier_an(F, p, Y, am_ende=am_ende, anker_km=250)
+        VERBUNDEN.append((tuple(round(v, 1) for v in Y), round(d)))
+    return [tuple(x) for x in lin]
+VERBUNDEN = []
+
+def zirkulation_abschnitte(lin, km_=None, stueck_km=300.0):
+    """Wie zirkulation, aber abschnittsweise: Jede Front wird in Stücke von ca. 300 km zerlegt; je Stück entscheiden
+    das nächste Tief (Drehströmung gegen den Uhrzeigersinn) über die Zugrichtung und die Luftmasse über den Typ.
+    Gleichartige Nachbarstücke werden wieder verbunden."""
+    km_ = km_ or ZIRK_KM
+    th = gaussian_filter(F.the_roh, 2.0)
+    tiefs = [t for t in TIEFS if t["hpa"] <= 1010]
+    out = []
+    for e in lin:
+        a, p = e[0], list(e[1]); st = list(e[2]) if len(e) > 2 else [0.5] * len(p)
+        if a == "okkl" or len(p) < 4: out.append(e); continue
+        d = np.concatenate([[0], np.cumsum([F.km(p[k - 1], p[k]) for k in range(1, len(p))])])
+        n = max(1, int(round(d[-1] / stueck_km)))
+        grenzen = [int(np.searchsorted(d, d[-1] * j / n)) for j in range(n + 1)]; grenzen[-1] = len(p) - 1
+        stuecke = []
+        for j in range(n):
+            i0, i1 = grenzen[j], max(grenzen[j + 1], grenzen[j] + 1)
+            stimme = gew_ = warm = 0.0
+            for k in range(i0, i1 + 1):
+                t = min(tiefs, key=lambda t: F.km(p[k], (t["lon"], t["lat"])))
+                T = (t["lon"], t["lat"]); dk = F.km(p[k], T)
+                if dk > km_ or dk < 60: continue
+                w = 1 - dk / km_
+                rx = (p[k][0] - T[0]) * math.cos(math.radians(T[1])); ry = p[k][1] - T[1]
+                tx, ty = -ry, rx
+                nx, ny = FD._normale(p, k); n_ = math.hypot(tx, ty) or 1
+                stimme += w * (tx * nx + ty * ny) / n_; gew_ += w
+                warm += w * (F.probe(th, *F.rc(*FD._pkm(p[k], nx * 200, ny * 200))) -
+                             F.probe(th, *F.rc(*FD._pkm(p[k], -nx * 200, -ny * 200))))
+            stuecke.append([i0, i1, stimme, gew_, warm])
+        geschuetzt = any(min(F.km(g, x) for x in p) < 40 for g in GESCHUETZT)
+        # Entscheidung je Stück: (umdrehen?, typ)
+        ents = []
+        for i0, i1, stimme, gew_, warm in stuecke:
+            if geschuetzt:
+                ents.append((False, a, warm)); continue
+            if gew_ < 0.3: ents.append(None); continue
+            umd = stimme < 0
+            w_ = -warm if umd else warm
+            ents.append((umd, "kalt" if w_ > 0 else "warm", warm))
+        if geschuetzt:                                      # Typ bleibt, Symbole nach Luftmasse (ganze Linie)
+            wsum = sum(s[4] for s in stuecke)
+            if (a == "kalt" and wsum < 0) or (a == "warm" and wsum > 0): p = p[::-1]; st = st[::-1]
+            out.append((a, p, st)); continue
+        # Stücke ohne Tief in der Nähe übernehmen die Entscheidung des Nachbarn
+        for _ in range(len(ents)):
+            for j, en in enumerate(ents):
+                if en is None:
+                    nb = [ents[k] for k in (j - 1, j + 1) if 0 <= k < len(ents) and ents[k] is not None]
+                    if nb: ents[j] = nb[0]
+        if all(en is None for en in ents): out.append(e); continue
+        # verbinden
+        gruppen = []
+        for (i0, i1, *_), en in zip(stuecke, ents):
+            key = (en[0], en[1])
+            if gruppen and gruppen[-1][0] == key: gruppen[-1][2] = i1
+            else: gruppen.append([key, i0, i1])
+        # zu kurze Gruppen (< 120 km) dem längeren Nachbarn zuschlagen
+        def lg(g): return d[g[2]] - d[g[1]]
+        while len(gruppen) > 1 and min(lg(g) for g in gruppen) < 120:
+            j = min(range(len(gruppen)), key=lambda j: lg(gruppen[j]))
+            nb = [k for k in (j - 1, j + 1) if 0 <= k < len(gruppen)]
+            k = max(nb, key=lambda k: lg(gruppen[k]))
+            lo, hi = min(j, k), max(j, k)
+            gruppen[lo:hi + 1] = [[gruppen[k][0], gruppen[lo][1], gruppen[hi][2]]]
+        if len(gruppen) > 1: ZIRK.append(("abschnitte", a, [g[0][1] for g in gruppen]))
+        for (umd, typ), i0, i1 in gruppen:
+            q, s_ = p[i0:i1 + 1], st[i0:i1 + 1]
+            if umd: q, s_ = q[::-1], s_[::-1]
+            if typ != a: ZIRK.append((a, "->", typ))
+            out.append((typ, q, s_))
+    return out
+
+BAND = None          # (r_min, verhaeltnis, l_min, lap_min, anteil, abstand_km, anschluss_km)
+NEUOKKL = []
+
+def _xyz(lo, la):
+    lo, la = np.radians(lo), np.radians(la)
+    return np.stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)], -1) * 6371.0
+
+def _baender(alle, baum, r_min, verh, l_min, lap_min, anteil, abstand, anschluss):
+    from scipy.ndimage import label
+    G = _xyz(F.lo, F.la)
+    d_front = baum.query(G.reshape(-1, 3))[0].reshape(F.lo.shape) if baum is not None else np.full(F.lo.shape, 1e9)
+    lab, n = label((Rs > r_min) & F.ok & (d_front > abstand))
+    tiefs = [t for t in TIEFS if t["hpa"] <= 1010]
+    out = []
+    for j in range(1, n + 1):
+        ii, jj = np.where(lab == j)
+        if len(ii) < 8: continue
+        lo, la, w = F.lo[ii, jj], F.la[ii, jj], np.minimum(Rs[ii, jj], 2.0)
+        la0 = la.mean()
+        X = np.stack([(lo - lo.mean()) * 111.32 * math.cos(math.radians(la0)), (la - la0) * 110.57], 1)
+        ev, evec = np.linalg.eigh(np.cov(X.T))
+        s_ = X @ evec[:, 1]
+        laenge_ = s_.max() - s_.min(); breite = 4 * math.sqrt(max(ev[0], 1.0))
+        lap = F.LAP[ii, jj]
+        info = (round(float(lo.mean()), 1), round(float(la0), 1), round(laenge_), round(laenge_ / breite, 1),
+                round(float(lap.mean()), 2), round(float((lap > 0).mean()), 2), r_min)
+        if laenge_ < l_min or laenge_ / breite < verh or lap.mean() < lap_min or (lap > 0).mean() < anteil:
+            BAND_ABGELEHNT.append(info); continue
+        kn = []
+        for a in np.arange(s_.min(), s_.max() + 1, 50.0):
+            m = (s_ >= a) & (s_ < a + 50)
+            if m.sum() < 1: continue
+            kn.append((float(np.average(lo[m], weights=w[m] + 1e-3)), float(np.average(la[m], weights=w[m] + 1e-3))))
+        if len(kn) < 4: continue
+        kn = R8.glaetten(F, kn, sigma_km=80.0)
+        T = None
+        if tiefs:
+            t = min(tiefs, key=lambda t: min(F.km(kn[0], (t["lon"], t["lat"])), F.km(kn[-1], (t["lon"], t["lat"]))))
+            T = (t["lon"], t["lat"])
+            if F.km(kn[-1], T) < F.km(kn[0], T): kn = kn[::-1]
+            if anschluss and F.km(kn[0], T) < anschluss:
+                kn = R6._bezier_an(F, kn[::-1], T, am_ende=True, anker_km=200)[::-1]
+            else: T = None
+        if baum is not None:
+            nah = [baum.query(_xyz(*q))[0] < 80 and not (T and F.km(q, kn[0]) < 150) for q in kn]
+            teile, akt = [], []
+            for q, nh in zip(kn, nah):
+                if nh:
+                    if akt: teile.append(akt); akt = []
+                else: akt.append(q)
+            if akt: teile.append(akt)
+            teile = [t_ for t_ in teile if len(t_) > 3]
+            if not teile: continue
+            kn = max(teile, key=lambda t_: laenge(F, t_))
+            if laenge(F, kn) < 0.6 * l_min: continue
+        out.append(dict(kn=kn, info=info, pix=set(zip(ii.tolist(), jj.tolist())), L=laenge_, am_tief=T is not None))
+    return out
+
+def _verlaengern(kn, baum, am_tief, r_ext, max_km):
+    """Schwache Signale: Enden im schwachen Niederschlag (> r_ext) weiterziehen, höchstens max_km."""
+    zus = {}
+    for ende in ((1,) if am_tief else (0, 1)):
+        p = kn if ende == 1 else kn[::-1]
+        a, b = p[-2], p[-1]
+        r = math.atan2(b[1] - a[1], (b[0] - a[0]) * math.cos(math.radians(b[1])))
+        e, spur = b, []
+        while laenge(F, [b] + spur) < max_km:
+            kand = []
+            for dg in (-20, -10, 0, 10, 20):
+                rr = r + math.radians(dg); q = FD._pkm(e, 30 * math.cos(rr), 30 * math.sin(rr))
+                kand.append((F.probe(Rs, *F.rc(*q)) - 0.002 * abs(dg), q, rr))
+            v, q, rr = max(kand, key=lambda t: t[0])
+            if v < r_ext or (baum is not None and baum.query(_xyz(*q))[0] < 120): break
+            spur.append(q); e, r = q, rr
+        zus[ende] = spur
+    if 1 in zus: kn = kn + zus[1]
+    if 0 in zus: kn = zus[0][::-1] + kn
+    n0 = len(zus.get(0, [])); n1 = len(zus.get(1, []))
+    return R8.glaetten(F, kn, sigma_km=60.0), n0, n1
+
+def okklusionen_in_baendern(alle, ys):
+    """Kombination: erst streng (0,2 mm/h), dann empfindlich (0,1 mm/h). Das empfindliche Band wird genommen, außer
+    es ist mehr als 1,5-mal so lang wie das darin liegende strenge Band. Dann schwache Enden verlängern und dünn
+    auslaufen lassen."""
+    from scipy.spatial import cKDTree
+    NEUOKKL.clear()
+    pts = []
+    for e in alle:
+        p = e[1]
+        for k in range(1, len(p)):
+            for f in np.linspace(0, 1, 4): pts.append((p[k-1][0] + f * (p[k][0] - p[k-1][0]), p[k-1][1] + f * (p[k][1] - p[k-1][1])))
+    baum = cKDTree(_xyz(*np.array(pts).T)) if pts else None
+    streng = _baender(alle, baum, 0.2, 2, 400, 0, 0.6, 200, 400)
+    empf = _baender(alle, baum, 0.1, 2, 300, 0, 0.7, 150, 400)
+    wahl = []
+    for b in empf:
+        drin = [s_ for s_ in streng if s_["pix"] & b["pix"]]
+        if drin and b["L"] > 1.5 * max(s_["L"] for s_ in drin): wahl += drin
+        else: wahl.append(b)
+    wahl += [s_ for s_ in streng if not any(s_ is w_ for w_ in wahl) and not any(s_["pix"] & b["pix"] for b in empf)]
+    r_ext, max_km, duenn = VERL
+    neu = []
+    for b in wahl:
+        kn, n0, n1 = _verlaengern(b["kn"], baum, b["am_tief"], r_ext, max_km) if max_km > 0 else (b["kn"], 0, 0)
+        # Strichstärke: Wetteraktivität, zusätzlich mit der Niederschlagsstärke (schwache Signale dünn)
+        st = []
+        for q in kn:
+            r = F.probe(Rs, *F.rc(*q))
+            st.append(0.7 * aktivitaet(q) ** 1.5 * (min(1.0, (r / 0.5)) ** duenn if duenn else 1.0))
+        # auslaufende Enden zusätzlich verjüngen
+        m = len(kn)
+        for k in range(m):
+            f = 1.0
+            if n0 and k < n0: f = 0.25 + 0.75 * k / n0
+            if n1 and k >= m - n1: f = min(f, 0.25 + 0.75 * (m - 1 - k) / n1)
+            st[k] *= f
+        neu.append(("okkl", kn, st)); NEUOKKL.append((kn[-1], b["info"] + (round(laenge(F, kn)),)))
+    return alle + neu
+VERL = (0.05, 0.0, 0.0)
+BAND_ABGELEHNT = []
+
+SCHNITT = None       # (anteil, innen_km oder 0, reskalieren 0/1)
+GESCHNITTEN = []
+
+def schwache_weg(alle, xs, ys):
+    """Die schwächsten Anteile der Frontsignale (über alle Fronten) wegblenden: von den freien Enden her abschneiden,
+    solange die Stärke unter der Schwelle liegt. Anschlüsse (an andere Fronten, x, y) bleiben. Optional: längere
+    schwache Strecken innen trennen, und die übrigen Stärken so umrechnen, dass die Schwelle zu null wird."""
+    anteil, innen_km, resk = SCHNITT
+    GESCHNITTEN.clear()
+    werte = np.concatenate([np.asarray(e[2], float) for e in alle if len(e) > 2])
+    thr = float(np.quantile(werte, anteil))
+    punkte_xy = [q for _, q, _ in xs] + [q for _, q, _ in ys]
+    def fest(i, q):
+        if any(F.km(q, P) < 60 for P in punkte_xy): return True
+        for j, e in enumerate(alle):
+            if j == i: continue
+            if min(F.km(q, e[1][0]), F.km(q, e[1][-1])) < 30: return True
+            if e[0] == "okkl" and min(F.km(q, r) for r in e[1][::2]) < 30: return True
+        return False
+    out = []
+    for i, e in enumerate(alle):
+        a, p, st = e[0], list(e[1]), list(e[2]) if len(e) > 2 else [1.0] * len(e[1])
+        L0 = laenge(F, p)
+        i0, i1 = 0, len(p) - 1
+        if not fest(i, p[0]):
+            while i0 < i1 and st[i0] < thr: i0 += 1
+        if not fest(i, p[-1]):
+            while i1 > i0 and st[i1] < thr: i1 -= 1
+        stuecke = [(i0, i1)]
+        if innen_km:
+            stuecke, k0, k = [], i0, i0
+            while k <= i1:
+                if st[k] < thr:
+                    m = k
+                    while m <= i1 and st[m] < thr: m += 1
+                    if laenge(F, p[k:m + 1]) >= innen_km and k > k0:
+                        stuecke.append((k0, k)); k0 = m
+                    k = m
+                else: k += 1
+            stuecke.append((k0, i1))
+        for u, v in stuecke:
+            q, sq = p[u:v + 1], st[u:v + 1]
+            if len(q) < 3 or ((u, v) != (0, len(p) - 1) and laenge(F, q) < 150): continue
+            if resk: sq = [max(0.0, (x - thr) / (1 - thr)) * 0.9 + 0.1 * min(1.0, x) for x in sq]
+            out.append((a, q, sq))
+        L1 = sum(laenge(F, p[u:v + 1]) for u, v in stuecke if v - u >= 2)
+        if L0 - L1 > 20: GESCHNITTEN.append((a, round(L0), round(L0 - L1)))
+    print("Schwelle", round(thr, 3))
+    return out
 
 def weicher_bogen(lin, sigma_km=120.0):
     """Okklusion und Kaltfront bilden am Okklusionspunkt immer einen weichen Bogen: beide werden zu einer Linie
@@ -524,17 +812,21 @@ def verfahren(reichweite=400, dreh=25.0, anzug_ab=0.0):
         lin = anziehen(lin, Y, reichweite)
         lin = rueckseite_warm(lin, Y)
         if WARM_SUCHEN: lin = warmteil_suchen(lin, Y)
-    lin = [x for x in lin if laenge(F, x[1]) >= 250]
+    if ZWEITER: lin = wellen_verbinden(lin, ys, reichweite)
+    lin = [x for x in lin if laenge(F, x[1]) >= (MIN_WELLE if KURZ_BEHALTEN and an_welle(x[1], ys) else 250)]
     alle = okk + lin
-    alle = R8.endbereinigung(F, alle)
+    kurz = [x for x in alle if KURZ_BEHALTEN and x[0] != "okkl" and laenge(F, x[1]) < 250 and an_welle(x[1], ys)]
+    alle = R8.endbereinigung(F, [x for x in alle if not any(x is k for k in kurz)]) + kurz
     alle = R8.staerke_neu(F, alle, GEW, T2)
     alle = [(a, p, [float(v) * aktivitaet(q) ** 1.5 for v, q in zip(st, p)]) for a, p, st in alle]
     alle = R8.warmsektor_regel(F, R8.seitenwechsel(F, R8.tripel_typen(F, alle)))
     alle = gegen_wind(alle)
-    alle = zirkulation(alle)
+    alle = zirkulation_abschnitte(alle) if ABSCHNITTE else zirkulation(alle)
     alle = weicher_bogen(alle)
+    if BAND: alle = okklusionen_in_baendern(alle, ys)
+    if SCHNITT: alle = schwache_weg(alle, xs, ys)
     # Markierung x an den endgültigen Okklusionspunkt setzen
-    enden = [e[1][-1] for e in alle if e[0] == "okkl"]
+    enden = [e[1][-1] for e in alle if e[0] == "okkl" and all(F.km(e[1][-1], q) > 5 for q, _ in NEUOKKL)]
     xs = [(w, min(enden, key=lambda q: F.km(q, X)) if enden and min(F.km(q, X) for q in enden) < 250 else X, txt)
           for w, X, txt in xs]
     return alle, xs, ys
@@ -553,8 +845,11 @@ def rechnen(F_, lin_, t2m_):
     gx, gy = F.grad(gaussian_filter(F.the_roh, 2.0)); G = np.hypot(gx, gy)
     GN = np.clip(G / max(float(np.percentile(G[F.ok], 95)), 1e-9), 0, 1)
     BELEGT = []; GESCHUETZT = []
-    for liste in (SCHWACH_INFO, VERSCHOBEN, WARMTEIL, ZURWELLE, ZIRK, GEDREHT): liste.clear()
-    globals().update(WARM_SUCHEN=True, SCHWACH=(0.0, "bogen"), BOGEN=(220.0, 150.0), ZIRK_KM=600.0, ABFALL=0.25)
+    for liste in (SCHWACH_INFO, VERSCHOBEN, WARMTEIL, ZURWELLE, ZIRK, GEDREHT, VERBUNDEN, NEUOKKL, BAND_ABGELEHNT, GESCHNITTEN):
+        liste.clear()
+    globals().update(WARM_SUCHEN=True, SCHWACH=(0.0, "bogen"), BOGEN=(220.0, 150.0), ZIRK_KM=600.0, ABFALL=0.25,
+                     KURZ_BEHALTEN=True, ZWEITER=True, ABSCHNITTE=True, BAND=(1.0,), VERL=(0.03, 400.0, 0.5),
+                     SCHNITT=(0.15, 0.0, 0.0))
     if not TIEFS: return [tuple(e) for e in lin_]
     alle, xs, ys = verfahren(700, 25.0, 0.0)
     return alle
