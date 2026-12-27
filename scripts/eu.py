@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 45 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 46 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -505,6 +505,14 @@ def main():
         anteil[B.TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
+        if s <= 1:
+            try:  # Rohdaten des Modells (ohne Radartextur) für Vergleiche: R/G = mm/h * 100 (16 bit), B = Typ, A = gültig
+                _roh_v = np.clip(np.nan_to_num(np.asarray(rate, np.float64)) * 100, 0, 65535).astype(np.uint16)
+                _roh = np.zeros(rate.shape + (4,), np.uint8)
+                _roh[..., 0] = _roh_v >> 8; _roh[..., 1] = _roh_v & 255; _roh[..., 2] = np.asarray(typ, np.uint8); _roh[..., 3] = 255
+                B.save_png(_roh, f"eu/{key}_roh.png")
+            except Exception as e:
+                B.log("Rohniederschlag (EU) nicht gespeichert:", repr(e))
         _s1_bild = None
         if s <= 3:
             # Verfahren S1: dreifache Auflösung, Muster in festen Koordinaten (gleich wie im ICON-D2-Bild)
@@ -688,7 +696,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 45, "stunden": stunden,
+    json.dump({"lauf": run, "version": 46, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
