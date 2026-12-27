@@ -567,7 +567,7 @@ function wasserAuswahl() {
 let DNAMEN = null;
 const kmAbst = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r; return 6371 * Math.hypot(x, y); };
 // Isobaren (ICON-EU, alle 5 hPa), standardmäßig aus
-// Wetterfronten (objektiv aus ICON-EU 850 hPa berechnet, Verfahren V5.4): Kaltfront blau mit Dreiecken, Warmfront rot mit
+// Wetterfronten (objektiv aus ICON-EU berechnet, Verfahren K4.7.3): Kaltfront blau mit Dreiecken, Warmfront rot mit
 // Halbkreisen, quasistationär beides; die Symbole zeigen in Zugrichtung (links der Linienrichtung)
 function okklSymbol() {
   // Dreieck und Halbkreis direkt nebeneinander (Okklusionssymbol wie in Analysekarten)
@@ -590,17 +590,27 @@ async function frontLaden(s) {
   if (s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu)) {
     try { fc = await (await fetch('eu/' + s.eu + '_fronten.json?v=' + ver)).json(); } catch (e) { /* noch keine Daten */ }
   }
-  if (map.getSource('front')) { map.getSource('front').setData(fc); return; }
+  if (map.getSource('front')) {
+    map.getSource('front').setData(fc);
+    const mt = fc.features.some(f => f.properties && f.properties.b !== undefined);
+    if (map.getLayer('front-linie')) map.setFilter('front-linie', mt ? ['has', 'b'] : ['!', ['has', 'b']]);
+    return;
+  }
   map.addSource('front', { type: 'geojson', data: fc });
   for (const a of ['dreieck', 'halb', 'halb-unten']) if (!map.hasImage('f-' + a)) map.addImage('f-' + a, frontSymbol(a), { pixelRatio: 2 });
   if (!map.hasImage('f-okkl')) map.addImage('f-okkl', okklSymbol(), { pixelRatio: 2 });
   const vis = document.getElementById('e-iso').checked ? 'visible' : 'none';
   const vor = map.getLayer('druck') ? 'druck' : undefined;
+  // Strichstärke fließend: Teilstücke mit Eigenschaft b (0,06 … 1); ältere Daten ohne Teilstücke: ganze Linie mit 3 px
+  const breite = ['interpolate', ['linear'], ['zoom'], 4, ['+', 0.8, ['*', 2.4, ['coalesce', ['get', 'b'], 0.7]]],
+    8, ['+', 1.4, ['*', 4.2, ['coalesce', ['get', 'b'], 0.7]]]];
+  const mitTeilen = fc.features.some(f => f.properties && f.properties.b !== undefined);
   map.addLayer({ id: 'front-linie', type: 'line', source: 'front', layout: { visibility: vis, 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#d81e1e', 'okkl', '#8e3cc8', '#1e5bd8'], 'line-width': 3 } }, vor);
-  map.addLayer({ id: 'front-stat', type: 'line', source: 'front', filter: ['==', ['get', 'typ'], 'stat'], layout: { visibility: vis },
+    filter: mitTeilen ? ['has', 'b'] : ['!', ['has', 'b']],
+    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#d81e1e', 'okkl', '#8e3cc8', '#1e5bd8'], 'line-width': breite } }, vor);
+  map.addLayer({ id: 'front-stat', type: 'line', source: 'front', filter: ['all', ['!', ['has', 'b']], ['==', ['get', 'typ'], 'stat']], layout: { visibility: vis },
     paint: { 'line-color': '#d81e1e', 'line-width': 2.6, 'line-dasharray': [3, 3] } }, vor);
-  const sym = (id, filter, bild, abstand) => map.addLayer({ id, type: 'symbol', source: 'front', filter,
+  const sym = (id, filter, bild, abstand) => map.addLayer({ id, type: 'symbol', source: 'front', filter: ['all', ['!', ['has', 'b']], filter],
     layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': abstand, 'icon-image': bild, 'icon-size': 1,
       'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, vor);
   sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 60);

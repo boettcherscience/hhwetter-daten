@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 35 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 36 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -529,11 +529,15 @@ def main():
             t8, r8, u8, v8 = pl("T"), pl("RELHUM"), pl("U"), pl("V")
             if all(x is not None for x in (t8, r8, u8, v8)):
                 try:
-                    import fronten_demo as FDM          # Verfahren V5.4 (Thermischer Frontparameter, Richtungsregel, Okklusion)
-                    fr = FDM.live_fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne)
+                    import fronten_demo as FDM          # Verfahren K4.7.3 (abgenommen 27.12.2026)
+                    fr = FDM.live_fronten_k4(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne, T2)
                 except Exception as e:  # noqa: BLE001
-                    B.log("Fronten V5.4 fehlgeschlagen, altes Verfahren:", repr(e))
-                    fr = fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0 if pm is not None else None, kerne, RR)
+                    B.log("Fronten K4.7.3 fehlgeschlagen, Verfahren V5.4:", repr(e))
+                    try:
+                        fr = FDM.live_fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne)
+                    except Exception as e2:  # noqa: BLE001
+                        B.log("Fronten V5.4 fehlgeschlagen, altes Verfahren:", repr(e2))
+                        fr = fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0 if pm is not None else None, kerne, RR)
                 json.dump(fr, open(os.path.join(OUT, f"{key}_fronten.json"), "w"), separators=(",", ":"))
                 if s == 1:
                     B.log("Fronten:", len(fr["features"]), "Linien")
@@ -584,7 +588,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 35, "stunden": stunden,
+    json.dump({"lauf": run, "version": 36, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

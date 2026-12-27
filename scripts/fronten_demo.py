@@ -1335,3 +1335,31 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+# ----------------------------------------------------------------------------------------------
+# Verfahren K4.7.3 (abgenommen am 27.12.2026): Lage aus ÄPT/T850/T2m/Wolken/Niederschlag/Wind, Typ aus der warmen Seite
+# (ÄPT 60 %, T2m 40 %) und Zug auf der Kaltluftseite, Regeln für Anschlüsse, Isobarenknicke, Okklusion im gradientarmen
+# Bereich, Okklusionspunkt an der Warmsektorspitze (minus 6 K), fließende Strichstärke.
+def live_fronten_k4(t850, rh850, u850, v850, pmsl, rr, cl, kerne, t2m):
+    import fronten_runde8 as R8
+    F = Felder(t850, rh850, u850, v850, pmsl, rr, cl, kerne)
+    R8.ZUG_MIX = 1.0; R8.TROG_GEW = 0.5; R8.TP_WAERME = False; R8.OKKL_GRAD_GEW = 1.0
+    R8.WARM_TROG_GEW = 0.0; R8.WARM_KNICK_GEW = 1.0; R8.TP_KRIT = ("waerme", 6.0)
+    R8.KNICK_INFO.clear(); R8.TP_INFO.clear(); R8.OKKL_KM_INFO.clear()
+    gew = {"A": .30, "T8": .20, "T2": .20, "W": .10, "N": .10, "S": .05, "V": .05}
+    lin = R8.verfahren8e(F, kerne, gew, t2m, {"T2": 1}, {"A": .6, "T2": .4}, 0, 1, s_min=0.28, ka_min=0.24, min_km=250)
+    feats = []
+    for e in lin:
+        a, p = e[0], e[1]
+        st = list(e[2]) if len(e) > 2 else [0.6] * len(p)
+        koord = [[round(float(x), 3), round(float(y), 3)] for x, y in p]
+        feats.append({"type": "Feature", "properties": {"typ": a},
+                      "geometry": {"type": "LineString", "coordinates": koord}})
+        # Strichstärke fließend: kurze überlappende Stücke mit eigener Breite (0,06 … 1)
+        for i in range(0, len(koord) - 1, 2):
+            j = min(len(koord), i + 3)
+            b = float(np.mean(st[i:j]))
+            feats.append({"type": "Feature", "properties": {"typ": a, "b": round(b, 2)},
+                          "geometry": {"type": "LineString", "coordinates": koord[i:j]}})
+    return {"type": "FeatureCollection", "features": feats}
