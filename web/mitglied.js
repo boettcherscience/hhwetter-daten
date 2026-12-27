@@ -21,7 +21,9 @@
   document.body.append(nav);
   kopf.hidden = EXTERN;
   document.body.append(el('div', { id: 'mquelle' }));
-  document.getElementById('mquelle').innerHTML = 'Wetterdaten: Deutscher Wetterdienst, bearbeitet · enthält veränderte EUMETSAT-Meteosat-Daten · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · OpenFreeMap · Ortssuche: Nominatim';
+  document.getElementById('mquelle').innerHTML = 'Wetterdaten: Deutscher Wetterdienst, bearbeitet · enthält veränderte EUMETSAT-Meteosat-Daten · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · OpenFreeMap · Ortssuche: Nominatim · Warnungen: DWD, WSV, EAWS<div id="mstand"></div>';
+  const standSetzen = () => { const t = HHW.stand ? HHW.stand() : ''; document.getElementById('mstand').textContent = t ? 'Stand der Daten: ' + t : ''; };
+  addEventListener('hhw-stand', standSetzen); standSetzen();
   const leg = document.getElementById('legende'), knopf = el('button', { id: 'mebenen', type: 'button', 'aria-expanded': 'false', text: 'Ebenen und Legende ▾' });
   leg.classList.add('mzu'); leg.prepend(knopf);
   knopf.onclick = () => { const zu = leg.classList.toggle('mzu'); knopf.setAttribute('aria-expanded', !zu); knopf.textContent = 'Ebenen und Legende ' + (zu ? '▾' : '▴'); };
@@ -51,12 +53,12 @@
   const titel = o => o.name + (o.land && o.land !== 'DE' ? ' (' + o.land + ')' : '');
   const gueltig = o => o && typeof o.name === 'string' && isFinite(o.lat) && isFinite(o.lon) && drin(o) ? { name: o.name.slice(0, 60), land: String(o.land || '').slice(0, 2), lat: +o.lat, lon: +o.lon } : null;
 
-  // etwa 25 km Umkreis (höhere Zoomstufe); der gewählte Ort wird markiert und bestimmt die Warnzeile
+  // etwa 12 km Umkreis (höhere Zoomstufe); der gewählte Ort wird markiert und bestimmt die Warnzeile
   let fokus = null, pinWahl = null;
   function hin(o, dauer = 1200) {
-    const dy = 25 / 111, dx = dy / Math.cos(o.lat * Math.PI / 180);
+    const dy = 12 / 111, dx = dy / Math.cos(o.lat * Math.PI / 180);
     const links = innerWidth > 700 ? karten.offsetWidth + 20 : 0;                      // Ort mittig neben der Ortsspalte
-    map.fitBounds([[o.lon - dx, o.lat - dy], [o.lon + dx, o.lat + dy]], { duration: dauer, maxZoom: 11, padding: { left: links, right: 0, top: 0, bottom: 0 } });
+    map.fitBounds([[o.lon - dx, o.lat - dy], [o.lon + dx, o.lat + dy]], { duration: dauer, maxZoom: 12, padding: { left: links, right: 0, top: 0, bottom: 0 } });
     fokus = o; markieren(o); warnzeile();
   }
   function markieren(o) {
@@ -108,7 +110,7 @@
     const wa = HHW.wasser ? HHW.wasser(o.lat, o.lon) : null;
     const zus = [];
     if (wa) zus.push('Wasser ' + grad(wa.t) + ' ' + String(wa.n).split(' (')[0]);
-    if (w) zus.push('Schnee ' + (w.s > 0 ? Math.round(w.s) + ' cm' : '0 cm'));
+    if (w && w.s >= 1) zus.push('Schnee ' + Math.round(w.s) + ' cm');
     const wl = warnungen(o), extrem = wl.some(x => x.extrem);
     const name = el('span', { class: 'n', text: titel(o) });
     if (extrem) name.prepend(el('b', { class: 'warn', text: '⚠ ', title: 'Warnung vor extremem Wetter', 'aria-label': 'Warnung vor extremem Wetter:' }));
@@ -148,7 +150,7 @@
     if ((alt && Date.now() - alt.t < ALT) || LAUF.has(k)) return;
     LAUF.set(k, (window.HHWWARN ? HHWWARN.liste(o) : Promise.resolve([])).catch(() => []).then(l => {
       const vorher = JSON.stringify((alt || { l: [] }).l);
-      WARN.set(k, { l, t: Date.now() }); LAUF.delete(k);
+      WARN.set(k, { l, t: Date.now() }); LAUF.delete(k); if (HHW.warnZeit) HHW.warnZeit(new Date().toISOString());
       if (JSON.stringify(l) !== vorher) { zeichnen(); warnzeile(); }
     }));
   }

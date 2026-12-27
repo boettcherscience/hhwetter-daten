@@ -101,3 +101,8 @@ body.dkg #spur{margin-left:26px}
 #mkarten .o>button.z{align-items:flex-start;padding-top:7px;padding-bottom:7px}
 #mkarten .t{margin-top:2px}
 @media(max-width:700px){#mkarten{width:180px}}
+/* Zeitleiste: Knöpfe immer oben, Leiste mit deutlichem Abstand rechts davon */
+body.dkg #zeit .kn{position:relative;z-index:2;background:#fff}
+body.dkg #spur{margin-left:48px;margin-right:6px;padding-left:4px}
+@media(max-width:900px){body.dkg #spur{margin-left:0}}
+#mstand{margin-top:1px}
