@@ -85,8 +85,8 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-strname" checked> Straßennamen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
-  <label><input type="checkbox" id="e-druck" checked> Hoch/Tief</label>
-  <label><input type="checkbox" id="e-iso"> Luftdruck &amp; Fronten</label>
+  <label><input type="checkbox" id="e-schnee"> Schneehöhe</label>
+  <label><input type="checkbox" id="e-iso" checked> Luftdruck/Fronten</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
   <label><input type="checkbox" id="e-temp" checked> Temperatur</label>
   <label><input type="checkbox" id="e-wetter" checked> Wetter</label>
@@ -119,12 +119,12 @@ const style = {
   version: 8,
   glyphs: OFM + '/fonts/{fontstack}/{range}.pbf',
   sources: { osm: { type: 'vector', url: OFM + '/planet',
-    attribution: 'Wetterdaten: Deutscher Wetterdienst (ICON-D2-RUC, Radar) · © OpenStreetMap-Mitwirkende · OpenFreeMap' } },
+    attribution: 'Wetterdaten: Deutscher Wetterdienst (ICON-D2-RUC, Radar) · © OpenStreetMap-Mitwirkende · OpenFreeMap · Ortshöhen: Terrain Tiles (AWS Open Data)' } },
   layers: [
     { id: 'bg', type: 'background', paint: { 'background-color': '#5c7630' } },
     { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': '#2c486c' } },
-    { id: 'b6', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 8,
-      filter: ['all', ['==', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1]],
+    { id: 'b6', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 7,
+      filter: ['all', ['==', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1], ['within', DE_FLAECHE]],
       paint: { 'line-color': '#1b1f1a', 'line-opacity': 0.6, 'line-width': 0.6, 'line-dasharray': [3, 2] } },
     { id: 'b4', type: 'line', source: 'osm', 'source-layer': 'boundary', minzoom: 4,
       filter: ['all', ['==', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1], ['within', DE_FLAECHE]],
@@ -177,7 +177,7 @@ const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
 if (DKG) {
   document.body.classList.add('dkg');
   document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=5">');
-  for (const id of ['e-str', 'e-strname', 'e-druck', 'e-himmel']) document.getElementById(id).checked = false;
+  for (const id of ['e-str', 'e-strname', 'e-iso', 'e-himmel']) document.getElementById(id).checked = false;
 }
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
 const uhr = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
@@ -195,6 +195,7 @@ function legende(m) {
     '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd60a"></i></div>' +
     '<div class="z"><span class="n">Böen km/h</span>' + [['#f6e05e', '50'], ['#f2a33a', '65'], ['#ea6a2b', '75'], ['#d62828', '90'], ['#9d0b3a', '105'], ['#7b2cbf', '120']]
       .map(([f, t]) => '<i style="background:' + f + ';opacity:.75" title="ab ' + t + ' km/h"></i>').join('') + '</div><div class="sub">ab 50 · 65 · 75 · 90 · 105 · 120</div>' +
+    '<div class="z"><span class="n">Schnee cm</span>' + SCHNEE_STUFEN.map(([g, c]) => '<i style="background:' + c + '" title="ab ' + g + ' cm"></i>').join('') + '</div><div class="sub">ab 1 · 5 · 10 · 20 · 50 · 100 · 200</div>' +
     '<div class="z"><span class="n">Wolken</span><i style="background:#c8c8cc;opacity:.5"></i><i style="background:#e2e2e6;opacity:.85"></i><i style="background:#f8f8fc"></i></div>';
 }
 
@@ -306,6 +307,8 @@ async function wxLaden(s) {
   if (meta.schritte[idx] !== s) return;
   WX.d2 = d2; WX.eu = eu;
   orteMinimum(true);
+  isoFein();
+  if (document.getElementById('e-schnee').checked) schneeEbene();
   dispatchEvent(new Event('hhw-wetter'));
 }
 async function gazKacheln() {
@@ -405,13 +408,13 @@ function orteDaten() {
   const f = orte.map(o => {
     const t = o.temp[idx], z = o.zustand[idx], sn = o.schnee ? o.schnee[idx] : 0;
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
-      properties: { name: o.name, z: z || '', t: (t == null ? '' : Math.round(t) + '°'), tc: t == null ? '#fff' : tfarbe(t),
+      properties: { name: o.name, nh: nameH(o.name, o.lat, o.lon), z: z || '', t: (t == null ? '' : Math.round(t) + '°'), tc: t == null ? '#fff' : tfarbe(t),
         tk: t == null ? '' : 'tk|' + Math.round(t) + '|' + tfarbe(t),
         s: sn > 0 ? sn : 0, sc: sn > 0 ? ' ' + sn + ' cm' : '',
         stufe: o.gruppe === 'hamburg' ? 4 : o.prio, extra: EXTRA.has(o.name) ? 1 : 0 } };
   });
   for (const g of GAZWAHL) f.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [g.lon, g.lat] },
-    properties: { name: g.name, z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), tk: 'tk|' + Math.round(g.t) + '|' + tfarbe(g.t), s: g.s > 0 ? g.s : 0, sc: g.s > 0 ? ' ' + g.s + ' cm' : '', stufe: 9, extra: 1, gaz: 1 } });
+    properties: { name: g.name, nh: nameH(g.name, g.lat, g.lon), z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), tk: 'tk|' + Math.round(g.t) + '|' + tfarbe(g.t), s: g.s > 0 ? g.s : 0, sc: g.s > 0 ? ' ' + g.s + ' cm' : '', stufe: 9, extra: 1, gaz: 1 } });
   return { type: 'FeatureCollection', features: f };
 }
 
@@ -655,6 +658,142 @@ function ebenenOrdnen() {
   for (const id of FRONT_EBENEN) if (map.getLayer(id)) map.moveLayer(id, orte);
   if (map.getLayer('druck')) map.moveLayer('druck', orte);
 }
+// Feine Isobaren auf den höchsten Zoomstufen (Stufe 12: 0,5 hPa, Stufe 13: 0,2 hPa) aus dem Luftdruckraster
+// (eu/<Stunde>_p.png, (hPa − 900) · 100 in Rot/Grün), in der Karte für den sichtbaren Ausschnitt berechnet
+const PRAS = {};
+function pRaster(key) {
+  if (!PRAS[key]) PRAS[key] = (async () => {
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = 'eu/' + key + '_p.png?v=' + ver; await im.decode();
+    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+    const b = meta.eu.bounds; return { w: im.width, h: im.height, d: x.getImageData(0, 0, im.width, im.height).data, box: [b[0][0], b[0][1], b[1][0], b[2][1]] };
+  })().catch(() => null);
+  return PRAS[key];
+}
+function linienVerbinden(segs) {
+  const k = p => p[0].toFixed(5) + ',' + p[1].toFixed(5), ende = new Map(), out = [];
+  segs.forEach((s, i) => { for (const p of s) { const kk = k(p); if (!ende.has(kk)) ende.set(kk, []); ende.get(kk).push(i); } });
+  const frei = new Array(segs.length).fill(true);
+  for (let i = 0; i < segs.length; i++) {
+    if (!frei[i]) continue; frei[i] = false; let line = segs[i].slice();
+    for (const vorn of [false, true]) {
+      for (;;) {
+        const p = vorn ? line[0] : line[line.length - 1], c = (ende.get(k(p)) || []).find(j => frei[j]);
+        if (c === undefined) break; frei[c] = false;
+        const s = segs[c], q = k(s[0]) === k(p) ? s[1] : s[0];
+        if (vorn) line.unshift(q); else line.push(q);
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+let isoFeinLauf = 0;
+async function isoFein() {
+  const lauf = ++isoFeinLauf, z = map.getZoom(), s = meta && meta.schritte[idx];
+  const leer = { type: 'FeatureCollection', features: [] };
+  const setzen = fc => {
+    if (map.getSource('isof')) { map.getSource('isof').setData(fc); return; }
+    map.addSource('isof', { type: 'geojson', data: fc });
+    const vis = document.getElementById('e-iso').checked ? 'visible' : 'none', vor = map.getLayer('druck') ? 'druck' : undefined;
+    map.addLayer({ id: 'isof', type: 'line', source: 'isof', minzoom: 11, layout: { visibility: vis, 'line-join': 'round' },
+      paint: { 'line-color': ['case', ['==', ['get', 'ganz'], 1], 'rgba(255,255,255,.95)', 'rgba(255,255,255,.55)'], 'line-width': ['case', ['==', ['get', 'ganz'], 1], 1.3, 0.8] } }, vor);
+    map.addLayer({ id: 'isof-txt', type: 'symbol', source: 'isof', minzoom: 11, layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': 220,
+      'text-field': ['get', 'txt'], 'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-keep-upright': true },
+      paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(20,30,45,.9)', 'text-halo-width': 1.4 } }, vor);
+  };
+  if (!document.getElementById('e-iso').checked || z < 10.95 || !s || !s.eu || !meta.eu) return setzen(leer);
+  const r = await pRaster(s.eu); if (lauf !== isoFeinLauf || !r) return;
+  const schritt = z >= 11.95 ? 0.2 : 0.5, bb = map.getBounds(), [lo0, la1, lo1, la0] = r.box;
+  const fx = lo => (lo - lo0) / (lo1 - lo0) * r.w, fy = la => (merc(la1) - merc(la)) / (merc(la1) - merc(la0)) * r.h;
+  const x0 = Math.max(0, Math.floor(fx(bb.getWest())) - 2), x1 = Math.min(r.w - 1, Math.ceil(fx(bb.getEast())) + 2);
+  const y0 = Math.max(0, Math.floor(fy(bb.getNorth())) - 2), y1 = Math.min(r.h - 1, Math.ceil(fy(bb.getSouth())) + 2);
+  if (x1 - x0 < 2 || y1 - y0 < 2) return setzen(leer);
+  const W = x1 - x0 + 1, H = y1 - y0 + 1, v = new Float32Array(W * H);
+  let mn = 1e9, mx = -1e9;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = ((y + y0) * r.w + x + x0) * 4, val = r.d[o + 3] > 127 ? (r.d[o] * 256 + r.d[o + 1]) / 100 + 900 : NaN;
+    v[y * W + x] = val; if (val < mn) mn = val; if (val > mx) mx = val;
+  }
+  const lon = x => lo0 + (x + x0 + 0.5) / r.w * (lo1 - lo0);
+  const lat = y => { const m = merc(la1) - (y + y0 + 0.5) / r.h * (merc(la1) - merc(la0)); return (2 * Math.atan(Math.exp(m)) - Math.PI / 2) * 180 / Math.PI; };
+  const feats = [];
+  for (let L = Math.ceil(mn / schritt) * schritt; L <= mx; L += schritt) {
+    const lev = Math.round(L * 10) / 10, segs = [];
+    for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+      const a = v[y * W + x], b = v[y * W + x + 1], c = v[(y + 1) * W + x + 1], d = v[(y + 1) * W + x];
+      if (!(a === a && b === b && c === c && d === d)) continue;
+      const pts = [], kante = (p, q, xa, ya, xb, yb) => { if ((p < lev) !== (q < lev)) { const t = (lev - p) / (q - p); pts.push([xa + t * (xb - xa), ya + t * (yb - ya)]); } };
+      kante(a, b, x, y, x + 1, y); kante(b, c, x + 1, y, x + 1, y + 1); kante(d, c, x, y + 1, x + 1, y + 1); kante(a, d, x, y, x, y + 1);
+      const g = p => [Math.round(lon(p[0]) * 1e5) / 1e5, Math.round(lat(p[1]) * 1e5) / 1e5];
+      if (pts.length === 2) segs.push([g(pts[0]), g(pts[1])]);
+      else if (pts.length === 4) { if (((a + b + c + d) / 4 < lev) === (a < lev)) { segs.push([g(pts[0]), g(pts[1])]); segs.push([g(pts[2]), g(pts[3])]); } else { segs.push([g(pts[0]), g(pts[3])]); segs.push([g(pts[1]), g(pts[2])]); } }
+    }
+    const ganz = Math.abs(lev - Math.round(lev)) < 1e-6 ? 1 : 0;
+    for (const l of linienVerbinden(segs)) if (l.length > 2) feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l },
+      properties: { hpa: lev, ganz, txt: lev.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) } });
+  }
+  if (lauf === isoFeinLauf) setzen({ type: 'FeatureCollection', features: feats });
+}
+// Schneehöhe als Fläche: in Deutschland aus ICON-D2-RUC (wx-Raster), drumherum ICON-EU
+const SCHNEE_STUFEN = [[1, '#e0f2fe'], [5, '#bae6fd'], [10, '#7dd3fc'], [20, '#a5b4fc'], [50, '#8b5cf6'], [100, '#6d28d9'], [200, '#4c1d95']];
+function schneeFarbe(cm) { let f = null; for (const [g, c] of SCHNEE_STUFEN) if (cm >= g) f = c; return f; }
+function schneeBild(r, skip) {
+  const c = document.createElement('canvas'); c.width = r.w; c.height = r.h; const x = c.getContext('2d'), im = x.createImageData(r.w, r.h);
+  const [lo0, la1, lo1, la0] = r.box, rgb = {};
+  for (let y = 0; y < r.h; y++) {
+    const la = (2 * Math.atan(Math.exp(merc(la1) - (y + 0.5) / r.h * (merc(la1) - merc(la0)))) - Math.PI / 2) * 180 / Math.PI;
+    for (let xx = 0; xx < r.w; xx++) {
+      const o = (y * r.w + xx) * 4; if (r.d[o + 3] < 128) continue;
+      const b = r.d[o + 2], cm = b <= 150 ? b : 150 + (b - 150) * 5; if (cm < 1) continue;
+      if (skip && skip(lo0 + (xx + 0.5) / r.w * (lo1 - lo0), la)) continue;
+      const f = schneeFarbe(cm); if (!f) continue;
+      const q = rgb[f] || (rgb[f] = [parseInt(f.slice(1, 3), 16), parseInt(f.slice(3, 5), 16), parseInt(f.slice(5, 7), 16)]);
+      im.data[o] = q[0]; im.data[o + 1] = q[1]; im.data[o + 2] = q[2]; im.data[o + 3] = 190;
+    }
+  }
+  x.putImageData(im, 0, 0); return c.toDataURL('image/png');
+}
+function schneeEbene() {
+  const an = document.getElementById('e-schnee').checked;
+  for (const id of ['schnee-eu', 'schnee-d2']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an ? 'visible' : 'none');
+  if (!an || !meta) return;
+  const d2 = WX.d2, eu = WX.eu;
+  const inD2 = d2 ? (lo, la) => { const [a0, b1, a1, b0] = d2.box; if (lo < a0 || lo > a1 || la < b0 || la > b1) return false;
+    const xx = Math.min(d2.w - 1, Math.floor((lo - a0) / (a1 - a0) * d2.w)), yy = Math.min(d2.h - 1, Math.floor((merc(b1) - merc(la)) / (merc(b1) - merc(b0)) * d2.h));
+    return d2.d[(yy * d2.w + xx) * 4 + 3] >= 128; } : null;
+  const vor = ['b6'].find(l => map.getLayer(l));
+  for (const [id, r, coords, skip] of [['schnee-eu', eu, meta.eu && meta.eu.bounds, inD2], ['schnee-d2', d2, meta.bounds, null]]) {
+    if (!r || !coords) { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); continue; }
+    const url = schneeBild(r, skip);
+    if (map.getSource(id)) map.getSource(id).updateImage({ url, coordinates: coords });
+    else { map.addSource(id, { type: 'image', url, coordinates: coords });
+      map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 0.85, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, vor); }
+    map.setLayoutProperty(id, 'visibility', 'visible');
+  }
+}
+// Ortshöhe aus Geländekacheln (Terrain Tiles, AWS Open Data; Zoom 10): ab 100 m in Klammern hinter dem Ort
+const HOEHE = new Map(), HKACHEL = new Map(); let hoeheT = 0;
+function hoehe(lat, lon) {
+  const k = lat.toFixed(3) + '_' + lon.toFixed(3);
+  if (HOEHE.has(k)) return HOEHE.get(k);
+  HOEHE.set(k, null);
+  const n = 1024, xt = (lon + 180) / 360 * n, yt = (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * n;
+  const kk = Math.floor(xt) + '/' + Math.floor(yt);
+  if (!HKACHEL.has(kk)) HKACHEL.set(kk, (async () => {
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/' + kk + '.png'; await im.decode();
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+    return x.getImageData(0, 0, 256, 256).data;
+  })().catch(() => null));
+  HKACHEL.get(kk).then(d => {
+    if (!d) return;
+    const o = (Math.min(255, Math.floor((yt % 1) * 256)) * 256 + Math.min(255, Math.floor((xt % 1) * 256))) * 4;
+    HOEHE.set(k, Math.round(d[o] * 256 + d[o + 1] + d[o + 2] / 256 - 32768));
+    clearTimeout(hoeheT); hoeheT = setTimeout(() => { if (map.getSource('orte')) map.getSource('orte').setData(orteDaten()); }, 500);
+  });
+  return null;
+}
+const nameH = (name, lat, lon) => { const h = hoehe(lat, lon); return h != null && h >= 100 ? name + ' (' + h + ' m)' : name; };
 async function isoLaden(s) {
   let fc = { type: 'FeatureCollection', features: [] };
   if (s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu)) {
@@ -665,7 +804,7 @@ async function isoLaden(s) {
   const vis = document.getElementById('e-iso').checked ? 'visible' : 'none';
   const vor = map.getLayer('druck') ? 'druck' : undefined;
   // Abstand je Zoomstufe: unter 5 alle 5 hPa, Stufe 5–6 alle 2 hPa, ab Stufe 7 jedes hPa
-  for (const [id, zmin, zmax, schritt] of [['iso5', 0, 5, 5], ['iso2', 5, 7, 2], ['iso1', 7, 24, 1]]) {
+  for (const [id, zmin, zmax, schritt] of [['iso5', 0, 5, 5], ['iso2', 5, 7, 2], ['iso1', 7, 11, 1]]) {
     const f = ['==', ['%', ['get', 'hpa'], schritt], 0];
     map.addLayer({ id, type: 'line', source: 'iso', minzoom: zmin, maxzoom: zmax, filter: f, layout: { visibility: vis, 'line-join': 'round' },
       paint: { 'line-color': ['case', ['==', ['%', ['get', 'hpa'], 5], 0], 'rgba(255,255,255,.95)', 'rgba(255,255,255,.6)'],
@@ -695,7 +834,7 @@ async function druckLaden(s) {
   if (map.getSource('druck')) { map.getSource('druck').setData(fc); return; }
   map.addSource('druck', { type: 'geojson', data: fc });
   map.addLayer({ id: 'druck', type: 'symbol', source: 'druck',
-    layout: { visibility: document.getElementById('e-druck').checked ? 'visible' : 'none',
+    layout: { visibility: document.getElementById('e-iso').checked ? 'visible' : 'none',
       'text-field': ['format', ['get', 't'], { 'font-scale': 1 }, '\n', {}, ['upcase', ['get', 'name']], { 'font-scale': 0.36 }],
       'text-font': ['Noto Sans Bold'], 'text-line-height': 0.95,
       // Buchstabengröße nach Klarheit des Kerns (0,4 hPa schwach … ab 8 hPa sehr klar)
@@ -1295,11 +1434,11 @@ async function laden() {
         'text-field': ['case', ['>', ['get', 's'], 0],
           ['format',
             // Schneehöhe in eigener Zeile unter dem Wetterzustand, Flocke bündig mit dessen erstem Buchstaben
-            ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
+            ['coalesce', ['get', 'nh'], ['get', 'name']], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
             ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '\n', {},
             ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.8, 'text-color': '#9fdcff' }],
           ['format',
-            ['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
+            ['coalesce', ['get', 'nh'], ['get', 'name']], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
             ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }]],
         'text-anchor': 'left', 'text-justify': 'left',
         // mit Schneezeile den Block etwas nach unten, damit der Ortsname neben dem Ortspunkt bleibt
@@ -1367,7 +1506,7 @@ function orteStil() {
   const an = id => document.getElementById(id).checked;
   const name = an('e-orte'), temp = an('e-temp'), wetter = an('e-wetter');
   const teile = [];
-  if (name) teile.push(['get', 'name'], { 'font-scale': 0.92, 'text-color': '#ffffff' });
+  if (name) teile.push(['coalesce', ['get', 'nh'], ['get', 'name']], { 'font-scale': 0.92, 'text-color': '#ffffff' });
   if (name && wetter) teile.push('\n', {});
   if (wetter) teile.push(['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' });
   // Schneehöhe als eigene Zeile unter dem Wetterzustand (bzw. unter dem Namen), linksbündig
@@ -1401,11 +1540,10 @@ for (const id of ['precip', 'fog', 'clouds', 'wind']) {
 }
 
 document.getElementById('e-iso').addEventListener('change', ev => {
-  for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt', ...FRONT_EBENEN]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+  for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt', 'isof', 'isof-txt', 'druck', ...FRONT_EBENEN]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+  isoFein();
 });
-document.getElementById('e-druck').addEventListener('change', ev => {
-  if (map.getLayer('druck')) map.setLayoutProperty('druck', 'visibility', ev.target.checked ? 'visible' : 'none');
-});
+document.getElementById('e-schnee').addEventListener('change', () => schneeEbene());
 document.getElementById('e-wasser').addEventListener('change', ev => {
   for (const l of ['wasser', 'wasser-name']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
@@ -1475,7 +1613,7 @@ if (!DKG) { warnOrt(WARN_START); setInterval(() => warnOrt(warnFokus), 10 * 60 *
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const zz = map.getZoom(), z = ZSTUFEN.reduce((a, b) => Math.abs(b - zz) < Math.abs(a - zz) ? b : a); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
-map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); if (meta) schneeSymbole();
+map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); isoFein(); if (meta) schneeSymbole();
   map.once('idle', () => { orteMinimum(); map.once('idle', wasserAuswahl); });
   if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());

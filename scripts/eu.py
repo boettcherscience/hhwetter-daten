@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 44 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 45 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -589,6 +589,22 @@ def main():
                     json.dump(isobaren(G(pm) / 100.0, 1), open(os.path.join(OUT, f"{key}_isobaren.json"), "w"), separators=(",", ":"))
                 except Exception as e:  # noqa: BLE001
                     B.log("Isobaren fehlgeschlagen:", repr(e))
+                # Luftdruckraster für feine Isobaren auf den höchsten Zoomstufen (0,5 / 0,2 hPa, in der Karte berechnet):
+                # jedes 3. Gitterfeld, Wert = (hPa - 900) * 100 als 16 bit in Rot/Grün, Alpha = gültig
+                try:
+                    from scipy.ndimage import gaussian_filter as _g
+                    pp = G(pm) / 100.0
+                    okp = np.isfinite(pp)
+                    pp = _g(np.where(okp, pp, np.nanmean(pp)), 1.0)[::3, ::3]
+                    okp = okp[::3, ::3]
+                    v = np.clip(np.round((pp - 900.0) * 100.0), 0, 65535).astype(np.uint16)
+                    rgba_p = np.zeros(v.shape + (4,), np.uint8)
+                    rgba_p[..., 0] = v >> 8
+                    rgba_p[..., 1] = v & 255
+                    rgba_p[..., 3] = np.where(okp, 255, 0)
+                    B.save_png(rgba_p, f"eu/{key}_p.png")
+                except Exception as e:  # noqa: BLE001
+                    B.log("Druckraster fehlgeschlagen:", repr(e))
         except Exception as e:  # noqa: BLE001
             B.log("Druckkerne fehlgeschlagen:", e)
             kerne = []
@@ -672,7 +688,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 44, "stunden": stunden,
+    json.dump({"lauf": run, "version": 45, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
