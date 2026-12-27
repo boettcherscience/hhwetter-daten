@@ -93,3 +93,11 @@ body.dkg #spur{margin-left:26px}
 .mwahl{width:20px;height:27px}
 .mpin span,.mwahl span{position:absolute;left:50%;bottom:31px;transform:translateX(-50%);white-space:nowrap;font-size:12.5px;font-weight:700;color:#0F304E;background:rgba(255,255,255,.92);border-radius:5px;padding:1px 6px;box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none}
 @media(max-width:700px){#mnav{left:8px;top:calc(var(--kopfhoehe,0px) + 8px)}#mnav button{width:34px;height:34px}#mkarten{top:calc(var(--kopfhoehe,0px) + 50px)}body.dkg #spur{margin-left:0}}
+/* Ortskarten breiter, Texte umbrechen statt abschneiden */
+#mkarten{width:240px}
+#mkarten .n{white-space:normal;overflow:visible}
+#mkarten .w,#mkarten .x2{white-space:normal;overflow:visible}
+#mkarten .x2{font-size:11.5px;margin-top:1px}
+#mkarten .o>button.z{align-items:flex-start;padding-top:7px;padding-bottom:7px}
+#mkarten .t{margin-top:2px}
+@media(max-width:700px){#mkarten{width:180px}}
