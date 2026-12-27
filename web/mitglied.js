@@ -107,7 +107,7 @@
     if (w) { const c = HHW.farbe(w.t).match(/[0-9a-f]{2}/gi).map(x => parseInt(x, 16)); if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 140) t.style.color = '#fff'; }
     const wa = HHW.wasser ? HHW.wasser(o.lat, o.lon) : null;
     const zus = [];
-    if (wa) zus.push('Wasser ' + grad(wa.t) + ' (' + wa.n + ')');
+    if (wa) zus.push('Wasser ' + grad(wa.t) + ' ' + String(wa.n).split(' (')[0]);
     if (w) zus.push('Schnee ' + (w.s > 0 ? Math.round(w.s) + ' cm' : '0 cm'));
     const wl = warnungen(o), extrem = wl.some(x => x.extrem);
     const name = el('span', { class: 'n', text: titel(o) });
@@ -115,7 +115,7 @@
     else if (wl.length) name.prepend(el('b', { class: 'warn klein', text: '● ', style: 'color:' + wl[0].farbe, title: 'Warnung', 'aria-label': 'Warnung:' }));
     const k = el('div', { class: 'o ' + art }, el('button', { class: 'z', type: 'button', title: titel(o) + ' auf der Karte zeigen' + (wl.length ? ' · ' + wl.map(x => x.text).join(' · ') : ''), onclick: () => hin(o) },
       t, el('span', { class: 'nw' }, name, el('span', { class: 'w', text: w ? w.z || '' : 'wird geladen …' }),
-        zus.length ? el('span', { class: 'x2', text: zus.join(' · ') }) : '')));
+        ...zus.map(z => el('span', { class: 'x2', text: z })))));
     pruefen(o);
     if (art === 'fav') k.append(el('button', { class: 'x', type: 'button', title: 'Favorit entfernen', 'aria-label': titel(o) + ' aus den Favoriten entfernen', text: '×', onclick: () => { favs.splice(i, 1); sichern(); zeichnen(); } }));
     if (art === 'neu') k.append(el('button', { class: 'x', type: 'button', title: 'Schließen', 'aria-label': 'Suchergebnis schließen', text: '×', onclick: () => { if (fokus && gleich(fokus, neu)) { fokus = null; if (pinWahl) { pinWahl.remove(); pinWahl = null; } warnzeile(); } neu = null; zeichnen(); } }),
