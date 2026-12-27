@@ -397,21 +397,27 @@ def naeherung_kappen(F, lin, km_=170.0, ende_km=200.0):
     return out
 
 def warm_an_tripel(F, lin, km_=300.0):
-    """Endet eine Warm- oder Kaltfront nahe einem Okklusionspunkt, wird sie genau an ihn herangeführt."""
+    """Je Okklusionspunkt wird höchstens eine Warm- und eine Kaltfront genau an ihn herangeführt: jeweils die, deren
+    Ende am nächsten liegt. Nie quer durch den Tiefkern (Anfang der Okklusion)."""
     import fronten_runde6 as R6
-    tps = [x[1][-1] for x in lin if x[0] == "okkl"]
-    out = []
-    for e in lin:
-        a, p = e[0], list(e[1])
-        if a in ("warm", "kalt"):
-            for tp in tps:
+    okk = [x[1] for x in lin if x[0] == "okkl"]
+    out = [[x[0], list(x[1])] for x in lin]
+    for o in okk:
+        tp, kern = o[-1], o[0]
+        for typ in ("warm", "kalt"):
+            kand = []
+            for i, x in enumerate(out):
+                if x[0] != typ: continue
                 for am_ende in (False, True):
-                    q = p[-1] if am_ende else p[0]
-                    d = F.km(q, tp)
-                    if 5 < d < km_:
-                        p = R6._bezier_an(F, p, tp, am_ende=am_ende, anker_km=200)
-        out.append((a, p))
-    return out
+                    d = F.km(x[1][-1] if am_ende else x[1][0], tp)
+                    if d < km_: kand.append((d, i, am_ende))
+            if not kand: continue
+            d, i, am_ende = min(kand)
+            if d <= 5: continue
+            neu = R6._bezier_an(F, out[i][1], tp, am_ende=am_ende, anker_km=200)
+            if min(F.km(q, kern) for q in neu[::2]) < 120: continue     # nicht durch den Tiefkern
+            out[i][1] = neu
+    return [tuple(x) for x in out]
 
 A_LUECKE = 0.35
 VERL_TIEFS = []
@@ -496,6 +502,8 @@ def okklusion_durch_tief(F, lin, km_=150.0):
         if 2 < r < P.shape[0] - 3 and 2 < c < P.shape[1] - 3:
             lo = float(F.lo[r, c] if F.lo.ndim == 2 else F.lo[c]); la = float(F.la[r, c] if F.la.ndim == 2 else F.la[r])
             kerne.append((lo, la))
+    okk_pkt = [q for f in lin if f[0] == "okkl" for q in f[1][::2]]
+    kerne = [k for k in kerne if not okk_pkt or min(F.km(k, q) for q in okk_pkt) > 400]
     out = []
     for e in lin:
         a, p = e[0], e[1]
@@ -518,6 +526,8 @@ def staerke_neu(F, lin, gew, t2m):
 def verfahren8e(F, kerne, gew, t2m, wadv, wseite, m_adv, m_seite, regeln=("kappen", "tripel", "verl", "tief", "okkl"), **kw):
     alt_okkl = R7.okkl_am_tief
     if TP_WAERME: R7.okkl_am_tief = okkl_am_tief_waerme2
+    _okkl_basis = R7.okkl_am_tief
+    R7.okkl_am_tief = lambda F_, lin_, tiefs_, **kw_: _okkl_basis(F_, lin_, tiefs_ein_system(tiefs_), **kw_)
     try:
         lin = verfahren8d(F, kerne, gew, t2m, wadv, wseite, m_adv, m_seite, **kw)
     finally:
@@ -539,6 +549,7 @@ def verfahren8e(F, kerne, gew, t2m, wadv, wseite, m_adv, m_seite, regeln=("kappe
     lin = tp_verlegen(F, lin, TP_KRIT)
     lin = [(a, glaetten(F, p) if a == "okkl" else p) + tuple(r) for a, p, *r in lin]   # Okklusionen ohne harte Knicke
     lin = kaltfront_eindrehen(F, lin)
+    lin = endbereinigung(F, lin)
     lin = staerke_neu(F, lin, gew, t2m)
     return warmsektor_regel(F, seitenwechsel(F, tripel_typen(F, lin)))
 
@@ -872,3 +883,104 @@ def tp_verlegen(F, lin, krit):
         lin[wi][1] = R6._bezier_an(F, w, neu_tp, am_ende=am_ende, anker_km=200)
     return [tuple(x) for x in lin]
 TP_INFO = []
+
+# ---------------- Sicherheitsregeln (27.12.2026): ein Frontensystem je Tiefgebiet, keine Kreuzungen ----------------
+SYSTEM_KM = 600.0
+
+def tiefs_ein_system(tiefs, km_=SYSTEM_KM):
+    """Liegen zwei Tiefs (<= 1000 hPa) näher als 600 km beieinander, gehören sie zu einem System: nur das tiefere
+    bekommt eine Okklusion."""
+    tief = sorted([t for t in tiefs if t.get("t", "T") == "T"], key=lambda t: t["hpa"])
+    out = []
+    for t in tief:
+        if t["hpa"] <= 1000 and any(o["hpa"] <= 1000 and _km_ll(t, o) < km_ for o in out):
+            continue
+        out.append(t)
+    return out + [t for t in tiefs if t.get("t", "T") != "T"]
+
+def _km_ll(a, b):
+    la = math.radians((a["lat"] + b["lat"]) / 2)
+    return 6371 * math.radians(math.hypot((a["lon"] - b["lon"]) * math.cos(la), a["lat"] - b["lat"]))
+
+def endbereinigung(F, lin):
+    """Zum Schluss: Fronten dürfen sich nicht kreuzen und nicht übereinander liegen. Okklusionen haben Vorrang,
+    sonst die längere Linie. Selbstkreuzungen (Schleifen) werden abgeschnitten."""
+    import fronten_runde6 as R6
+    okk = [(a, p) for a, p, *_ in lin if a == "okkl"]
+    rest = [(a, p) for a, p, *_ in lin if a != "okkl"]
+    # Okklusionen untereinander: nur die längste, wenn sie sich überlagern
+    okk = sorted(okk, key=lambda x: -laenge(F, x[1])); okk2 = []
+    for a, p in okk:
+        if any(np.mean([min(F.km(q, r) for r in o[1][::2]) < 120 for q in p[::2]]) > 0.25 for o in okk2):
+            continue
+        okk2.append((a, p))
+    # Keine Front (außer Okklusion) läuft quer durch einen Tiefkern: dort abschneiden, längeres Stück bleibt
+    kerne = [o[1][0] for o in okk2]
+    rest2 = []
+    for a, p in rest:
+        for k in kerne:
+            d = [F.km(q, k) for q in p]
+            i = int(np.argmin(d))
+            if d[i] < 100 and 2 < i < len(p) - 3:
+                aa, bb = p[:max(1, i - 3)], p[min(len(p) - 1, i + 3):]
+                p = aa if laenge(F, aa) >= laenge(F, bb) else bb
+        rest2.append((a, p))
+    alle = kreuzungsfrei2(F, okk2 + rest2)
+    # Okklusionen zuerst behalten
+    okk3 = [x for x in alle if x[0] == "okkl"]
+    andere = [x for x in alle if x[0] != "okkl"]
+    out = okk3 + uebereinander_weg(F, okk3, andere)
+    return [x for x in out if laenge(F, x[1]) >= (200 if x[0] == "okkl" else 250)]
+
+def uebereinander_weg(F, okk, andere, abstand_km=60.0, anschluss_km=150.0, min_km=250.0):
+    """Teile einer Front, die näher als 60 km an einer anderen (längeren) Front oder einer Okklusion verlaufen, fallen
+    weg – außer im Anschlussbereich (150 km um die Enden der anderen Linie, z. B. am Okklusionspunkt)."""
+    import fronten_runde6 as R6
+    andere = sorted(andere, key=lambda x: -laenge(F, x[1]))
+    fertig = list(okk); out = []
+    for a, p in andere:
+        behalten = []
+        for q in p:
+            ok = True
+            for _, r in fertig:
+                if min(F.km(q, r[0]), F.km(q, r[-1])) < anschluss_km: continue
+                if min(F.km(q, x) for x in r[::2]) < abstand_km: ok = False; break
+            behalten.append(ok)
+        for st in R6._teilen(p, behalten, 3):
+            if laenge(F, st) >= min_km:
+                out.append((a, st)); fertig.append((a, st))
+    return out
+
+
+def kreuzungsfrei2(F, linien, ende_km=25.0):
+    """Wie FD.kreuzungsfrei, aber Okklusionen zuerst und Kreuzungen nur bis 25 km an einem Linienende erlaubt
+    (Anschluss Ende an Ende). Von einer kreuzenden Linie bleibt das längere Stück."""
+    linien = sorted(linien, key=lambda t: (0 if t[0] == "okkl" else 1, -laenge(F, t[1])))
+    fertig = []
+    for art, pts in linien:
+        pts = list(pts)
+        cut = len(pts)                                            # Schleifen abschneiden
+        for i in range(len(pts) - 1):
+            for j in range(i + 2, min(cut, len(pts)) - 1):
+                if FD.schneiden(pts[i], pts[i + 1], pts[j], pts[j + 1]):
+                    cut = min(cut, j + 1)
+        pts = pts[:cut]
+        geaendert = True
+        while geaendert and len(pts) >= 3:
+            geaendert = False
+            for _, q in fertig:
+                for i in range(len(pts) - 1):
+                    for j in range(len(q) - 1):
+                        if FD.schneiden(pts[i], pts[i + 1], q[j], q[j + 1]):
+                            x = pts[i]
+                            if min(F.km(x, e) for e in (pts[0], pts[-1], q[0], q[-1])) <= ende_km: continue
+                            # Anschluss Ende an Ende (Welle, Okklusionspunkt): Kreuzung nahe den Enden beider Linien erlaubt
+                            if min(F.km(x, pts[0]), F.km(x, pts[-1])) <= 70 and min(F.km(x, q[0]), F.km(x, q[-1])) <= 70: continue
+                            a, b = pts[:i + 1], pts[i + 1:]
+                            pts = a if laenge(F, a) >= laenge(F, b) else b
+                            geaendert = True; break
+                    if geaendert: break
+                if geaendert: break
+        if len(pts) >= 3 and laenge(F, pts) >= (200 if art == "okkl" else 250):
+            fertig.append((art, pts))
+    return fertig
