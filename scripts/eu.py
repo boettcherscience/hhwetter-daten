@@ -340,7 +340,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 38 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 39 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -579,6 +579,14 @@ def main():
         stunden.append(key)
         B.log("EU Stunde", key, "fertig")
 
+    # Fronten zeitlich glätten (jede Stunde orientiert sich an den Nachbarstunden)
+    try:
+        import fronten_demo as FDM
+        vorher, nachher = FDM.zeit_glaetten_dateien(OUT, stunden)
+        B.log("Fronten zeitlich geglättet:", vorher, "->", nachher, "Linien")
+    except Exception as e:  # noqa: BLE001
+        B.log("Zeitliche Glättung der Fronten fehlgeschlagen:", repr(e))
+
     # alte Stunden aufräumen
     for fn in os.listdir(OUT):
         if fn[:10].isdigit() and fn[:10] not in stunden:
@@ -588,7 +596,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 38, "stunden": stunden,
+    json.dump({"lauf": run, "version": 39, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

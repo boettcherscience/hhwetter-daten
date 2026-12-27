@@ -1349,6 +1349,10 @@ def live_fronten_k4(t850, rh850, u850, v850, pmsl, rr, cl, kerne, t2m):
     R8.KNICK_INFO.clear(); R8.TP_INFO.clear(); R8.OKKL_KM_INFO.clear()
     gew = {"A": .30, "T8": .20, "T2": .20, "W": .10, "N": .10, "S": .05, "V": .05}
     lin = R8.verfahren8e(F, kerne, gew, t2m, {"T2": 1}, {"A": .6, "T2": .4}, 0, 1, s_min=0.28, ka_min=0.24, min_km=250)
+    return fc_aus_linien(lin)
+
+
+def fc_aus_linien(lin):
     feats = []
     for e in lin:
         a, p = e[0], e[1]
@@ -1363,3 +1367,118 @@ def live_fronten_k4(t850, rh850, u850, v850, pmsl, rr, cl, kerne, t2m):
             feats.append({"type": "Feature", "properties": {"typ": a, "b": round(b, 2)},
                           "geometry": {"type": "LineString", "coordinates": koord[i:j]}})
     return {"type": "FeatureCollection", "features": feats}
+
+
+def linien_aus_fc(fc):
+    """Umkehrung von fc_aus_linien: Linien mit Stärke je Punkt (aus den Teilstücken)."""
+    out = []
+    for f in fc.get("features", []):
+        pr = f.get("properties", {}); c = f["geometry"]["coordinates"]
+        if "b" not in pr:
+            out.append([pr.get("typ", "kalt"), [tuple(x) for x in c], [0.0] * len(c), [0] * len(c), 0])
+        elif out:
+            L = out[-1]; i0 = L[4]
+            for k in range(len(c)):
+                if i0 + k < len(L[2]): L[2][i0 + k] += pr["b"]; L[3][i0 + k] += 1
+            L[4] = i0 + 2
+    res = []
+    for a, p, s, n, _ in out:
+        st = [s[k] / n[k] if n[k] else 0.6 for k in range(len(p))]
+        res.append((a, p, st))
+    return res
+
+
+# ---------------- Zeitliche Glättung über die Stunden der Zeitleiste ----------------
+def _kmv(P, q):
+    P = np.asarray(P, float); la = np.radians((P[:, 1] + q[1]) / 2)
+    return 6371 * np.radians(np.hypot((P[:, 0] - q[0]) * np.cos(la), P[:, 1] - q[1]))
+
+def _laenge_ll(p):
+    return float(sum(_kmv([p[i - 1]], p[i])[0] for i in range(1, len(p))))
+
+def _passung(f, g):
+    """Mittlerer Abstand der Punkte von f zur Linie g und Anteil der Punkte von f, die nahe an g liegen."""
+    d = np.array([_kmv(g, q).min() for q in f[::2]])
+    return float(d.mean()), float((d < 250).mean())
+
+def _partner(f, kand):
+    best = None
+    for g in kand:
+        m, ant = _passung(f[1], g[1])
+        if m < 200 and ant >= 0.5 and (best is None or m < best[0]): best = (m, g)
+    return best[1] if best else None
+
+def _gleichsinnig(f, g):
+    """Laufen f und g in dieselbe Richtung? (mittleres Skalarprodukt der Richtungen an nahen Punkten)"""
+    s = 0.0; P = np.asarray(g, float)
+    for k in range(1, len(f) - 1, 2):
+        j = int(np.argmin(_kmv(P, f[k]))); j = min(max(j, 1), len(P) - 2)
+        a = np.subtract(f[k + 1], f[k - 1]); b = P[j + 1] - P[j - 1]; s += float(a @ b)
+    return s >= 0
+
+def zeit_glaetten(stunden, flacker_km=800.0, nah_km=150.0):
+    """stunden: Liste (eine je Stunde) von Linien (typ, punkte, staerke). Vergleicht jede Stunde mit der vorherigen und
+    der nächsten: (1) Fronten, die nur eine Stunde lang auftauchen und kürzer als 800 km sind, fallen weg;
+    (2) haben beide Nachbarstunden an derselben Stelle denselben Fronttyp, wird er übernommen; die Laufrichtung (Seite der
+    Symbole) richtet sich nach den Nachbarn; (3) die Lage wird mit den Nachbarstunden gemittelt (1/4 – 1/2 – 1/4),
+    an den Enden (100 km) weich auf die eigene Lage zurück, damit Anschlüsse erhalten bleiben."""
+    out = []
+    for h, lin in enumerate(stunden):
+        vor = stunden[h - 1] if h > 0 else None
+        nach = stunden[h + 1] if h + 1 < len(stunden) else None
+        neu = []
+        for f in lin:
+            a, p, st = f[0], list(f[1]), list(f[2])
+            gv = _partner(f, vor) if vor else None
+            gn = _partner(f, nach) if nach else None
+            if vor is not None and nach is not None and gv is None and gn is None and _laenge_ll(p) < flacker_km:
+                continue
+            nb = [g for g in (gv, gn) if g is not None]
+            # Typ und Symbolseite: Mehrheit über ±2 Stunden (eigene Stunde zählt mit)
+            weit = [g for g in nb]
+            for dh in (-2, 2):
+                if 0 <= h + dh < len(stunden):
+                    g = _partner(f, stunden[h + dh])
+                    if g is not None: weit.append(g)
+            if weit:
+                from collections import Counter
+                z = Counter([a] + [g[0] for g in weit]).most_common()
+                if z[0][0] != a and z[0][1] > Counter([a] + [g[0] for g in weit])[a]:
+                    a = z[0][0]
+                gegen = sum(1 for g in weit if not _gleichsinnig(p, g[1]))
+                if gegen * 2 > len(weit) + 1:
+                    p, st = p[::-1], st[::-1]
+            if len(nb) == 2:
+                d = np.concatenate([[0], np.cumsum([_kmv([p[i - 1]], p[i])[0] for i in range(1, len(p))])])
+                G = [np.asarray(g[1], float) for g in nb]; q2 = []
+                for k, q in enumerate(p):
+                    w = min(1.0, min(d[k], d[-1] - d[k]) / 100.0)
+                    zs = []
+                    for P in G:
+                        dd = _kmv(P, q); j = int(np.argmin(dd))
+                        if dd[j] < nah_km: zs.append(P[j])
+                    if len(zs) == 2 and w > 0:
+                        m = 0.5 * np.asarray(q) + 0.25 * zs[0] + 0.25 * zs[1]
+                        q2.append((float(q[0] + w * (m[0] - q[0])), float(q[1] + w * (m[1] - q[1]))))
+                    else:
+                        q2.append(tuple(q))
+                p = q2
+            neu.append((a, p, st))
+        out.append(neu)
+    return out
+
+def zeit_glaetten_mehrfach(stunden, runden=2):
+    for _ in range(runden):
+        stunden = zeit_glaetten(stunden)
+    return stunden
+
+def zeit_glaetten_dateien(ordner, stunden):
+    import json, os
+    pfade = [os.path.join(ordner, f"{k}_fronten.json") for k in stunden]
+    da = [os.path.exists(x) for x in pfade]
+    lin = [linien_aus_fc(json.load(open(x))) if ok else [] for x, ok in zip(pfade, da)]
+    neu = zeit_glaetten_mehrfach(lin)
+    for x, ok, l in zip(pfade, da, neu):
+        if ok:
+            json.dump(fc_aus_linien(l), open(x, "w"), separators=(",", ":"))
+    return sum(len(l) for l in lin), sum(len(l) for l in neu)
