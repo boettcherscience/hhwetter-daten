@@ -85,7 +85,8 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-strname" checked> Straßennamen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
-  <label><input type="checkbox" id="e-schnee"> Schneehöhe</label>
+  <label><input type="checkbox" id="e-schnee" checked> Schneedecke</label>
+  <label><input type="checkbox" id="e-schneegitter"> Schneehöhe Modellgitter</label>
   <label><input type="checkbox" id="e-iso" checked> Luftdruck/Fronten</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
   <label><input type="checkbox" id="e-temp" checked> Temperatur</label>
@@ -309,6 +310,7 @@ async function wxLaden(s) {
   orteMinimum(true);
   isoFein();
   if (document.getElementById('e-schnee').checked) schneeEbene();
+  schneeGitter();
   dispatchEvent(new Event('hhw-wetter'));
 }
 async function gazKacheln() {
@@ -826,8 +828,42 @@ async function schneeRechnen() {
   for (const id of ['schnee-eu', 'schnee-d2']) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); }
   if (map.getSource('schnee')) map.getSource('schnee').updateImage({ url, coordinates: coords });
   else { map.addSource('schnee', { type: 'image', url, coordinates: coords });
-    map.addLayer({ id: 'schnee', type: 'raster', source: 'schnee', paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('water') ? 'water' : undefined); }
+    map.addLayer({ id: 'schnee', type: 'raster', source: 'schnee', paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('schnee-gitter') ? 'schnee-gitter' : (map.getLayer('water') ? 'water' : undefined)); }
   if (document.getElementById('e-schnee').checked) map.setLayoutProperty('schnee', 'visibility', 'visible');
+}
+// Modellgitter der Schneehöhe (schwarz): Zellen des Modells (ICON-D2-RUC ca. 0,02°, ICON-EU 0,0625°) mit Wert in cm
+function schneeGitter() {
+  const an = document.getElementById('e-schneegitter').checked;
+  if (map.getLayer('schnee-gitter')) map.setLayoutProperty('schnee-gitter', 'visibility', an ? 'visible' : 'none');
+  if (!an || !meta) return;
+  const cv = map.getCanvas(), W = Math.round(cv.clientWidth), H = Math.round(cv.clientHeight), dpr = 2;
+  const b = map.getBounds(), LO0 = b.getWest(), LO1 = b.getEast(), LA0 = Math.max(-84, b.getSouth()), LA1 = Math.min(84, b.getNorth());
+  const m1 = merc(LA1), m0 = merc(LA0), px = lo => (lo - LO0) / (LO1 - LO0) * W, py = la => (m1 - merc(la)) / (m1 - m0) * H;
+  const c = document.createElement('canvas'); c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr);
+  g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 0.6; g.fillStyle = '#000'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const wert = (k, lo, la) => { const r = WX[k]; if (!r) return null; const [lo0, la1, lo1, la0] = r.box;
+    if (lo < lo0 || lo > lo1 || la < la0 || la > la1) return null;
+    const x = Math.min(r.w - 1, Math.floor((lo - lo0) / (lo1 - lo0) * r.w)), y = Math.min(r.h - 1, Math.floor((merc(la1) - merc(la)) / (merc(la1) - merc(la0)) * r.h));
+    const o = (y * r.w + x) * 4; if (r.d[o + 3] < 128) return null; const v = r.d[o + 2]; return v <= 150 ? v : 150 + (v - 150) * 5; };
+  let n = 0;
+  for (const [k, d] of [['eu', 0.0625], ['d2', 0.02]]) {
+    const zellPx = d / (LO1 - LO0) * W; if (zellPx < 5) continue;
+    const lo0 = Math.floor(LO0 / d) * d, la0 = Math.floor(LA0 / d) * d;
+    for (let la = la0; la < LA1; la += d) for (let lo = lo0; lo < LO1; lo += d) {
+      if (++n > 60000) break;
+      const cl = lo + d / 2, ca = la + d / 2;
+      if (k === 'eu' && wert('d2', cl, ca) !== null) continue;
+      const v = wert(k, cl, ca); if (v === null || v < 1) continue;
+      const xa = px(lo), xb = px(lo + d), ya = py(la + d), yb = py(la);
+      g.strokeRect(xa, ya, xb - xa, yb - ya);
+      if (xb - xa >= 22 && yb - ya >= 12) { g.font = Math.min(13, Math.round((yb - ya) * 0.5)) + 'px sans-serif'; g.fillText(Math.round(v), (xa + xb) / 2, (ya + yb) / 2); }
+    }
+  }
+  const url = c.toDataURL('image/png'), coords = [[LO0, LA1], [LO1, LA1], [LO1, LA0], [LO0, LA0]];
+  if (map.getSource('schnee-gitter')) map.getSource('schnee-gitter').updateImage({ url, coordinates: coords });
+  else { map.addSource('schnee-gitter', { type: 'image', url, coordinates: coords });
+    map.addLayer({ id: 'schnee-gitter', type: 'raster', source: 'schnee-gitter', paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 } }, map.getLayer('water') ? 'water' : undefined); }
+  map.setLayoutProperty('schnee-gitter', 'visibility', 'visible');
 }
 // Ortshöhe aus Geländekacheln (Terrain Tiles, AWS Open Data; Zoom 10): ab 100 m in Klammern hinter dem Ort
 const HOEHE = new Map(), HKACHEL = new Map(); let hoeheT = 0;
@@ -1601,6 +1637,7 @@ document.getElementById('e-iso').addEventListener('change', ev => {
   isoFein();
 });
 document.getElementById('e-schnee').addEventListener('change', () => schneeEbene());
+document.getElementById('e-schneegitter').addEventListener('change', () => schneeGitter());
 document.getElementById('e-wasser').addEventListener('change', ev => {
   for (const l of ['wasser', 'wasser-name']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
@@ -1670,7 +1707,7 @@ if (!DKG) { warnOrt(WARN_START); setInterval(() => warnOrt(warnFokus), 10 * 60 *
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const zz = map.getZoom(), z = ZSTUFEN.reduce((a, b) => Math.abs(b - zz) < Math.abs(a - zz) ? b : a); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
-map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); isoFein(); if (meta) { schneeSymbole(); schneeEbene(); }
+map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); isoFein(); if (meta) { schneeSymbole(); schneeEbene(); schneeGitter(); }
   map.once('idle', () => { orteMinimum(); map.once('idle', wasserAuswahl); });
   if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());
