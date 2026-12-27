@@ -74,6 +74,15 @@ def muster_geo(lat, lon, seed):
     return map_coordinates(g, [y, x], order=1, mode="nearest").astype(np.float32)
 
 
+def _konstanten(anteil):
+    from scipy.special import ndtri
+    gq = float(ndtri(1.0 - anteil))
+    g = np.linspace(-6, 6, 4001)
+    dichte = np.exp(-g * g / 2) / math.sqrt(2 * math.pi)
+    f = np.exp(1.1 * g - 0.605) * np.where(g > gq, 1.0, 0.15)
+    return gq, float(np.sum(f * dichte) * (g[1] - g[0]))
+
+
 def textur(P, R, w, km_px, seed, anteil=0.60, menge=0.8, lat=None, lon=None):
     """P: Modellrate (mm/h), R: Radarrate (mm/h, NaN = keine Abdeckung) oder None,
     w: Anteil Muster 0..1 (0 = reines Radar, 1 = reines Muster), km_px: Gitterweite, seed: je Stunde.
@@ -96,16 +105,10 @@ def textur(P, R, w, km_px, seed, anteil=0.60, menge=0.8, lat=None, lon=None):
         G = ((1 - w) * A + w * G) / np.sqrt((1 - w) ** 2 + w ** 2 + 1e-9)
     S = P * np.exp(1.1 * G - 0.605)
     S = gaussian_filter(S, max(0.5 / km_px, 0.4))
-    modell = (w > 0.9) & (P > 0.06)
-    if modell.sum() > 100:
-        q = np.quantile(S[modell], 1.0 - anteil)
-        S = np.where(S > q, S, S * 0.15)
-        fak = menge * P[modell].mean() / max(S[modell].mean(), 1e-6)
-        if hat_radar:
-            ring = (w > 0.15) & (w < 0.6) & (P > 0.06)
-            if ring.sum() > 200 and S[ring].mean() > 1e-6:
-                fak = float(np.clip(Rr[ring].mean() / S[ring].mean(), 0.4 * fak, 2.0 * fak))
-        S = S * fak
+    # Bedeckung und Menge unabhängig vom Gebiet (gleiche Regel im ICON-D2- und ICON-EU-Bild, keine Kante):
+    # Echo, wo das Muster über seinem (1 - anteil)-Quantil liegt, sonst stark abgeschwächt; Menge = menge * Modell
+    gq, m = _konstanten(anteil)
+    S = np.where(G > gq, S, S * 0.15) * (menge / m)
     if not hat_radar:
         return np.where(w > 0, np.exp((1 - w) * np.log(P + EPS) + w * np.log(S + EPS)) - EPS, P).clip(0, None)
     out = np.exp((1 - w) * np.log(Rr + EPS) + w * np.log(S + EPS)) - EPS

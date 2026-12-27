@@ -507,16 +507,16 @@ def main():
 
         bild = None
         if s <= 3:
-            # Verfahren S1: doppelte Auflösung, Muster in festen Koordinaten (gleich wie im ICON-D2-Bild)
+            # Verfahren S1: dreifache Auflösung, Muster in festen Koordinaten (gleich wie im ICON-D2-Bild)
             try:
                 import cv2
                 import radar_textur as RT
                 Hh, Ww = rate.shape
-                gr = lambda a, art=cv2.INTER_LINEAR: cv2.resize(np.asarray(a, np.float32), (Ww * 2, Hh * 2), interpolation=art)  # noqa: E731
+                gr = lambda a, art=cv2.INTER_LINEAR: cv2.resize(np.asarray(a, np.float32), (Ww * 3, Hh * 3), interpolation=art)  # noqa: E731
                 r2 = np.clip(gr(rate, cv2.INTER_CUBIC), 0, None)
-                t2 = RT.textur(r2, None, np.ones_like(r2), px_km / 2, int(valid.timestamp() // 3600) % 100000,
+                t2 = RT.textur(r2, None, np.ones_like(r2), px_km / 3, int(valid.timestamp() // 3600) % 100000,
                                lat=gr(GLAT), lon=gr(GLON))
-                ty2 = cv2.resize(typ.astype(np.uint8), (Ww * 2, Hh * 2), interpolation=cv2.INTER_NEAREST)
+                ty2 = cv2.resize(typ.astype(np.uint8), (Ww * 3, Hh * 3), interpolation=cv2.INTER_NEAREST)
                 bild = B.niederschlag_rgba(t2, ty2, gr(w_eu), up=1.0)
             except Exception as e:  # noqa: BLE001
                 B.log("Radartextur S1 (EU) fehlgeschlagen:", repr(e))
