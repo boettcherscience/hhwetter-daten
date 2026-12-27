@@ -1349,6 +1349,12 @@ def live_fronten_k4(t850, rh850, u850, v850, pmsl, rr, cl, kerne, t2m):
     R8.KNICK_INFO.clear(); R8.TP_INFO.clear(); R8.OKKL_KM_INFO.clear()
     gew = {"A": .30, "T8": .20, "T2": .20, "W": .10, "N": .10, "S": .05, "V": .05}
     lin = R8.verfahren8e(F, kerne, gew, t2m, {"T2": 1}, {"A": .6, "T2": .4}, 0, 1, s_min=0.28, ka_min=0.24, min_km=250)
+    # Verfahren W5.1 (abgenommen 27.12.2026): Okklusions- und Wellenpunkte, Anziehung, Drehströmung
+    try:
+        import fronten_w5 as W5
+        lin = W5.rechnen(F, lin, t2m)
+    except Exception as e:  # noqa: BLE001
+        print("Fronten W5.1 fehlgeschlagen, K4.7.3 bleibt:", repr(e))
     return fc_aus_linien(lin)
 
 
