@@ -673,17 +673,18 @@ async function druckLaden(s) {
     let best = null, bd = 1200;
     for (const n of DNAMEN) if (n.t === c.t && n.name) { const d = kmAbst(c, n); if (d < bd) { bd = d; best = n; } }
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
-      properties: { t: c.t, name: best ? best.name : '' } };
+      properties: { t: c.t, name: best ? best.name : '', klar: c.klar === undefined ? 4 : c.klar } };
   }) };
   if (map.getSource('druck')) { map.getSource('druck').setData(fc); return; }
   map.addSource('druck', { type: 'geojson', data: fc });
   map.addLayer({ id: 'druck', type: 'symbol', source: 'druck',
     layout: { visibility: document.getElementById('e-druck').checked ? 'visible' : 'none',
       'text-field': ['format', ['get', 't'], { 'font-scale': 1 }, '\n', {}, ['upcase', ['get', 'name']], { 'font-scale': 0.36 }],
-      'text-font': ['Noto Sans Bold'], 'text-size': 40, 'text-line-height': 0.95,
+      'text-font': ['Noto Sans Bold'], 'text-line-height': 0.95,
+      // Buchstabengröße nach Klarheit des Kerns (0,4 hPa schwach … ab 8 hPa sehr klar)
+      'text-size': ['interpolate', ['linear'], ['get', 'klar'], 0.4, 18, 2, 26, 8, 42],
       'text-allow-overlap': true, 'text-ignore-placement': true },
-    paint: { 'text-color': '#ffffff',
-      'text-halo-color': ['case', ['==', ['get', 't'], 'H'], 'rgba(20,70,160,.85)', 'rgba(170,20,30,.85)'], 'text-halo-width': 2, 'text-halo-blur': 0.5 } });
+    paint: { 'text-color': '#111111', 'text-halo-color': 'rgba(255,255,255,.85)', 'text-halo-width': 1.5, 'text-halo-blur': 0.5 } });
 }
 function mondBild() {   // Mondsichel im Farbton der Sonne
   const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d');

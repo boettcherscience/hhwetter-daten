@@ -77,6 +77,61 @@ def druckkerne(p):
     return out
 
 
+def druckkerne2(p, min_klar=0.4):
+    """Hoch-/Tiefkerne, auch schwache (abgenommen 27.12.2026). Für jedes lokale Druckextrem wird gemessen:
+    tiefe = mittlerer Druck auf einem Ring in 250–350 km minus Kerndruck (bei Hochs umgekehrt),
+    geschlossen = Anteil der Ringpunkte, die mehr als 0,3 hPa höher (Hoch: tiefer) liegen.
+    klar = tiefe x geschlossen; ein Kern zählt ab 0,4 hPa. Kerne näher als 300 km: nur der klarere.
+    Rückgabe [{t, lat, lon, hpa, klar}]."""
+    from scipy.ndimage import gaussian_filter, maximum_filter, minimum_filter, map_coordinates
+    GLON, GLAT = gitter()
+    st = 6
+    q = p[::st, ::st]
+    la, lo = GLAT[::st, ::st], GLON[::st, ::st]
+    ok = np.isfinite(q)
+    qf = gaussian_filter(np.where(ok, q, np.nanmean(q)), 2.0)
+    H, W = qf.shape
+    y0, y1 = B.merc(LAT0), B.merc(LAT1)
+
+    def idx(lon_, lat_):
+        c = (lon_ - LON0) / (LON1 - LON0) * W - 0.5
+        ym = np.log(np.tan(np.pi / 4 + np.radians(np.clip(lat_, -85, 85)) / 2))
+        r = (y1 - ym) / (y1 - y0) * H - 0.5
+        return r, c
+
+    def kmd(a, b):
+        l_ = math.radians((a[1] + b[1]) / 2)
+        return 6371 * math.radians(math.hypot((a[0] - b[0]) * math.cos(l_), a[1] - b[1]))
+
+    winkel = np.radians(np.arange(0, 360, 15))
+    out = []
+    for typ, ext, vz in (("T", minimum_filter, 1.0), ("H", maximum_filter, -1.0)):
+        for i, j in zip(*np.nonzero((qf == ext(qf, size=7, mode="nearest")) & ok)):
+            if not (2 < i < H - 3 and 2 < j < W - 3): continue
+            lon_, lat_ = float(lo[i, j]), float(la[i, j]); pk = float(qf[i, j])
+            rs, cs = [], []
+            for d in (250.0, 300.0, 350.0):
+                lo2 = lon_ + d * np.cos(winkel) / (111.32 * math.cos(math.radians(lat_)))
+                la2 = lat_ + d * np.sin(winkel) / 110.57
+                r, c = idx(lo2, la2); rs.append(r); cs.append(c)
+            r = np.concatenate(rs); c = np.concatenate(cs)
+            drin = (r >= 0) & (r <= H - 1) & (c >= 0) & (c <= W - 1)
+            if drin.sum() < 30: continue
+            ring = map_coordinates(qf, [r[drin], c[drin]], order=1)
+            tiefe = vz * (ring.mean() - pk)
+            geschl = float(np.mean(vz * (ring - pk) > 0.3))
+            klar = tiefe * geschl
+            if typ == "H" and pk < 1010: continue            # „Hoch“ zwischen zwei Tiefs ist nur ein Rücken
+            if klar >= min_klar:
+                out.append({"t": typ, "lat": round(lat_, 2), "lon": round(lon_, 2), "hpa": int(round(pk)),
+                            "klar": round(float(klar), 2)})
+    out.sort(key=lambda k: -k["klar"]); fertig = []
+    for k in out:
+        if all(o["t"] != k["t"] or kmd((k["lon"], k["lat"]), (o["lon"], o["lat"])) > 300 for o in fertig):
+            fertig.append(k)
+    return fertig
+
+
 def isobaren(p, abstand=5):
     """Isobaren (Linien gleichen Luftdrucks) alle `abstand` hPa als GeoJSON-Linien."""
     import contourpy
@@ -340,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 39 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 40 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -521,7 +576,12 @@ def main():
         except Exception as e:  # noqa: BLE001
             B.log("Druckkerne fehlgeschlagen:", e)
             kerne = []
-        json.dump(kerne, open(os.path.join(OUT, f"{key}_druck.json"), "w"), separators=(",", ":"))
+        # Anzeige: neue Kernsuche (auch schwache Kerne, mit Klarheit); die Fronten rechnen weiter mit `kerne`
+        try:
+            anzeige = druckkerne2(G(pm) / 100.0) if pm is not None else kerne
+        except Exception as e:  # noqa: BLE001
+            B.log("Kernsuche (neu) fehlgeschlagen:", repr(e)); anzeige = kerne
+        json.dump(anzeige, open(os.path.join(OUT, f"{key}_druck.json"), "w"), separators=(",", ":"))
 
         # Wetterfronten aus 850 hPa (objektive Analyse)
         try:
@@ -596,7 +656,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 39, "stunden": stunden,
+    json.dump({"lauf": run, "version": 40, "stunden": stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
