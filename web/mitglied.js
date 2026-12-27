@@ -5,21 +5,23 @@
   const { map } = HHW, MAX = 8, ELTERN = ['https://klimaklub.clubdesk.com'];
   const KARTE = { lon0: -23.5, lon1: 45, lat0: 29.5, lat1: 70.5 };        // Gebiet mit Wetterdaten (Europa)
   const el = (tag, attr = {}, ...kinder) => { const e = document.createElement(tag); for (const k in attr) k === 'text' ? e.textContent = attr[k] : k.startsWith('on') ? e[k] = attr[k] : e.setAttribute(k, attr[k]); e.append(...kinder); return e; };
-  let heim = null, favs = [], neu = null, eltern = null, pinHeim = null, meldTimer = 0, heimAusDaten = false;
+  let heim = null, favs = [], neu = null, eltern = null, pinHeim = null, meldTimer = 0, heimAusDaten = false, zu = innerWidth <= 700;
 
   // ---- Aufbau ----
-  const h1 = el('h1', { text: 'Aktuelles Wetter' });
+  const EXTERN = new URLSearchParams(location.search).get('suche') === 'extern';      // Suchfeld sitzt in der Kopfleiste der Clubseite
+  const h1 = el('h1', { text: 'Aktuelles Wetter', class: 'nurvorlesen' });
   const feld = el('input', { type: 'search', placeholder: 'Ort suchen, auch im Ausland', 'aria-label': 'Ort suchen', maxlength: '80' });
-  const kopf = el('div', { id: 'mkopf' }, h1, el('form', { role: 'search', autocomplete: 'off', onsubmit: suchen }, feld, el('button', { type: 'submit', text: 'Suchen' })));
+  const kopf = el('div', { id: 'mkopf' }, el('form', { role: 'search', autocomplete: 'off', onsubmit: ev => { ev.preventDefault(); suchen(feld.value); } }, feld, el('button', { type: 'submit', text: 'Suchen' })));
   const karten = el('div', { id: 'mkarten' }), meld = el('div', { id: 'mmeld', role: 'status', hidden: '' });
-  document.body.prepend(kopf, karten, meld);
+  document.body.prepend(h1, kopf, karten, meld);
+  kopf.hidden = EXTERN;
   document.body.append(el('div', { id: 'mquelle' }));
   document.getElementById('mquelle').innerHTML = 'Wetterdaten: Deutscher Wetterdienst, bearbeitet · enthält veränderte EUMETSAT-Meteosat-Daten · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · OpenFreeMap · Ortssuche: Nominatim';
   const leg = document.getElementById('legende'), knopf = el('button', { id: 'mebenen', type: 'button', 'aria-expanded': 'false', text: 'Ebenen und Legende ▾' });
   leg.classList.add('mzu'); leg.prepend(knopf);
   knopf.onclick = () => { const zu = leg.classList.toggle('mzu'); knopf.setAttribute('aria-expanded', !zu); knopf.textContent = 'Ebenen und Legende ' + (zu ? '▾' : '▴'); };
   document.getElementById('home').title = 'Jetzt und eigener Ort'; document.getElementById('home').setAttribute('aria-label', 'Zurück zu jetzt und zum eigenen Ort');
-  new ResizeObserver(() => { document.body.style.setProperty('--kopfhoehe', document.getElementById('map').offsetTop + 'px'); map.resize(); }).observe(document.getElementById('map'));
+  new ResizeObserver(() => { const m = document.getElementById('map'); document.body.style.setProperty('--kopfhoehe', m.offsetTop + 'px'); document.body.style.setProperty('--fusshoehe', (document.body.clientHeight - m.offsetTop - m.offsetHeight) + 'px'); map.resize(); }).observe(document.getElementById('map'));
 
   function melden(t) { clearTimeout(meldTimer); meld.textContent = t || ''; meld.hidden = !t; if (t) meldTimer = setTimeout(() => { meld.hidden = true; }, 9000); }
 
@@ -47,12 +49,13 @@
   // etwa 50 km Umkreis
   function hin(o, dauer = 1200) {
     const dy = 50 / 111, dx = dy / Math.cos(o.lat * Math.PI / 180);
-    map.fitBounds([[o.lon - dx, o.lat - dy], [o.lon + dx, o.lat + dy]], { duration: dauer, maxZoom: 10 });
+    const links = innerWidth > 700 ? karten.offsetWidth + 20 : 0;                      // Ort mittig neben der Ortsspalte
+    map.fitBounds([[o.lon - dx, o.lat - dy], [o.lon + dx, o.lat + dy]], { duration: dauer, maxZoom: 10, padding: { left: links, right: 0, top: 0, bottom: 0 } });
   }
   HHW.heimweg = () => { if (!heim) return false; hin(heim, 800); return true; };
 
-  async function suchen(ev) {
-    ev.preventDefault(); const q = feld.value.trim(); if (!q) return; melden('');
+  async function suchen(text) {
+    const q = String(text || '').trim().slice(0, 80); if (!q) return; melden('');
     try {
       const o = await finden(q);
       if (!o) return melden('Der Ort wurde nicht gefunden. Vielleicht hilft die Postleitzahl oder das Land dazu.');
@@ -60,7 +63,7 @@
       feld.value = ''; feld.blur();
       if (!heim) { setzeHeim(o); sichern(); return; }
       neu = gleich(o, heim) || favs.some(f => gleich(f, o)) ? null : o;
-      zeichnen(); hin(o); karten.scrollLeft = karten.scrollWidth;
+      zeichnen(); hin(o); karten.scrollTop = 0;
     } catch (e) { melden('Die Ortssuche ist gerade nicht erreichbar. Bitte später noch einmal versuchen.'); }
   }
 
@@ -73,19 +76,19 @@
     pinHeim = new maplibregl.Marker({ element: p, anchor: 'bottom' }).setLngLat([o.lon, o.lat]).addTo(map);
     zeichnen(); hin(o, 0);
   }
-  const grad = t => (Math.round(t) || 0) + '\u00a0°C';
+  const grad = t => (Math.round(t) || 0) + '°';
   function karte(o, art, i) {
     const w = HHW.bereit() ? HHW.wert(o.lat, o.lon) : null, t = el('span', { class: 't', text: w ? grad(w.t) : '–' });
     if (w) t.style.background = HHW.farbe(w.t);
     if (w) { const c = HHW.farbe(w.t).match(/[0-9a-f]{2}/gi).map(x => parseInt(x, 16)); if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 140) t.style.color = '#fff'; }
     const k = el('div', { class: 'o ' + art }, el('button', { class: 'z', type: 'button', title: titel(o) + ' auf der Karte zeigen', onclick: () => hin(o) },
-      el('span', { class: 'n', text: titel(o) }), el('span', { class: 'w', text: w ? w.z || '' : 'wird geladen …' }), t));
+      t, el('span', { class: 'nw' }, el('span', { class: 'n', text: titel(o) }), el('span', { class: 'w', text: w ? w.z || '' : 'wird geladen …' }))));
     if (art === 'fav') k.append(el('button', { class: 'x', type: 'button', title: 'Favorit entfernen', 'aria-label': titel(o) + ' aus den Favoriten entfernen', text: '×', onclick: () => { favs.splice(i, 1); sichern(); zeichnen(); } }));
     if (art === 'neu') k.append(el('button', { class: 'x', type: 'button', title: 'Schließen', 'aria-label': 'Suchergebnis schließen', text: '×', onclick: () => { neu = null; zeichnen(); } }),
-      el('button', { class: 'merk', type: 'button', text: '☆ Als Favorit merken', onclick: () => {
+      el('button', { class: 'merk', type: 'button', text: '☆ Merken', title: 'Als Favorit merken', onclick: () => {
         if (favs.length >= MAX) return melden('Es sind schon ' + MAX + ' Favoriten gespeichert. Mit × lässt sich einer entfernen, dann ist wieder Platz.');
-        favs.push(neu); neu = null; sichern(); zeichnen(); } }));
-    if (art === 'heim' && !heimAusDaten) k.append(el('button', { class: 'x', type: 'button', title: 'Eigenen Ort ändern', 'aria-label': 'Eigenen Ort ändern', text: '✎', onclick: () => { heim = null; if (pinHeim) pinHeim.remove(); zeichnen(); feld.focus(); } }));
+        favs.push(neu); neu = null; zu = false; sichern(); zeichnen(); } }));
+    if (art === 'heim' && !heimAusDaten) k.append(el('button', { class: 'x', type: 'button', title: 'Eigenen Ort ändern', 'aria-label': 'Eigenen Ort ändern', text: '✎', onclick: () => { heim = null; if (pinHeim) pinHeim.remove(); zeichnen(); if (EXTERN && eltern) parent.postMessage({ typ: 'dkg-wetter-suchfeld' }, eltern); else feld.focus(); } }));
     return k;
   }
   function zeichnen() {
@@ -94,10 +97,11 @@
     h1.textContent = !heim ? 'Aktuelles Wetter' : (z ? 'Wetter in ' + titel(heim) + ' am ' + wann : 'Aktuelles Wetter in ' + titel(heim)) + (w ? ': ' + (w.z ? w.z + ', ' : '') + grad(w.t) : '');
     const l = [];
     if (heim) l.push(karte(heim, 'heim')); else l.push(el('div', { class: 'hinweis', text: 'Bitte oben den eigenen Ort suchen. Er erscheint dann bei jedem Besuch zuerst.' }));
-    favs.forEach((f, i) => l.push(karte(f, 'fav', i)));
     if (neu) l.push(karte(neu, 'neu'));
-    else if (heim && !favs.length) l.push(el('div', { class: 'hinweis', text: 'Weitere Orte lassen sich über die Suche als Favoriten merken, bis zu ' + MAX + '.' }));
-    const x = karten.scrollLeft; karten.replaceChildren(...l); karten.scrollLeft = x;
+    if (!zu) favs.forEach((f, i) => l.push(karte(f, 'fav', i)));
+    if (favs.length) l.push(el('button', { class: 'klapp', type: 'button', 'aria-expanded': String(!zu), text: zu ? 'Favoriten zeigen (' + favs.length + ') ▾' : 'Favoriten ausblenden ▴', onclick: () => { zu = !zu; zeichnen(); } }));
+    else if (heim && !neu) l.push(el('div', { class: 'hinweis', text: 'Weitere Orte suchen und als Favoriten merken, bis zu ' + MAX + '.' }));
+    const y = karten.scrollTop; karten.replaceChildren(...l); karten.scrollTop = y;
   }
   addEventListener('hhw-wetter', zeichnen);
 
@@ -128,7 +132,9 @@
   }
   let gestartet = false;
   addEventListener('message', ev => {
-    if (ev.source !== parent || !ELTERN.includes(ev.origin) || !ev.data || ev.data.typ !== 'dkg-wetter-start') return;
+    if (ev.source !== parent || !ELTERN.includes(ev.origin) || !ev.data) return;
+    if (ev.data.typ === 'dkg-wetter-suche') return void suchen(ev.data.text);
+    if (ev.data.typ !== 'dkg-wetter-start') return;
     eltern = ev.origin; gestartet = true; uebernehmen(ev.data.daten); ausDaten(ev.data.mitglied);
   });
   if (parent !== window) for (const e of ELTERN) try { parent.postMessage({ typ: 'dkg-wetter-bereit' }, e); } catch (x) { /* andere Seite */ }
