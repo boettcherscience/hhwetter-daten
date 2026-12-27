@@ -167,6 +167,13 @@ const map = new maplibregl.Map({ container: 'map', style, center: [10.0, 53.55],
 window.karte = map;
 
 const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
+// Mitgliederansicht der DKG (?ansicht=dkg): eigene Gestaltung, Start am Ort des Mitglieds, Favoriten (mitglied.js / mitglied.css)
+const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
+if (DKG) {
+  document.body.classList.add('dkg');
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=1">');
+  for (const id of ['e-str', 'e-strname', 'e-druck', 'e-himmel']) document.getElementById(id).checked = false;
+}
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
 const uhr = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -294,6 +301,7 @@ async function wxLaden(s) {
   if (meta.schritte[idx] !== s) return;
   WX.d2 = d2; WX.eu = eu;
   orteMinimum(true);
+  dispatchEvent(new Event('hhw-wetter'));
 }
 async function gazKacheln() {
   if (GAZ0 === null) { GAZ0 = []; try { GAZ0 = await (await fetch('orte/l0.json')).json(); } catch (e) { GAZ0 = []; } }
@@ -1093,7 +1101,7 @@ function marken() {
   let letzte = null;
   sp.forEach((el, i) => {
     const r = el.getBoundingClientRect();
-    if (letzte && r.top < letzte.r.bottom + 1) {
+    if (letzte && (DKG ? r.left < letzte.r.right + 4 : r.top < letzte.r.bottom + 1)) {
       if (i === sp.length - 1) { letzte.el.style.visibility = 'hidden'; letzte = { el, r }; }  // Ende der Leiste immer beschriften
       else el.style.visibility = 'hidden';
     } else letzte = { el, r };
@@ -1394,6 +1402,7 @@ document.getElementById('suche').onsubmit = async ev => {
 document.getElementById('home').onclick = () => {
   if (spiel) { clearInterval(spiel); spiel = null; document.getElementById('play').textContent = '▶'; }
   if (meta) zeigen(0);
+  if (DKG && window.HHW && HHW.heimweg && HHW.heimweg()) return;
   map.easeTo({ center: [10.0, 53.55], zoom: 9, bearing: 0, pitch: 0, duration: 800 });
 };
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
@@ -1407,6 +1416,12 @@ document.getElementById('e-precip').addEventListener('change', () => setTimeout(
 map.on('load', () => { map.loadImage('glaette114.png').then(r => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', r.data, { pixelRatio: 3 }); })
     .catch(() => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 }); });
   if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });
+if (DKG) {
+  map.on('load', () => { for (const id of ['e-str', 'e-strname']) document.getElementById(id).dispatchEvent(new Event('change')); });
+  window.HHW = { map, wert: wxWert, farbe: tfarbe, bereit: () => !!(meta && (WX.d2 || WX.eu)),
+    zeit: () => idx === 0 || !meta ? null : meta.schritte[idx].zeit, uhr };
+  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=1'; document.body.appendChild(sk);
+}
 }
 </script>
 </body>
