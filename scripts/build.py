@@ -1184,7 +1184,7 @@ def main():
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
         rgba = niederschlag_rgba(rate, typ, (inside if EU is not None else w_d2).astype("float32"), up=1.5,
-                                 formtreu=(off == 0 and jetzt_formtreu))
+                                 formtreu=jetzt_formtreu)
         # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
         try:
             fr = None
