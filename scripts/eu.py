@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 50 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 51 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -537,8 +537,9 @@ def main():
                 _s1_h, _s1_w = rate.shape
                 _s1_gr = lambda a, art=cv2.INTER_LINEAR: cv2.resize(np.asarray(a, np.float32), (_s1_w * 3, _s1_h * 3), interpolation=art)  # noqa: E731
                 _s1_r = np.clip(_s1_gr(rate, cv2.INTER_CUBIC), 0, None)
-                _s1_t = RT.textur(_s1_r, None, np.ones_like(_s1_r), px_km / 3, int(valid.timestamp() // 3600) % 100000,
-                               lat=_s1_gr(GLAT), lon=_s1_gr(GLON))
+                import niederschlag_nach as NN
+                _s1_mla, _s1_mlo = NN.muster_koordinaten(_s1_gr(GLAT), _s1_gr(GLON), valid)
+                _s1_t = RT.textur(_s1_r, None, np.ones_like(_s1_r), px_km / 3, NN.MUSTER_SEED, lat=_s1_mla, lon=_s1_mlo)
                 _s1_typ = cv2.resize(typ.astype(np.uint8), (_s1_w * 3, _s1_h * 3), interpolation=cv2.INTER_NEAREST)
                 _s1_formtreu = False
                 try:  # V28-Nachbearbeitung (Satellit nur, wenn zeitnah: sonst ohne Konvektions-/Wolkenfilter)
@@ -576,8 +577,9 @@ def main():
             try:
                 import radar_textur as RT
                 import niederschlag_nach as NN
-                _sd = int(valid.timestamp() // 3600) % 100000
-                _pg = RT.textur(np.clip(np.nan_to_num(np.asarray(rate, np.float32)), 0, None), None, np.ones(rate.shape, np.float32), px_km, _sd, lat=GLAT, lon=GLON)
+                _sd = NN.MUSTER_SEED
+                _mla, _mlo = NN.muster_koordinaten(GLAT, GLON, valid)
+                _pg = RT.textur(np.clip(np.nan_to_num(np.asarray(rate, np.float32)), 0, None), None, np.ones(rate.shape, np.float32), px_km, _sd, lat=_mla, lon=_mlo)
                 _pg = NN.nachbearbeiten(_pg, px_km, np.ones(rate.shape, np.float32), None, seed=_sd)
                 _pf = True
             except Exception as e:
@@ -755,7 +757,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 50, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 51, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

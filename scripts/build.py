@@ -1114,8 +1114,10 @@ def main():
             try:
                 import radar_textur as RT
                 w80 = 1.0 - sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 80.0, 0, 1), 4), 0, 1))
-                seed = int((radar.zeit or now).timestamp() // 3600) % 100000
-                rate = RT.textur(rate, R, w80, px_km, seed, lat=GLAT, lon=GLON)
+                import niederschlag_nach as NN
+                seed = NN.MUSTER_SEED
+                la_s, lo_s = NN.muster_koordinaten(GLAT, GLON, valid)
+                rate = RT.textur(rate, R, w80, px_km, seed, lat=la_s, lon=lo_s)
                 rate_roh = rate
                 log("Radartextur S1 eingesetzt")
                 try:  # V28: Schauerwolken/wolkenfrei, stratiform flächig, Stufen ohne Sprung, Radar wie gemessen
@@ -1140,9 +1142,9 @@ def main():
                     w80 = 1.0 - sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 80.0, 0, 1), 4), 0, 1))
                 else:
                     w80 = np.ones(GLAT.shape, np.float32)
-                # Muster je gültiger Stunde (gleich wie im ICON-EU-Bild derselben Stunde → keine Kante am D2-Rand)
-                seed = int(valid.timestamp() // 3600) % 100000
-                la_s, lo_s = GLAT, GLON
+                # festes Muster, mit der Zugbahn verschoben (gleich wie im ICON-EU-Bild derselben Zeit)
+                seed = NN.MUSTER_SEED
+                la_s, lo_s = NN.muster_koordinaten(GLAT, GLON, valid)
                 rate = RT.textur(rate, R, w80, px_km, seed, lat=la_s, lon=lo_s)
                 rate = NN.nachbearbeiten(rate, px_km, w80, None, seed=seed)
                 rate_roh = rate

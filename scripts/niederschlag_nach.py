@@ -34,6 +34,45 @@ def bedeckung(name, lat, lon):
         return None, None
 
 
+MUSTER_SEED = 4711          # ein festes Muster (nur eine Berechnung je Lauf); Bewegung über die Zugbahn
+_ZUG = {}
+
+
+def muster_koordinaten(lat, lon, valid):
+    """Koordinaten, an denen das ortsfeste Muster für die Zeit valid gelesen wird: innerhalb eines 6-h-Blocks
+    zieht das Muster mit der Zugbahn (Satellit, sat_roh/satfluss.npz) mit. Gleich in D2- und ICON-EU-Bild."""
+    import datetime as _dt
+    lat = np.asarray(lat, np.float64); lon = np.asarray(lon, np.float64)
+    blk = valid.replace(minute=0, second=0, microsecond=0)
+    blk = blk - _dt.timedelta(hours=blk.hour % 6)
+    mins = (valid - blk).total_seconds() / 60.0
+    key = (lat.shape, float(lat.flat[0]), float(lon.flat[0]))
+    if key not in _ZUG:
+        _ZUG.clear()
+        dlo = np.zeros(lat.shape, np.float32); dla = np.zeros(lat.shape, np.float32)
+        try:
+            import cv2
+            f = os.path.join(HIER, "..", "sat_roh", "satfluss.npz")
+            if not os.path.exists(f):
+                f = os.path.join(HIER, "..", "satfluss.npz")
+            Z = np.load(f)
+            flr, (EL0, EL1, EB0, EB1), (ew, eh) = Z["fl"], Z["box"], Z["wh"]
+            fh, fw = flr.shape[:2]
+            mer = lambda la: np.log(np.tan(np.pi / 4 + np.radians(la) / 2))  # noqa: E731
+            ex = ((lon - EL0) / (EL1 - EL0) * fw).astype(np.float32)
+            ey = ((mer(EB1) - mer(lat)) / (mer(EB1) - mer(EB0)) * fh).astype(np.float32)
+            fx = cv2.remap(np.ascontiguousarray(flr[..., 0]), ex, ey, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            fy = cv2.remap(np.ascontiguousarray(flr[..., 1]), ex, ey, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            dlo = (fx * (EL1 - EL0) / ew).astype(np.float32)
+            dla = (-np.degrees(fy * (mer(EB1) - mer(EB0)) / eh) * np.cos(np.radians(lat))).astype(np.float32)
+        except Exception:  # noqa: BLE001
+            pass
+        _ZUG[key] = (dlo, dla)
+    dlo, dla = _ZUG[key]
+    k = mins / 30.0
+    return lat - dla * k, lon - dlo * k
+
+
 def _rauschen(shape, km_px, seed, gross_km=25.0, beta=2.8):
     rng = np.random.default_rng(seed)
     n = rng.standard_normal(shape).astype(np.float32)
