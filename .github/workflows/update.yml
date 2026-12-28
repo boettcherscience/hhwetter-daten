@@ -82,6 +82,15 @@ jobs:
       - name: Pakete
         run: pip install -r requirements.txt
 
+      - name: Satellitenbilder (letzter fertiger Stand aus dem Sat-Job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            site/sat
+            sat_roh
+          key: sat-${{ github.run_id }}
+          restore-keys: sat-
+
       - name: ICON-EU aus dem Cache holen
         uses: actions/cache/restore@v4
         with:
@@ -100,15 +109,6 @@ jobs:
         with:
           path: site/eu
           key: eu-${{ steps.eu.outputs.eu_run }}
-
-      - name: Satellitenbilder (letzter fertiger Stand aus dem Sat-Job)
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            site/sat
-            sat_roh
-          key: sat-${{ github.run_id }}
-          restore-keys: sat-
 
       - name: Modell-Zeitschritte aus dem Zwischenspeicher holen
         uses: actions/cache/restore@v4

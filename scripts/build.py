@@ -506,13 +506,42 @@ def hh_niederschlag(rate_roh, anteil, fein_rate=None):
     return lut[code]
 
 
-def niederschlag_rgba(rate, typ, gewicht=None, up=2.0):
+def niederschlag_rgba(rate, typ, gewicht=None, up=2.0, formtreu=False):
     """Niederschlagsbild feiner gerechnet: Rate kubisch hochgerechnet und leicht geglättet, Art mitgeführt,
-    äußerer Rand weich auslaufend. So verschwinden die Pixeltreppen an den Farbgrenzen."""
+    äußerer Rand weich auslaufend. So verschwinden die Pixeltreppen an den Farbgrenzen.
+    formtreu=True (V28): jede Stufe einzeln fein hochgerechnet und nur die Pixelecken gerundet –
+    die Kanten folgen exakt den Formen der Stufen."""
     import cv2
     r = np.nan_to_num(np.asarray(rate, np.float32), nan=0.0)
     H, W = r.shape
     Wn, Hn = int(round(W * up)), int(round(H * up))
+    if formtreu:
+        c = np.digitize(r, STUFEN) - 1
+        st = np.full((Hn, Wn), -1, np.int8)
+        sig = max(0.35 * up, 0.5)
+        for k in range(len(STUFEN)):
+            m = (c >= k).astype(np.float32)
+            if not m.any():
+                continue
+            mu = cv2.resize(m, (Wn, Hn), interpolation=cv2.INTER_NEAREST)
+            st[cv2.GaussianBlur(mu, (0, 0), sig) > 0.5] = k
+        tu = cv2.resize(np.asarray(typ, np.uint8), (Wn, Hn), interpolation=cv2.INTER_NEAREST)
+        rgba = np.zeros((Hn, Wn, 4), dtype=np.uint8)
+        for ti, name in enumerate(TYPEN):
+            for si, col in enumerate(PALETTE[name]):
+                m = (tu == ti) & (st == si)
+                if m.any():
+                    rgba[m, :3] = hexrgb(col)
+        a = cv2.GaussianBlur((st >= 0).astype(np.float32), (0, 0), 0.5) * 235
+        rand_ = (st < 0) & (a > 0)
+        for ti, name in enumerate(TYPEN):
+            m = rand_ & (tu == ti)
+            if m.any():
+                rgba[m, :3] = hexrgb(PALETTE[name][0])
+        if gewicht is not None:
+            a = a * cv2.resize(np.asarray(gewicht, np.float32), (Wn, Hn), interpolation=cv2.INTER_LINEAR)
+        rgba[..., 3] = a.astype(np.uint8)
+        return rgba
     ru = np.clip(cv2.resize(r, (Wn, Hn), interpolation=cv2.INTER_CUBIC), 0, None)
     ru = cv2.GaussianBlur(ru, (0, 0), 0.6 * up)
     tu = cv2.resize(np.asarray(typ, np.uint8), (Wn, Hn), interpolation=cv2.INTER_NEAREST)
@@ -1034,6 +1063,7 @@ def main():
         if EU is not None:
             rate_roh = np.where(inside, w_ue * rate_roh + (1 - w_ue) * EU["rr"], EU["rr"]).astype("float32")
         rate = gaussian_filter(rate_roh, SIG)
+        jetzt_formtreu = False
         # Verfahren S1 (Jetzt): außerhalb der Radarabdeckung radarartige Struktur statt glatter Modellsummen.
         # Erst nach Glättung und ICON-EU-Mischung, damit nichts Glattes übrig bleibt; randloser Übergang über 80 km,
         # die echte Radarstruktur läuft ins Muster weiter; Muster in festen Koordinaten (gleich wie im ICON-EU-Bild)
@@ -1045,6 +1075,17 @@ def main():
                 rate = RT.textur(rate, R, w80, px_km, seed, lat=GLAT, lon=GLON)
                 rate_roh = rate
                 log("Radartextur S1 eingesetzt")
+                try:  # V28: Schauerwolken/wolkenfrei, stratiform flächig, Stufen ohne Sprung, Radar wie gemessen
+                    import niederschlag_nach as NN
+                    bed, bed_zeit = NN.bedeckung("d2", GLAT, GLON)
+                    if bed is None:
+                        bed, bed_zeit = NN.bedeckung("eu", GLAT, GLON)
+                    rate = NN.nachbearbeiten(rate, px_km, w80, bed, seed=seed)
+                    rate_roh = rate
+                    jetzt_formtreu = True
+                    log("Nachbearbeitung V28 eingesetzt, Satellit:", bed_zeit)
+                except Exception as e:  # noqa: BLE001
+                    log("Nachbearbeitung V28 fehlgeschlagen:", repr(e))
             except Exception as e:  # noqa: BLE001
                 log("Radartextur S1 fehlgeschlagen:", repr(e))
 
@@ -1079,7 +1120,8 @@ def main():
         anteil[TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
-        rgba = niederschlag_rgba(rate, typ, (inside if EU is not None else w_d2).astype("float32"), up=1.5)
+        rgba = niederschlag_rgba(rate, typ, (inside if EU is not None else w_d2).astype("float32"), up=1.5,
+                                 formtreu=(off == 0 and jetzt_formtreu))
         # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
         try:
             fr = None

@@ -695,6 +695,12 @@ def bereich(zeit, box, breite, vor, name, loch=False):
 
     geo0 = bild(zeit, w, h, box)
     c0, ok0, tagant = bedeckung(geo0, zeit, lat, lon)
+    try:  # Bedeckung "jetzt" für die Niederschlags-Nachbearbeitung (V28: Schauerwolken / wolkenfrei)
+        os.makedirs(ROH, exist_ok=True)
+        np.savez_compressed(os.path.join(ROH, f"{name}_bed.npz"), c=(np.clip(c0, 0, 1) * 255).astype(np.uint8)[::2, ::2],
+                            lat=lat[::2].astype("float32"), lon=lon[::2].astype("float32"), zeit=zeit.isoformat())
+    except Exception as e:  # noqa: BLE001
+        print(f"sat[{name}]: Bedeckung nicht gespeichert:", repr(e))
     try:
         vis0 = bild(zeit, w, h, box, "vis06_hrfi", VIS_WMS) if tagant > 0.02 else None
     except Exception as e:  # noqa: BLE001

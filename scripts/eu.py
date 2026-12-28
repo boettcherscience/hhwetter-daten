@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 48 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 49 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -540,7 +540,20 @@ def main():
                 _s1_t = RT.textur(_s1_r, None, np.ones_like(_s1_r), px_km / 3, int(valid.timestamp() // 3600) % 100000,
                                lat=_s1_gr(GLAT), lon=_s1_gr(GLON))
                 _s1_typ = cv2.resize(typ.astype(np.uint8), (_s1_w * 3, _s1_h * 3), interpolation=cv2.INTER_NEAREST)
-                _s1_bild = B.niederschlag_rgba(_s1_t, _s1_typ, _s1_gr(w_eu), up=1.0)
+                _s1_formtreu = False
+                try:  # V28-Nachbearbeitung (Satellit nur, wenn zeitnah: sonst ohne Konvektions-/Wolkenfilter)
+                    import niederschlag_nach as NN
+                    _s1_la, _s1_lo = _s1_gr(GLAT), _s1_gr(GLON)
+                    _s1_bed, _s1_bz = NN.bedeckung("eu", _s1_la, _s1_lo)
+                    if _s1_bz and abs((dt.datetime.fromisoformat(_s1_bz) - valid).total_seconds()) > 5400:
+                        _s1_bed = None
+                    _s1_t = NN.nachbearbeiten(_s1_t, px_km / 3, np.ones_like(_s1_t), _s1_bed,
+                                              seed=int(valid.timestamp() // 3600) % 100000)
+                    _s1_formtreu = True
+                    B.log("Nachbearbeitung V28 (EU)", key, "Satellit:", _s1_bz if _s1_bed is not None else "nicht zeitnah")
+                except Exception as e:
+                    B.log("Nachbearbeitung V28 (EU) fehlgeschlagen:", repr(e))
+                _s1_bild = B.niederschlag_rgba(_s1_t, _s1_typ, _s1_gr(w_eu), up=1.0, formtreu=_s1_formtreu)
             except Exception as e:  # noqa: BLE001
                 B.log("Radartextur S1 (EU) fehlgeschlagen:", repr(e))
         if _s1_bild is not None:
@@ -731,7 +744,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 48, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 49, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
