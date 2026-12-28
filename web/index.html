@@ -1073,11 +1073,12 @@ async function aeptLaden(s) {
   const ids = ['eu-aept', 'aept-linie', 'aept-wert', 'aept-name'];
   if (!ok) { for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); return; }
   const url = 'eu/' + s.eu + '_aept.webp?v=' + ver;
-  const unter = ['eu-fog', 'fog', 'eu-clouds', 'clouds', 'eu-precip', 'precip', 'b6'].find(l => map.getLayer(l));
+  // über den Wolken, unter Nebel und Niederschlag (wie in W9.4)
+  const unter = ['eu-fog', 'fog', 'eu-precip', 'precip', 'b6'].find(l => map.getLayer(l));
   if (map.getSource('eu-aept')) map.getSource('eu-aept').updateImage({ url, coordinates: meta.eu.bounds });
   else {
     map.addSource('eu-aept', { type: 'image', url, coordinates: meta.eu.bounds });
-    map.addLayer({ id: 'eu-aept', type: 'raster', source: 'eu-aept', paint: { 'raster-opacity': 0.8, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, unter);
+    map.addLayer({ id: 'eu-aept', type: 'raster', source: 'eu-aept', paint: { 'raster-opacity': 0.62, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, unter);
   }
   let fc = { type: 'FeatureCollection', features: [] };
   try { const r = await fetch('eu/' + s.eu + '_aept.json?v=' + ver); if (r.ok) fc = await r.json(); } catch (e) { /* keine Daten */ }
