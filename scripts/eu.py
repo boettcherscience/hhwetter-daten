@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 52 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 53 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -440,6 +440,7 @@ def main():
 
     stunden = []
     kach_stunden = []
+    fr_daten = {}            # je Stunde: Felder und Linien für die zweite Frontenrunde (verfolgte Punkte)
     SIG = 1.2
     cache = {}
 
@@ -693,10 +694,11 @@ def main():
             t8, r8, u8, v8 = pl("T"), pl("RELHUM"), pl("U"), pl("V")
             if all(x is not None for x in (t8, r8, u8, v8)):
                 try:
-                    import fronten_demo as FDM          # Verfahren K4.7.3 (abgenommen 27.12.2026)
-                    fr = FDM.live_fronten_k4(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne, T2)
+                    import fronten_demo as FDM          # Verfahren K4.7.3 + W9.4 (abgenommen 27.12.2026)
+                    fr, _fd = FDM.live_fronten_daten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne, T2)
+                    fr_daten[key] = _fd
                 except Exception as e:  # noqa: BLE001
-                    B.log("Fronten K4.7.3 fehlgeschlagen, Verfahren V5.4:", repr(e))
+                    B.log("Fronten K4.7.3/W9.4 fehlgeschlagen, Verfahren V5.4:", repr(e))
                     try:
                         fr = FDM.live_fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne)
                     except Exception as e2:  # noqa: BLE001
@@ -705,6 +707,14 @@ def main():
                 json.dump(fr, open(os.path.join(OUT, f"{key}_fronten.json"), "w"), separators=(",", ":"))
                 if s == 1:
                     B.log("Fronten:", len(fr["features"]), "Linien")
+                # Luftmassen aus der ÄPT in 850 hPa (Ebene „Luftmassen (ÄPT)“)
+                try:
+                    import luftmassen as LM
+                    _lm_bild, _lm_fc = LM.luftmassen(G(t8), G(r8), GLAT, GLON, valid)
+                    B.save_webp(_lm_bild, f"eu/{key}_aept.webp", q=80)
+                    json.dump(_lm_fc, open(os.path.join(OUT, f"{key}_aept.json"), "w"), separators=(",", ":"))
+                except Exception as e:  # noqa: BLE001
+                    B.log("Luftmassen (ÄPT)", key, "fehlgeschlagen:", repr(e))
             for var in ("T", "RELHUM", "U", "V"):
                 cache.pop((f"{var}/lvt1/100/lv1/85000", lead), None)
         except Exception as e:  # noqa: BLE001
@@ -743,6 +753,48 @@ def main():
         stunden.append(key)
         B.log("EU Stunde", key, "fertig")
 
+    # Tiefs, Okklusions- und Wellenpunkte über die Stunden verfolgen (feste Nummern), Flackern weg, Lücken füllen,
+    # Lage glätten – und die Fronten mit diesen Punkten neu legen, damit sie von Karte zu Karte zusammenpassen
+    try:
+        import fronten_zeit as FZ
+        import fronten_demo as FDM
+        ks = [k for k in stunden if k in fr_daten]
+        if ks:
+            xs_t = FZ.verfolgen(ks, [[(x[1][0], x[1][1], x) for x in fr_daten[k][5]] for k in ks])
+            ys_t = FZ.verfolgen(ks, [[(y[1][0], y[1][1], y) for y in fr_daten[k][6]] for k in ks])
+            neu_gelegt = 0
+            for h, k in enumerate(ks):
+                F_, lin4, t2k, xs, ys, xs0, ys0 = fr_daten[k]
+                fx = [(p[3][0], (p[1], p[2]), p[3][2]) for p in xs_t[h]]
+                fy = [(p[3][0], (p[1], p[2]), p[3][2]) for p in ys_t[h]]
+                if FZ.anders(fx, xs0) or FZ.anders(fy, ys0):
+                    try:
+                        fc2, xs, ys = FDM.fronten_zweite_runde(fr_daten[k], (fx, fy))
+                        json.dump(fc2, open(os.path.join(OUT, f"{k}_fronten.json"), "w"), separators=(",", ":"))
+                        neu_gelegt += 1
+                    except Exception as e:  # noqa: BLE001
+                        B.log("Fronten zweite Runde", k, "fehlgeschlagen:", repr(e))
+                pk = []
+                for art, liste, spur in (("x", xs, xs_t[h]), ("y", ys, ys_t[h])):
+                    for p in liste:
+                        q = (float(p[1][0]), float(p[1][1]))
+                        pk.append({"k": art, "nr": FZ.nummer_zu(q, spur), "lon": round(q[0], 3), "lat": round(q[1], 3)})
+                json.dump(pk, open(os.path.join(OUT, f"{k}_punkte.json"), "w"), separators=(",", ":"))
+            B.log("Punkte verfolgt:", len({p[0] for h in xs_t for p in h}), "Okklusionspunkte,",
+                  len({p[0] for h in ys_t for p in h}), "Wellenpunkte; Fronten neu gelegt in", neu_gelegt, "Stunden")
+        # Tiefs (Anzeige) nummerieren
+        tk = [k for k in stunden if os.path.exists(os.path.join(OUT, f"{k}_druck.json"))]
+        dr = [json.load(open(os.path.join(OUT, f"{k}_druck.json"))) for k in tk]
+        tt = FZ.verfolgen(tk, [[(c["lon"], c["lat"], i) for i, c in enumerate(d) if c.get("t") == "T"] for d in dr],
+                          grund_km=250.0, je_stunde_km=80.0, glaetten=False, min_stunden=1)
+        for h, k in enumerate(tk):
+            for nr, _, _, i, _ in tt[h]:
+                dr[h][i]["nr"] = nr
+            json.dump(dr[h], open(os.path.join(OUT, f"{k}_druck.json"), "w"), separators=(",", ":"))
+    except Exception as e:  # noqa: BLE001
+        B.log("Verfolgung der Punkte/Tiefs fehlgeschlagen:", repr(e))
+    fr_daten.clear()
+
     # Fronten zeitlich glätten (jede Stunde orientiert sich an den Nachbarstunden)
     try:
         import fronten_demo as FDM
@@ -765,7 +817,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 52, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 53, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

@@ -88,6 +88,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-schnee" checked> Schneedecke</label>
   <label><input type="checkbox" id="e-schneegitter"> Schneehöhe Modellgitter</label>
   <label><input type="checkbox" id="e-iso" checked> Luftdruck/Fronten</label>
+  <label><input type="checkbox" id="e-aept"> Luftmassen (ÄPT)</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
   <label><input type="checkbox" id="e-temp" checked> Temperatur</label>
   <label><input type="checkbox" id="e-wetter" checked> Wetter</label>
@@ -198,7 +199,18 @@ function legende(m) {
     '<div class="z"><span class="n">Böen km/h</span>' + [['#f6e05e', '50'], ['#f2a33a', '65'], ['#ea6a2b', '75'], ['#d62828', '90'], ['#9d0b3a', '105'], ['#7b2cbf', '120']]
       .map(([f, t]) => '<i style="background:' + f + ';opacity:.75" title="ab ' + t + ' km/h"></i>').join('') + '</div><div class="sub">ab 50 · 65 · 75 · 90 · 105 · 120</div>' +
     '<div class="z"><span class="n">Schnee cm</span>' + [1, 3, 10, 30].map(g => '<i style="background:#fff;opacity:' + (g >= 30 ? 1 : (0.12 + 0.88 * Math.log(1 + g) / Math.log(31))).toFixed(2) + ';outline:1px solid #ccc" title="ab ' + g + ' cm"></i>').join('') + '</div><div class="sub">ab 1 · 3 · 10 · ab 30 voll weiß</div>' +
-    '<div class="z"><span class="n">Wolken</span><i style="background:#c8c8cc;opacity:.5"></i><i style="background:#e2e2e6;opacity:.85"></i><i style="background:#f8f8fc"></i></div>';
+    '<div class="z"><span class="n">Wolken</span><i style="background:#c8c8cc;opacity:.5"></i><i style="background:#e2e2e6;opacity:.85"></i><i style="background:#f8f8fc"></i></div>' +
+    (document.getElementById('e-aept') && document.getElementById('e-aept').checked ? luftmassenLegende() : '');
+}
+// Luftmassen nach ÄPT (850 hPa); Winterwerte Nov.–März, Sommerwerte Mai–Sept., April/Oktober gleitend
+const LM_KL = [['Kontinentale Arktikluft', '#5f7dcd', '< 273', 'kaum'], ['Maritime Arktikluft', '#87aae1', '273–277', '< 295'],
+  ['Kontinentale Subpolarluft', '#b4d2eb', '278–282', '295–299'], ['Maritime Subpolarluft', '#c8e6d7', '283–288', '300–304'],
+  ['Luft der mittleren Breiten', '#f5ebbe', '289–294', '305–314'], ['Kontinentale (Sub-)Tropikluft', '#f5c88c', '295–299', '315–323'],
+  ['Maritime (Sub-)Tropikluft', '#eb966e', '≥ 300', '≥ 324']];
+function luftmassenLegende() {
+  const m = new Date().getUTCMonth() + 1, sommer = m >= 5 && m <= 9;
+  return '<div class="z" style="margin-top:4px"><span class="n">Luftmassen (ÄPT 850 hPa, ' + (sommer ? 'Sommer' : 'Winter') + ')</span></div>' +
+    LM_KL.map(k => '<div class="z"><i style="background:' + k[1] + '"></i><span class="sub" style="margin-left:4px">' + k[0] + ' · ' + (sommer ? k[3] : k[2]) + ' K</span></div>').join('');
 }
 
 // mindestens 10 Orte im Ausschnitt: fehlende auf niedrigen Zoomstufen ergänzen
@@ -633,8 +645,9 @@ async function frontLaden(s) {
   const vis = document.getElementById('e-iso').checked ? 'visible' : 'none';
   const vor = map.getLayer('druck') ? 'druck' : undefined;
   // Strichstärke fließend: Teilstücke mit Eigenschaft b (0,06 … 1); ältere Daten ohne Teilstücke: ganze Linie mit 3 px
-  const breite = ['interpolate', ['linear'], ['zoom'], 4, ['+', 0.8, ['*', 2.4, ['coalesce', ['get', 'b'], 0.7]]],
-    8, ['+', 1.4, ['*', 4.2, ['coalesce', ['get', 'b'], 0.7]]]];
+  // wie W9.4: kräftige Fronten dick, schwache Enden dünn auslaufend
+  const breite = ['interpolate', ['linear'], ['zoom'], 3, ['+', 0.5, ['*', 4.5, ['coalesce', ['get', 'b'], 0.7]]],
+    5, ['+', 0.7, ['*', 6.0, ['coalesce', ['get', 'b'], 0.7]]], 8, ['+', 1.0, ['*', 8.0, ['coalesce', ['get', 'b'], 0.7]]]];
   const mitTeilen = fc.features.some(f => f.properties && f.properties.b !== undefined);
   map.addLayer({ id: 'front-linie', type: 'line', source: 'front', layout: { visibility: vis, 'line-join': 'round', 'line-cap': 'round' },
     filter: mitTeilen ? ['has', 'b'] : ['!', ['has', 'b']],
@@ -642,7 +655,8 @@ async function frontLaden(s) {
   map.addLayer({ id: 'front-stat', type: 'line', source: 'front', filter: ['all', ['!', ['has', 'b']], ['==', ['get', 'typ'], 'stat']], layout: { visibility: vis },
     paint: { 'line-color': '#d81e1e', 'line-width': 2.6, 'line-dasharray': [3, 3] } }, vor);
   const sym = (id, filter, bild, abstand) => map.addLayer({ id, type: 'symbol', source: 'front', filter: ['all', ['!', ['has', 'b']], filter],
-    layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': abstand, 'icon-image': bild, 'icon-size': 1,
+    layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': abstand, 'icon-image': bild,
+      'icon-size': ['interpolate', ['linear'], ['coalesce', ['get', 'bm'], 0.6], 0.05, 0.5, 0.5, 0.85, 1, 1.35],
       'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, vor);
   sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 60);
   sym('front-warm', ['==', ['get', 'typ'], 'warm'], 'f-halb', 60);
@@ -1033,6 +1047,57 @@ async function isoLaden(s) {
       paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(20,30,45,.9)', 'text-halo-width': 1.4 } }, vor);
   }
 }
+// Okklusionspunkte (x, lila) und Wellenpunkte (y, orange), über die Stunden gleich nummeriert
+async function punkteLaden(s) {
+  let p = [];
+  if (s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu)) {
+    try { const r = await fetch('eu/' + s.eu + '_punkte.json?v=' + ver); if (r.ok) p = await r.json(); } catch (e) { p = []; }
+  }
+  const fc = { type: 'FeatureCollection', features: p.map(q => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] },
+    properties: { k: q.k, l: q.k + (q.nr || '') } })) };
+  const vis = document.getElementById('e-iso').checked ? 'visible' : 'none';
+  if (map.getSource('punkte')) { map.getSource('punkte').setData(fc); return; }
+  map.addSource('punkte', { type: 'geojson', data: fc });
+  map.addLayer({ id: 'punkte-ring', type: 'circle', source: 'punkte', layout: { visibility: vis },
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 6, 7, 10], 'circle-color': 'rgba(0,0,0,0)',
+      'circle-stroke-width': 2, 'circle-stroke-color': ['match', ['get', 'k'], 'x', '#7b2fbf', '#e06a10'] } });
+  map.addLayer({ id: 'punkte-txt', type: 'symbol', source: 'punkte', layout: { visibility: vis, 'text-field': ['get', 'l'],
+      'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 12, 7, 15], 'text-anchor': 'left',
+      'text-offset': [0.9, -0.6], 'text-allow-overlap': true, 'text-ignore-placement': true },
+    paint: { 'text-color': ['match', ['get', 'k'], 'x', '#7b2fbf', '#e06a10'], 'text-halo-color': 'rgba(255,255,255,.9)', 'text-halo-width': 1.5 } });
+}
+// Luftmassen aus der äquivalentpotentiellen Temperatur in 850 hPa (Farbflächen, ÄPT-Linien alle 4 K, Namen)
+async function aeptLaden(s) {
+  const an = document.getElementById('e-aept').checked;
+  const ok = an && s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu) && meta.eu.bounds;
+  const ids = ['eu-aept', 'aept-linie', 'aept-wert', 'aept-name'];
+  if (!ok) { for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); return; }
+  const url = 'eu/' + s.eu + '_aept.webp?v=' + ver;
+  const unter = ['eu-fog', 'fog', 'eu-clouds', 'clouds', 'eu-precip', 'precip', 'b6'].find(l => map.getLayer(l));
+  if (map.getSource('eu-aept')) map.getSource('eu-aept').updateImage({ url, coordinates: meta.eu.bounds });
+  else {
+    map.addSource('eu-aept', { type: 'image', url, coordinates: meta.eu.bounds });
+    map.addLayer({ id: 'eu-aept', type: 'raster', source: 'eu-aept', paint: { 'raster-opacity': 0.8, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, unter);
+  }
+  let fc = { type: 'FeatureCollection', features: [] };
+  try { const r = await fetch('eu/' + s.eu + '_aept.json?v=' + ver); if (r.ok) fc = await r.json(); } catch (e) { /* keine Daten */ }
+  if (map.getSource('aept')) map.getSource('aept').setData(fc);
+  else {
+    map.addSource('aept', { type: 'geojson', data: fc });
+    const vor = map.getLayer('front-linie') ? 'front-linie' : undefined;
+    map.addLayer({ id: 'aept-linie', type: 'line', source: 'aept', filter: ['==', ['get', 'art'], 'linie'],
+      paint: { 'line-color': 'rgba(150,95,40,.55)', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.6, 7, 1.1] } }, vor);
+    map.addLayer({ id: 'aept-wert', type: 'symbol', source: 'aept', filter: ['==', ['get', 'art'], 'linie'],
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': 420, 'text-field': ['to-string', ['get', 'v']], 'text-font': ['Noto Sans Regular'], 'text-size': 10 },
+      paint: { 'text-color': 'rgba(120,70,25,.9)', 'text-halo-color': 'rgba(255,255,255,.8)', 'text-halo-width': 1 } }, vor);
+    map.addLayer({ id: 'aept-name', type: 'symbol', source: 'aept', filter: ['==', ['get', 'art'], 'name'],
+      layout: { 'text-field': ['format', ['get', 'name'], { 'font-scale': 1 }, '\n', {}, ['concat', 'ÄPT ', ['get', 'b']], { 'font-scale': 0.82 }],
+        'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 7, 14], 'text-max-width': 9,
+        'symbol-sort-key': ['-', 0, ['get', 'r']], 'text-padding': 30 },
+      paint: { 'text-color': 'rgba(60,45,35,.85)', 'text-halo-color': 'rgba(255,255,255,.7)', 'text-halo-width': 1.2 } });
+  }
+  for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible');
+}
 async function druckLaden(s) {
   if (DNAMEN === null) {
     DNAMEN = [];
@@ -1047,13 +1112,17 @@ async function druckLaden(s) {
     let best = null, bd = 1200;
     for (const n of DNAMEN) if (n.t === c.t && n.name) { const d = kmAbst(c, n); if (d < bd) { bd = d; best = n; } }
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
-      properties: { t: c.t, name: best ? best.name : '', klar: c.klar === undefined ? 4 : c.klar } };
+      properties: { t: c.t, name: best ? best.name : '', klar: c.klar === undefined ? 4 : c.klar,
+        hpa: c.hpa !== undefined ? String(Math.round(c.hpa)) : '', nr: c.t === 'T' && c.nr ? String(c.nr) : '' } };
   }) };
+  punkteLaden(s);
   if (map.getSource('druck')) { map.getSource('druck').setData(fc); return; }
   map.addSource('druck', { type: 'geojson', data: fc });
   map.addLayer({ id: 'druck', type: 'symbol', source: 'druck',
     layout: { visibility: document.getElementById('e-iso').checked ? 'visible' : 'none',
-      'text-field': ['format', ['get', 't'], { 'font-scale': 1 }, '\n', {}, ['upcase', ['get', 'name']], { 'font-scale': 0.36 }],
+      // Buchstabe mit kleiner Tiefnummer, darunter Kerndruck und Name
+      'text-field': ['format', ['get', 't'], { 'font-scale': 1 }, ['case', ['!=', ['get', 'nr'], ''], ['concat', ' ', ['get', 'nr']], ''], { 'font-scale': 0.4, 'text-color': '#7a1f1f' },
+        '\n', {}, ['get', 'hpa'], { 'font-scale': 0.42 }, '\n', {}, ['upcase', ['get', 'name']], { 'font-scale': 0.36 }],
       'text-font': ['Noto Sans Bold'], 'text-line-height': 0.95,
       // Buchstabengröße nach Klarheit des Kerns (0,4 hPa schwach … ab 8 hPa sehr klar)
       'text-size': ['interpolate', ['linear'], ['get', 'klar'], 0.4, 18, 2, 26, 8, 42],
@@ -1160,6 +1229,7 @@ function zeigen(i) {
   druckLaden(s);
   isoLaden(s);
   frontLaden(s);
+  aeptLaden(s);
   wolkenStruktur(s);
   if (map.getSource('orte')) map.getSource('orte').setData(orteDaten());
   wxLaden(s);
@@ -1795,8 +1865,9 @@ for (const id of ['precip', 'fog', 'clouds', 'wind']) {
   });
 }
 
+document.getElementById('e-aept').addEventListener('change', () => { if (meta) { aeptLaden(meta.schritte[idx]); legende(meta); } });
 document.getElementById('e-iso').addEventListener('change', ev => {
-  for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt', 'isof', 'isof-txt', 'druck', ...FRONT_EBENEN]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+  for (const l of ['iso5', 'iso5-txt', 'iso2', 'iso2-txt', 'iso1', 'iso1-txt', 'isof', 'isof-txt', 'druck', 'punkte-ring', 'punkte-txt', ...FRONT_EBENEN]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
   isoFein();
 });
 document.getElementById('e-schnee').addEventListener('change', () => schneeEbene());

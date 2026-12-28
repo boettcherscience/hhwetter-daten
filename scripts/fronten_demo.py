@@ -1358,13 +1358,37 @@ def live_fronten_k4(t850, rh850, u850, v850, pmsl, rr, cl, kerne, t2m):
     return fc_aus_linien(lin)
 
 
+def live_fronten_daten(t850, rh850, u850, v850, pmsl, rr, cl, kerne, t2m):
+    """Wie live_fronten_k4 (K4.7.3 + W9.4), gibt zusätzlich alles zurück, was für die zweite Runde mit über die
+    Stunden verfolgten Punkten nötig ist: (fc, daten) mit daten = (F, lin_k4, t2_klein, xs, ys, xs0, ys0)."""
+    import fronten_runde8 as R8
+    import fronten_w5 as W5
+    F = Felder(t850, rh850, u850, v850, pmsl, rr, cl, kerne)
+    t2k = np.asarray(t2m, np.float32)[::ST, ::ST]
+    R8.ZUG_MIX = 1.0; R8.TROG_GEW = 0.5; R8.TP_WAERME = False; R8.OKKL_GRAD_GEW = 1.0
+    R8.WARM_TROG_GEW = 0.0; R8.WARM_KNICK_GEW = 1.0; R8.TP_KRIT = ("waerme", 6.0)
+    R8.KNICK_INFO.clear(); R8.TP_INFO.clear(); R8.OKKL_KM_INFO.clear()
+    gew = {"A": .30, "T8": .20, "T2": .20, "W": .10, "N": .10, "S": .05, "V": .05}
+    lin4 = R8.verfahren8e(F, kerne, gew, t2k, {"T2": 1}, {"A": .6, "T2": .4}, 0, 1, s_min=0.28, ka_min=0.24, min_km=250)
+    alle, xs, ys, xs0, ys0 = W5.rechnen_mit_punkten(F, lin4, t2k)
+    return fc_aus_linien(alle), (F, lin4, t2k, xs, ys, xs0, ys0)
+
+
+def fronten_zweite_runde(daten, fest):
+    """Fronten einer Stunde mit vorgegebenen (verfolgten) Punkten neu legen: (fc, xs, ys)."""
+    import fronten_w5 as W5
+    F, lin4, t2k = daten[0], daten[1], daten[2]
+    alle, xs, ys, _, _ = W5.rechnen_mit_punkten(F, lin4, t2k, fest=fest)
+    return fc_aus_linien(alle), xs, ys
+
+
 def fc_aus_linien(lin):
     feats = []
     for e in lin:
         a, p = e[0], e[1]
         st = list(e[2]) if len(e) > 2 else [0.6] * len(p)
         koord = [[round(float(x), 3), round(float(y), 3)] for x, y in p]
-        feats.append({"type": "Feature", "properties": {"typ": a},
+        feats.append({"type": "Feature", "properties": {"typ": a, "bm": round(float(np.mean(st)) if len(st) else 0.6, 2)},
                       "geometry": {"type": "LineString", "coordinates": koord}})
         # Strichstärke fließend: kurze überlappende Stücke mit eigener Breite (0,06 … 1)
         for i in range(0, len(koord) - 1, 2):

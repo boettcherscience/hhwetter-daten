@@ -140,7 +140,12 @@ def nordsued(liste):
 KURZ_BEHALTEN = ZWEITER = ABSCHNITTE = False
 MIN_WELLE = 60.0
 
+PUNKTE_FEST = None   # (xs, ys) von außen vorgegeben (über die Stunden verfolgt und geglättet)
+
+
 def punkte():
+    if PUNKTE_FEST is not None:
+        return [tuple(x) for x in PUNKTE_FEST[0]], [tuple(y) for y in PUNKTE_FEST[1]]
     ys = nordsued(entdoppeln(wellen()))
     xs = nordsued([x for x in entdoppeln(okklusionen()) if all(F.km(x[1], y[1]) > 250 for y in ys)])
     return xs, ys
@@ -853,3 +858,45 @@ def rechnen(F_, lin_, t2m_):
     if not TIEFS: return [tuple(e) for e in lin_]
     alle, xs, ys = verfahren(700, 25.0, 0.0)
     return alle
+
+
+def rechnen_mit_punkten(F_, lin_, t2m_, fest=None):
+    """Wie rechnen, gibt zusätzlich die Okklusionspunkte xs und Wellenpunkte ys zurück (Anfangs- und Endlage).
+    fest=(xs, ys): Punkte vorgeben statt sie in dieser Stunde neu zu suchen."""
+    global PUNKTE_FEST, F, LIN, KERN, TIEFS, REIF, Rs, GN, T2, BELEGT, GESCHUETZT
+    PUNKTE_FEST = None
+    xs0, ys0 = [], []
+    try:
+        # Anfangspunkte dieser Stunde (für die Verfolgung über die Stunden)
+        F = F_; T2 = t2m_
+        KERN = kerne_suchen(F); TIEFS = [k for k in KERN if k["t"] == "T"]
+        REIF = [t for t in TIEFS if t["hpa"] <= 990 and t["klar"] >= 4]
+        Rs = gaussian_filter(F.R, 1.0); LIN = [(e[0], [tuple(q) for q in e[1]]) for e in lin_]; BELEGT = []
+        gx, gy = F.grad(gaussian_filter(F.the_roh, 2.0)); G = np.hypot(gx, gy)
+        GN = np.clip(G / max(float(np.percentile(G[F.ok], 95)), 1e-9), 0, 1)
+        if TIEFS:
+            xs0, ys0 = punkte()
+    except Exception:  # noqa: BLE001
+        xs0, ys0 = [], []
+    PUNKTE_FEST = fest
+    try:
+        F = F_; T2 = t2m_
+        LIN = [(e[0], [tuple(q) for q in e[1]]) for e in lin_]
+        KERN = kerne_suchen(F)
+        TIEFS = [k for k in KERN if k["t"] == "T"]
+        REIF = [t for t in TIEFS if t["hpa"] <= 990 and t["klar"] >= 4]
+        Rs = gaussian_filter(F.R, 1.0)
+        gx, gy = F.grad(gaussian_filter(F.the_roh, 2.0)); G = np.hypot(gx, gy)
+        GN = np.clip(G / max(float(np.percentile(G[F.ok], 95)), 1e-9), 0, 1)
+        BELEGT = []; GESCHUETZT = []
+        for liste in (SCHWACH_INFO, VERSCHOBEN, WARMTEIL, ZURWELLE, ZIRK, GEDREHT, VERBUNDEN, NEUOKKL, BAND_ABGELEHNT, GESCHNITTEN):
+            liste.clear()
+        globals().update(WARM_SUCHEN=True, SCHWACH=(0.0, "bogen"), BOGEN=(220.0, 150.0), ZIRK_KM=600.0, ABFALL=0.25,
+                         KURZ_BEHALTEN=True, ZWEITER=True, ABSCHNITTE=True, BAND=(1.0,), VERL=(0.03, 400.0, 0.5),
+                         SCHNITT=(0.15, 0.0, 0.0))
+        if not TIEFS:
+            return [tuple(e) for e in lin_], [], [], xs0, ys0
+        alle, xs, ys = verfahren(700, 25.0, 0.0)
+        return alle, xs, ys, xs0, ys0
+    finally:
+        PUNKTE_FEST = None
