@@ -896,11 +896,12 @@ function schneeGitter() {
 // Niederschlag in hohen Zoomstufen (ab 8) im Browser fein nachgerechnet: Stufen aus dem Bild gelesen,
 // Kanten zwischen den Bildpunkten gerundet (gewichteter Median der Nachbarn) – folgt exakt den Formen, keine Pixelecken
 const GLATT_AB = 8;
-let glattLauf = 0, glattT = 0, GLATT_LUT = null;
+let glattLauf = 0, glattT = 0, GLATT_LUT = null, GLATT_PAL = [];
 function glattLut() {
   if (GLATT_LUT || !meta || !meta.palette) return GLATT_LUT;
   GLATT_LUT = new Map();
   for (const fs of Object.values(meta.palette)) fs.forEach((f, k) => GLATT_LUT.set((parseInt(f.slice(1, 3), 16) << 16) | (parseInt(f.slice(3, 5), 16) << 8) | parseInt(f.slice(5, 7), 16), k));
+  GLATT_PAL = [...GLATT_LUT.entries()];
   return GLATT_LUT;
 }
 function precipGlatt() { clearTimeout(glattT); glattT = setTimeout(precipGlattRechnen, 120); }
@@ -930,7 +931,11 @@ async function precipGlattRechnen() {
   for (const q of quellen) { q.M1 = merc(q.la1); q.M0 = merc(q.la0);
     // Stufe je Quellpunkt einmal bestimmen (-1 = nichts)
     const n = q.b.w * q.b.h, st = new Int8Array(n), d = q.b.d;
-    for (let i = 0; i < n; i++) { const o = i * 4; if (d[o + 3] < 8) { st[i] = -1; continue; } const k = lut.get((d[o] << 16) | (d[o + 1] << 8) | d[o + 2]); st[i] = k === undefined ? 0 : k; }
+    // Farben weichen im Browser um 1–2 Stufen ab (Alpha-Vormultiplikation): nächste Palettenfarbe nehmen
+    for (let i = 0; i < n; i++) { const o = i * 4; if (d[o + 3] < 8) { st[i] = -1; continue; } const key = (d[o] << 16) | (d[o + 1] << 8) | d[o + 2];
+      let k = lut.get(key);
+      if (k === undefined) { let bd = 1e9; k = 0; for (const [pk, pv] of GLATT_PAL) { const dd = Math.abs((pk >> 16) - d[o]) + Math.abs(((pk >> 8) & 255) - d[o + 1]) + Math.abs((pk & 255) - d[o + 2]); if (dd < bd) { bd = dd; k = pv; } } lut.set(key, k); }
+      st[i] = k; }
     q.st = st; }
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), im = g.createImageData(W, H), out = im.data;
   // Gauß-gewichtete Abstimmung über 4x4 Nachbarn (sigma 0,65 Quellpixel): Treppen werden zu glatten Linien,
