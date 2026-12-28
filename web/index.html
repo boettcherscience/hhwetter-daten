@@ -1877,7 +1877,7 @@ if (DKG) {
     for (const w of WASSER) { if (w.t == null) continue; const d = 111 * Math.hypot(w.la - lat, (w.lo - lon) * c); if (d < d0) { d0 = d; best = { n: w.n, t: w.t, km: Math.round(d) }; } } return best; };
   window.HHW = { map, wert: kartenWert, ortspunkt, farbe: tfarbe, wasser: wasserNah, stand: () => STAND_TXT, warnZeit: t => { WARN_ZEIT = t; standZeigen(); }, bereit: () => !!(meta && (WX.d2 || WX.eu)),
     zeit: () => idx === 0 || !meta ? null : meta.schritte[idx].zeit, uhr };
-  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=7'; document.body.appendChild(sk);
+  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=8'; document.body.appendChild(sk);
 }
 }
 </script>

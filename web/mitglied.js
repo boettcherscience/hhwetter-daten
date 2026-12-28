@@ -2,7 +2,7 @@
  * Der Startort kommt von der einbettenden Seite (postMessage), sonst wählt das Mitglied ihn selbst.
  * Gespeichert wird im Browser: auf der Clubseite, oder ersatzweise hier. */
 (() => {
-  const { map } = HHW, MAX = 8, ELTERN = ['https://klimaklub.clubdesk.com'];
+  const { map } = HHW, MAX = 8, ELTERN = ['https://klimaklub.clubdesk.com', 'https://dkg.science', 'https://www.dkg.science'];
   const KARTE = { lon0: -23.5, lon1: 45, lat0: 29.5, lat1: 70.5 };        // Gebiet mit Wetterdaten (Europa)
   const el = (tag, attr = {}, ...kinder) => { const e = document.createElement(tag); for (const k in attr) k === 'text' ? e.textContent = attr[k] : k.startsWith('on') ? e[k] = attr[k] : e.setAttribute(k, attr[k]); e.append(...kinder); return e; };
   let heim = null, favs = [], neu = null, eltern = null, pinHeim = null, meldTimer = 0, heimAusDaten = false, zu = innerWidth <= 700;
