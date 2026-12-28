@@ -53,7 +53,7 @@ def theta_e(t850, rh850):
     return ((tc + 273.15 + 2.5e6 * r / 1004.0) * (1000.0 / 850.0) ** 0.2854).astype(np.float32), ok
 
 
-def luftmassen(t850, rh850, glat, glon, valid, schritt=2, alpha=150):
+def luftmassen(t850, rh850, glat, glon, valid, schritt=2, alpha=255):
     """Bild (RGBA, jedes schritt-te Pixel des EU-Gitters) und GeoJSON mit Beschriftungen und ÄPT-Linien."""
     from scipy.ndimage import gaussian_filter, label, distance_transform_edt
     import contourpy
@@ -95,15 +95,15 @@ def luftmassen(t850, rh850, glat, glon, valid, schritt=2, alpha=150):
             else:
                 bereich = f"{g[i - 1]:.0f}–{g[i] - 1:.0f} K"
             feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(float(lo[r, c]), 3), round(float(la[r, c]), 3)]},
-                          "properties": {"art": "name", "k": kurz, "name": name, "b": bereich, "r": round(float(d[r, c] * km_px))}})
-    # ÄPT-Linien alle 4 K (dünn, beschriftet)
+                          "properties": {"art": "name", "k": kurz, "name": name, "t": art, "b": bereich, "r": round(float(d[r, c] * km_px))}})
+    # nur die Grenzen zwischen den Luftmassenklassen (keine Isolinien)
     gen = contourpy.contour_generator(lo, la, np.where(ok, the, np.nan))
-    for wert in range(260, 340, 4):
+    for wert in [float(x) for x in g]:
         for seg in gen.lines(wert):
             if len(seg) < 12:
                 continue
             seg = seg[::2]
             feats.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[round(float(x), 2), round(float(y), 2)] for x, y in seg]},
-                          "properties": {"art": "linie", "v": wert}})
+                          "properties": {"art": "grenze", "v": wert}})
     return rgba, {"type": "FeatureCollection", "features": feats, "winteranteil": round(float(w), 2),
                   "grenzen": [round(float(x), 1) for x in g]}

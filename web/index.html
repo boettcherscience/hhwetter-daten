@@ -46,8 +46,17 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #zeit button{font:inherit;border:0;background:#1d3f73;color:#fff;border-radius:4px;min-width:36px;height:32px;cursor:pointer}
 #zeit input{accent-color:#1d3f73}
 #zeit output{min-width:132px;font-weight:600;text-align:right}
-#legende.zu .inhalt{display:none}
-#legende h4{margin:0;font-size:12px;cursor:pointer}
+#leg-kopf{margin:0;font:inherit;font-size:12px;font-weight:700;cursor:pointer;background:#eef2f6;border:1px solid #c9d1d8;border-radius:4px;padding:2px 8px;width:100%;text-align:left}
+#leg-kopf[aria-expanded="true"]{background:#1d3f73;color:#fff;border-color:#1d3f73}
+#legtafel{top:var(--oben);font-size:12px;max-height:calc(100% - var(--oben) - 34px);overflow:auto;z-index:3}
+#legtafel .z{display:flex;align-items:flex-end;gap:3px;margin:1px 0;white-space:nowrap}
+#legtafel .n{width:88px;padding-bottom:1px}
+#legtafel .sk{position:relative;display:inline-block;padding-top:11px}
+#legtafel .sk i{display:inline-block;width:20px;height:13px;margin-right:2px;vertical-align:bottom;font-style:normal;font-size:8.5px;line-height:13px;text-align:center;color:#1b2630;font-weight:600}
+#legtafel .sk b{position:absolute;top:0;font-size:8.5px;font-weight:400;color:#4b5a66;transform:translateX(-50%);line-height:10px}
+#legtafel .sk.ohne{padding-top:0}
+#legtafel .kopf{font-weight:700;margin:6px 0 1px}
+#legtafel .sub{font-size:10px;color:#4b5a66;font-weight:400}
 .vh{border-collapse:collapse;font-size:12px}.vh td{padding:1px 5px;white-space:nowrap}.vh td.t{font-weight:700;text-align:right;text-shadow:0 0 2px #000,0 0 2px #000}.vh caption{font-weight:700;text-align:left;padding-bottom:3px}
 @media(max-width:600px){#zeit output{min-width:96px;font-size:12px}}
 #ebenen .wstr{padding-left:22px;font-size:11.5px}#ebenen .wstr select{font-size:11.5px;padding:0 2px}
@@ -88,16 +97,17 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-schnee" checked> Schneedecke</label>
   <label><input type="checkbox" id="e-schneegitter"> Schneehöhe Modellgitter</label>
   <label><input type="checkbox" id="e-iso" checked> Luftdruck/Fronten</label>
-  <label><input type="checkbox" id="e-aept"> Luftmassen (ÄPT)</label>
+  <label><input type="checkbox" id="e-aept"> Luftmassen</label>
   <label><input type="checkbox" id="e-orte" checked> Orte</label>
   <label><input type="checkbox" id="e-temp" checked> Temperatur</label>
   <label><input type="checkbox" id="e-wetter" checked> Wetter</label>
   <label><input type="checkbox" id="e-himmel" checked> Sonne/Mond</label>
 </div>
-<h4 id="leg-kopf">Legende ▾</h4><div class="inhalt"></div>
+<button id="leg-kopf" type="button" aria-expanded="false" aria-controls="legtafel">Legende ◂</button>
 <div id="stand">Wetterkarte wird geladen …<small></small></div>
 <div id="quellen"></div>
 </div>
+<div id="legtafel" class="box" hidden><div class="inhalt"></div></div>
 <div id="zeit" class="box">
   <div id="kopf"><div id="jetzt"><span>Jetzt</span><b>--:--</b></div><button id="home" aria-label="Zurück zu jetzt und Hamburg" title="Jetzt · Hamburg · Startansicht">⌂</button></div>
   <div id="zoom"><div class="k"><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div><form id="suche" role="search" autocomplete="off"><input id="suchfeld" type="search" placeholder="Ort suchen …" aria-label="Ort suchen"><small id="suchinfo"></small></form></div>
@@ -189,28 +199,46 @@ let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null, windStart =
 const EBENEN = ['clouds', 'fog', 'precip'];
 let SAT = null, SATD2 = null, KACH = null;                 // Satellitenwolken (sat/meta.json): Bild jetzt + mit der Zugbahn weitergeschoben
 
+// Farbskala: Kästen, darüber an den Grenzen die Werte in kleiner Schrift (werte[k] = Untergrenze von Kasten k,
+// erster Wert am linken Rand; null = kein Wert); kurz = Text im Kasten
+function skala(farben, werte, kurz, titel) {
+  const W = 22;
+  let h = '<span class="sk' + (werte ? '' : ' ohne') + '">';
+  farben.forEach((f, k) => {
+    const st = typeof f === 'string' ? 'background:' + f : 'background:' + f[0] + ';opacity:' + f[1] + ';outline:1px solid #ccc';
+    h += '<i style="' + st + '"' + (titel && titel[k] ? ' title="' + titel[k] + '"' : '') + '>' + (kurz ? kurz[k] : '') + '</i>';
+  });
+  if (werte) werte.forEach((v, k) => { if (v !== null && v !== undefined) h += '<b style="left:' + (k * W) + 'px">' + v + '</b>'; });
+  return h + '</span>';
+}
+const zahl = v => String(v).replace('.', ',');
 function legende(m) {
   const typen = ['rain', 'sleet', 'snow', 'freezing', 'hail'];
-  document.querySelector('#legende .inhalt').innerHTML =
-    typen.map(t => '<div class="z"><span class="n">' + NAMEN[t] + '</span>' +
-      m.palette[t].map(c => '<i style="background:' + c + '"></i>').join('') + '</div>').join('') +
-    '<div class="s">gering … sintflutartig (' + m.stufen_mm_h[0] + ' bis über ' + m.stufen_mm_h[m.stufen_mm_h.length - 1] + ' mm/h)</div>' +
-    '<div class="z" style="margin-top:4px"><span class="n">Nebel</span><i style="background:#ffd60a"></i></div>' +
-    '<div class="z"><span class="n">Böen km/h</span>' + [['#f6e05e', '50'], ['#f2a33a', '65'], ['#ea6a2b', '75'], ['#d62828', '90'], ['#9d0b3a', '105'], ['#7b2cbf', '120']]
-      .map(([f, t]) => '<i style="background:' + f + ';opacity:.75" title="ab ' + t + ' km/h"></i>').join('') + '</div><div class="sub">ab 50 · 65 · 75 · 90 · 105 · 120</div>' +
-    '<div class="z"><span class="n">Schnee cm</span>' + [1, 3, 10, 30].map(g => '<i style="background:#fff;opacity:' + (g >= 30 ? 1 : (0.12 + 0.88 * Math.log(1 + g) / Math.log(31))).toFixed(2) + ';outline:1px solid #ccc" title="ab ' + g + ' cm"></i>').join('') + '</div><div class="sub">ab 1 · 3 · 10 · ab 30 voll weiß</div>' +
-    '<div class="z"><span class="n">Wolken</span><i style="background:#c8c8cc;opacity:.5"></i><i style="background:#e2e2e6;opacity:.85"></i><i style="background:#f8f8fc"></i></div>' +
-    (document.getElementById('e-aept') && document.getElementById('e-aept').checked ? luftmassenLegende() : '');
+  const st = m.stufen_mm_h.map(v => zahl(v >= 10 ? Math.round(v) : v));
+  let h = '<div class="kopf" style="margin-top:0">Niederschlag <span class="sub">(mm/h)</span></div>' +
+    typen.map((t, j) => '<div class="z"><span class="n">' + NAMEN[t] + '</span>' + skala(m.palette[t], j === 0 ? st : null) + '</div>').join('') +
+    '<div class="z" style="margin-top:4px"><span class="n">Nebel</span>' + skala(['#ffd60a'], null) + '</div>' +
+    '<div class="kopf">Böen <span class="sub">(km/h)</span></div><div class="z"><span class="n"></span>' +
+      skala(['#f6e05e', '#f2a33a', '#ea6a2b', '#d62828', '#9d0b3a', '#7b2cbf'].map(f => [f, .75]), [50, 65, 75, 90, 105, 120]) + '</div>' +
+    '<div class="kopf">Schneedecke <span class="sub">(cm)</span></div><div class="z"><span class="n"></span>' +
+      skala([1, 3, 10, 30].map(g => ['#fff', (g >= 30 ? 1 : (0.12 + 0.88 * Math.log(1 + g) / Math.log(31))).toFixed(2)]), [1, 3, 10, 30]) + '</div>' +
+    '<div class="z" style="margin-top:4px"><span class="n">Wolken</span>' + skala([['#c8c8cc', .5], ['#e2e2e6', .85], '#f8f8fc'], null) + '</div>';
+  h += luftmassenLegende();
+  document.querySelector('#legtafel .inhalt').innerHTML = h;
 }
-// Luftmassen nach ÄPT (850 hPa); Winterwerte Nov.–März, Sommerwerte Mai–Sept., April/Oktober gleitend
-const LM_KL = [['Kontinentale Arktikluft', '#5f7dcd', '< 273', 'kaum'], ['Maritime Arktikluft', '#87aae1', '273–277', '< 295'],
-  ['Kontinentale Subpolarluft', '#b4d2eb', '278–282', '295–299'], ['Maritime Subpolarluft', '#c8e6d7', '283–288', '300–304'],
-  ['Luft der mittleren Breiten', '#f5ebbe', '289–294', '305–314'], ['Kontinentale (Sub-)Tropikluft', '#f5c88c', '295–299', '315–323'],
-  ['Maritime (Sub-)Tropikluft', '#eb966e', '≥ 300', '≥ 324']];
+// Luftmassen nach ÄPT (850 hPa); Winterwerte Nov.–März, Sommerwerte Mai–Sept. (April/Oktober gleitend)
+const LM_KL = [['cA', 'Kontinentale Arktikluft', '#5f7dcd'], ['mA', 'Maritime Arktikluft', '#87aae1'], ['cP', 'Kontinentale Subpolarluft', '#b4d2eb'],
+  ['mP', 'Maritime Subpolarluft', '#c8e6d7'], ['mL', 'Luft der mittleren Breiten', '#f5ebbe'], ['cT', 'Kontinentale (Sub-)Tropikluft', '#f5c88c'],
+  ['mT', 'Maritime (Sub-)Tropikluft', '#eb966e']];
+const LM_WINTER = [273, 278, 283, 289, 295, 300], LM_SOMMER = [280, 295, 300, 305, 315, 324];
 function luftmassenLegende() {
-  const m = new Date().getUTCMonth() + 1, sommer = m >= 5 && m <= 9;
-  return '<div class="z" style="margin-top:4px"><span class="n">Luftmassen (ÄPT 850 hPa, ' + (sommer ? 'Sommer' : 'Winter') + ')</span></div>' +
-    LM_KL.map(k => '<div class="z"><i style="background:' + k[1] + '"></i><span class="sub" style="margin-left:4px">' + k[0] + ' · ' + (sommer ? k[3] : k[2]) + ' K</span></div>').join('');
+  const d = meta && meta.schritte && meta.schritte[idx] ? new Date(meta.schritte[idx].zeit) : new Date();
+  const mo = d.getUTCMonth() + 1, tg = d.getUTCDate();
+  const w = [11, 12, 1, 2, 3].includes(mo) ? 1 : [5, 6, 7, 8, 9].includes(mo) ? 0 : mo === 4 ? 1 - (tg - 1) / 30 : (tg - 1) / 31;
+  const g = LM_WINTER.map((x, i) => Math.round(w * x + (1 - w) * LM_SOMMER[i]));
+  return '<div class="kopf">Luftmassen <span class="sub">(ÄPT 850 hPa, K)</span></div><div class="z"><span class="n"></span>' +
+    skala(LM_KL.map(k => k[2]), [null, ...g], LM_KL.map(k => k[0]), LM_KL.map(k => k[1])) + '</div>' +
+    '<div class="sub" style="white-space:normal;max-width:250px;margin-top:2px">' + LM_KL.map(k => k[0] + ' ' + k[1]).join(' · ') + '</div>';
 }
 
 // mindestens 10 Orte im Ausschnitt: fehlende auf niedrigen Zoomstufen ergänzen
@@ -1070,7 +1098,7 @@ async function punkteLaden(s) {
 async function aeptLaden(s) {
   const an = document.getElementById('e-aept').checked;
   const ok = an && s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu) && meta.eu.bounds;
-  const ids = ['eu-aept', 'aept-linie', 'aept-wert', 'aept-name'];
+  const ids = ['eu-aept', 'aept-linie', 'aept-name'];
   if (!ok) { for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); return; }
   const url = 'eu/' + s.eu + '_aept.webp?v=' + ver;
   // über den Wolken, unter Nebel und Niederschlag (wie in W9.4)
@@ -1078,7 +1106,7 @@ async function aeptLaden(s) {
   if (map.getSource('eu-aept')) map.getSource('eu-aept').updateImage({ url, coordinates: meta.eu.bounds });
   else {
     map.addSource('eu-aept', { type: 'image', url, coordinates: meta.eu.bounds });
-    map.addLayer({ id: 'eu-aept', type: 'raster', source: 'eu-aept', paint: { 'raster-opacity': 0.62, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, unter);
+    map.addLayer({ id: 'eu-aept', type: 'raster', source: 'eu-aept', paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, unter);
   }
   let fc = { type: 'FeatureCollection', features: [] };
   try { const r = await fetch('eu/' + s.eu + '_aept.json?v=' + ver); if (r.ok) fc = await r.json(); } catch (e) { /* keine Daten */ }
@@ -1086,13 +1114,11 @@ async function aeptLaden(s) {
   else {
     map.addSource('aept', { type: 'geojson', data: fc });
     const vor = map.getLayer('front-linie') ? 'front-linie' : undefined;
-    map.addLayer({ id: 'aept-linie', type: 'line', source: 'aept', filter: ['==', ['get', 'art'], 'linie'],
-      paint: { 'line-color': 'rgba(150,95,40,.55)', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.6, 7, 1.1] } }, vor);
-    map.addLayer({ id: 'aept-wert', type: 'symbol', source: 'aept', filter: ['==', ['get', 'art'], 'linie'],
-      layout: { 'symbol-placement': 'line', 'symbol-spacing': 420, 'text-field': ['to-string', ['get', 'v']], 'text-font': ['Noto Sans Regular'], 'text-size': 10 },
-      paint: { 'text-color': 'rgba(120,70,25,.9)', 'text-halo-color': 'rgba(255,255,255,.8)', 'text-halo-width': 1 } }, vor);
+    map.addLayer({ id: 'aept-linie', type: 'line', source: 'aept', filter: ['==', ['get', 'art'], 'grenze'],
+      paint: { 'line-color': 'rgba(70,60,55,.7)', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.8, 7, 1.4] } }, vor);
     map.addLayer({ id: 'aept-name', type: 'symbol', source: 'aept', filter: ['==', ['get', 'art'], 'name'],
-      layout: { 'text-field': ['format', ['get', 'name'], { 'font-scale': 1 }, '\n', {}, ['concat', 'ÄPT ', ['get', 'b']], { 'font-scale': 0.82 }],
+      layout: { 'text-field': ['format', ['get', 'name'], { 'font-scale': 1, 'text-font': ['literal', ['Noto Sans Bold']] }, '\n', {},
+          ['coalesce', ['get', 't'], ''], { 'font-scale': 0.8, 'text-font': ['literal', ['Noto Sans Regular']] }],
         'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 7, 14], 'text-max-width': 9,
         'symbol-sort-key': ['-', 0, ['get', 'r']], 'text-padding': 30 },
       paint: { 'text-color': 'rgba(60,45,35,.85)', 'text-halo-color': 'rgba(255,255,255,.7)', 'text-halo-width': 1.2 } });
@@ -1827,8 +1853,20 @@ function quellen() {
   } catch (e) { /* noch keine Karte */ }
 }
 map.on('sourcedata', () => { clearTimeout(quellen.t); quellen.t = setTimeout(quellen, 300); });
-document.getElementById('leg-kopf').onclick = () => document.getElementById('legende').classList.toggle('zu');
-if (window.innerWidth < 600) document.getElementById('legende').classList.add('zu');
+// Legende als eigener Kasten links neben der Ebenenauswahl, über den Knopf im Ebenenkasten aufklappbar (anfangs zu)
+function legLage() {
+  const e = document.getElementById('legende'), t = document.getElementById('legtafel');
+  const r = e.getBoundingClientRect();
+  t.style.right = (window.innerWidth - r.left + 6) + 'px';
+  t.style.top = r.top + 'px';
+  if (e.classList.contains('mzu')) { t.hidden = true; document.getElementById('leg-kopf').setAttribute('aria-expanded', 'false'); }
+}
+document.getElementById('leg-kopf').onclick = () => {
+  const t = document.getElementById('legtafel'), k = document.getElementById('leg-kopf');
+  t.hidden = !t.hidden; k.setAttribute('aria-expanded', String(!t.hidden)); k.textContent = t.hidden ? 'Legende ◂' : 'Legende ▸';
+  legLage();
+};
+window.addEventListener('resize', legLage);
 // Orte: Name, Temperatur (Kreis) und Wetter getrennt schaltbar
 const ORTE_EBENEN = ['orte-1', 'orte-2', 'orte-3', 'orte-hh', 'orte-x'];
 function orteStil() {
