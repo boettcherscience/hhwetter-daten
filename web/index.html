@@ -785,28 +785,52 @@ function schneeEbene() {
 async function schneeRechnen() {
   if (!KARTE_BEREIT) return;
   const lauf = ++schneeLaufN;
-  const cv = map.getCanvas(), W = Math.min(1600, Math.round(cv.clientWidth)), H = Math.min(1300, Math.round(cv.clientHeight));
+  // gestochen scharf: in Geräteauflösung rechnen (Retina 2x), Gelände und Modell bilinear abtasten
+  const cv = map.getCanvas(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.min(2600, Math.round(cv.clientWidth * dpr)), H = Math.min(2200, Math.round(cv.clientHeight * dpr));
   const b = map.getBounds(), LO0 = b.getWest(), LO1 = b.getEast(), LA0 = Math.max(-84, b.getSouth()), LA1 = Math.min(84, b.getNorth());
-  const zt = Math.max(2, Math.min(12, Math.round(Math.log2(W / (LO1 - LO0) * 360 / 256))));
+  let zt = Math.max(2, Math.min(12, Math.ceil(Math.log2(W / (LO1 - LO0) * 360 / 256))));
+  const kach = z_ => { const n = 2 ** z_, t = lo => (lo + 180) / 360 * n, u = la => (1 - merc(la) / Math.PI) / 2 * n;
+    return (Math.floor(t(LO1)) - Math.floor(t(LO0)) + 1) * (Math.floor(u(LA0)) - Math.floor(u(LA1)) + 1); };
+  while (zt > 2 && kach(zt) > 160) zt--;
   const N = 2 ** zt, tx = lo => (lo + 180) / 360 * N * 256, ty = la => (1 - merc(la) / Math.PI) / 2 * N * 256;
   const x0 = Math.floor(tx(LO0) / 256), x1 = Math.floor(tx(LO1) / 256), y0 = Math.floor(ty(LA1) / 256), y1 = Math.floor(ty(LA0) / 256);
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 120) return;
   const tiles = {}; const jobs = [];
   for (let x = x0; x <= x1; x++) for (let y = Math.max(0, y0); y <= Math.min(N - 1, y1); y++) jobs.push(demKachel(zt, ((x % N) + N) % N, y).then(h => { tiles[x + '_' + y] = h; }));
   await Promise.all(jobs); if (lauf !== schneeLaufN) return;
+  const hoeheBi = (px, py) => {     // bilinear über Kachelgrenzen
+    const fx = px - 0.5, fy = py - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), ax = fx - ix, ay = fy - iy;
+    let s = 0, g = 0;
+    for (const [dx, dy, w] of [[0, 0, (1 - ax) * (1 - ay)], [1, 0, ax * (1 - ay)], [0, 1, (1 - ax) * ay], [1, 1, ax * ay]]) {
+      const X = ix + dx, Y = iy + dy, tX = Math.floor(X / 256), tY = Math.floor(Y / 256), h = tiles[tX + '_' + tY];
+      if (!h) continue; s += w * Math.max(0, h[(Y - tY * 256) * 256 + (X - tX * 256)]); g += w;
+    }
+    return g > 0 ? s / g : 0;
+  };
   const z = new Float32Array(W * H), SD = new Float32Array(W * H), T = new Float32Array(W * H);
   const lonX = new Float64Array(W), pxX = new Float64Array(W);
   for (let x = 0; x < W; x++) { lonX[x] = LO0 + (x + 0.5) / W * (LO1 - LO0); pxX[x] = tx(lonX[x]); }
   const m1 = merc(LA1), m0 = merc(LA0);
+  // Modell auf grobem Gitter (alle 3 Bildpunkte) abtasten, dann bilinear auf jeden Bildpunkt
+  const S = 3, Wg = Math.ceil(W / S) + 1, Hg = Math.ceil(H / S) + 1, gs = new Float32Array(Wg * Hg), gt = new Float32Array(Wg * Hg);
   let roh = 0;
+  for (let j = 0; j < Hg; j++) {
+    const yy = Math.min(H - 0.5, j * S + 0.5), la = (2 * Math.atan(Math.exp(m1 - yy / H * (m1 - m0))) - Math.PI / 2) * 180 / Math.PI;
+    for (let i = 0; i < Wg; i++) {
+      const xx = Math.min(W - 0.5, i * S + 0.5), q = wxSchnee(LO0 + xx / W * (LO1 - LO0), la);
+      if (q) { gs[j * Wg + i] = q[0]; gt[j * Wg + i] = q[1]; if (q[0] >= 1) roh++; }
+    }
+  }
   for (let y = 0; y < H; y++) {
-    const la = (2 * Math.atan(Math.exp(m1 - (y + 0.5) / H * (m1 - m0))) - Math.PI / 2) * 180 / Math.PI, py = ty(la), tyi = Math.floor(py / 256), oy = Math.min(255, Math.floor(py - tyi * 256));
-    let lastQ = -1, q = null;
+    const la = (2 * Math.atan(Math.exp(m1 - (y + 0.5) / H * (m1 - m0))) - Math.PI / 2) * 180 / Math.PI, py = ty(la);
+    const fj = y / S, j0 = Math.min(Hg - 2, Math.floor(fj)), ay = fj - j0;
     for (let x = 0; x < W; x++) {
-      const i = y * W + x, txi = Math.floor(pxX[x] / 256);
-      const h = tiles[txi + '_' + tyi]; z[i] = h ? Math.max(0, h[oy * 256 + Math.min(255, Math.floor(pxX[x] - txi * 256))]) : 0;
-      const qq = (x >> 2); if (qq !== lastQ || (y & 3) === 0 && x % 4 === 0) { q = wxSchnee(lonX[x], la); lastQ = qq; }
-      if (q) { SD[i] = q[0]; T[i] = q[1]; if (q[0] >= 1) roh++; } else { SD[i] = 0; T[i] = 0; }
+      const i = y * W + x;
+      z[i] = hoeheBi(pxX[x], py);
+      const fi = x / S, i0 = Math.min(Wg - 2, Math.floor(fi)), ax = fi - i0, a00 = j0 * Wg + i0;
+      const w00 = (1 - ax) * (1 - ay), w10 = ax * (1 - ay), w01 = (1 - ax) * ay, w11 = ax * ay;
+      SD[i] = gs[a00] * w00 + gs[a00 + 1] * w10 + gs[a00 + Wg] * w01 + gs[a00 + Wg + 1] * w11;
+      T[i] = gt[a00] * w00 + gt[a00 + 1] * w10 + gt[a00 + Wg] * w01 + gt[a00 + Wg + 1] * w11;
     }
   }
   if (!roh) { if (map.getLayer('schnee')) map.setLayoutProperty('schnee', 'visibility', 'none'); return; }
@@ -819,10 +843,11 @@ async function schneeRechnen() {
     const i = y * W + x, sd0 = SDs[i]; if (sd0 < 0.5) continue;
     const dz = z[i] - zm[i]; let f = Math.min(2.5, Math.max(0.3, 1 + dz / 800));
     const tf = Ts[i] - 0.0065 * dz; if (tf > 1.5) f *= Math.max(0, 1 - (tf - 1.5) / 2.5);
-    const sd = sd0 * f; if (sd < 1) continue;
+    const sd = sd0 * f; if (sd < 0.5) continue;
+    const rnd = Math.min(1, (sd - 0.5) / 1.0);                  // Rand weich (keine Treppen)
     const gx = (z[i + 1] - z[i - 1]) / (2 * pxm), gy = (z[i + W] - z[i - W]) / (2 * pxm), L = Math.hypot(gx, gy, 1);
     const sh = Math.max(0, (-gx * lx + gy * ly + lz) / L / ll), s = 0.55 + 0.6 * sh;
-    const a = sd >= SCHNEE_VOLL ? 1 : 0.12 + 0.88 * Math.log(1 + sd) / lf, o = i * 4;
+    const a = (sd >= SCHNEE_VOLL ? 1 : 0.12 + 0.88 * Math.log(1 + Math.max(sd, 1)) / lf) * rnd, o = i * 4;
     d[o] = Math.min(255, 255 * s); d[o + 1] = Math.min(255, 255 * s); d[o + 2] = Math.min(255, 262 * s); d[o + 3] = Math.round(255 * a);
   }
   g.putImageData(im, 0, 0); if (lauf !== schneeLaufN) return;
