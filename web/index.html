@@ -1215,7 +1215,8 @@ function echoZeigen(i) {
 function flockeWeiss() {
   const n = 24, c = document.createElement('canvas'); c.width = c.height = n;
   const x = c.getContext('2d'); x.lineCap = 'round'; x.translate(n / 2, n / 2);
-  for (const [farbe, br] of [['rgba(60,20,70,0.55)', 3.6], ['#ffffff', 1.8]]) {
+  // kräftiger: weiße Striche 2,8 px mit dunklem Rand, damit die Flocke auf jeder Fläche klar zu sehen ist
+  for (const [farbe, br] of [['rgba(25,20,60,0.85)', 5.4], ['#ffffff', 2.8]]) {
     x.strokeStyle = farbe; x.lineWidth = br;
     for (let k = 0; k < 6; k++) {
       x.beginPath(); x.moveTo(0, 0); x.lineTo(0, -9.5);
@@ -1236,7 +1237,7 @@ function schneeregenBild() {
   const fl = flockeWeiss(), n = 24, c = document.createElement('canvas'); c.width = 40; c.height = n;
   const x = c.getContext('2d'); const t = document.createElement('canvas'); t.width = t.height = n; t.getContext('2d').putImageData(fl, 0, 0);
   x.drawImage(t, 0, 0);
-  tropfenZeichnen(x, 31, 14, 4.2); x.fillStyle = '#ffffff'; x.strokeStyle = 'rgba(60,20,70,0.55)'; x.lineWidth = 1.6; x.fill(); x.stroke();
+  tropfenZeichnen(x, 31, 14, 4.2); x.fillStyle = '#1e6fd9'; x.strokeStyle = 'rgba(25,20,60,0.85)'; x.lineWidth = 1.8; x.fill(); x.stroke();
   return x.getImageData(0, 0, 40, n);
 }
 function kugelnBild() {
