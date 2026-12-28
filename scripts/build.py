@@ -477,6 +477,40 @@ def boeen_punkte(lat, lon, gust_kmh, u, v, abstand, behalten=None):
 
 
 # --------------------------------------------------------------------------- Ausgabe
+_ZUG = None
+
+
+def zugbahn_grad():
+    """Zugbahn aus dem Satelliten (satfluss.npz bzw. sat_roh/satfluss.npz) als Verschiebung in Grad je 30 min
+    auf dem D2-Gitter (dlon, dlat); ohne Daten 0."""
+    global _ZUG
+    if _ZUG is not None:
+        return _ZUG
+    _ZUG = (np.zeros(GLAT.shape, np.float32), np.zeros(GLAT.shape, np.float32))
+    try:
+        import cv2
+        for f in (os.path.join(HERE, "..", "sat_roh", "satfluss.npz"), os.path.join(HERE, "..", "satfluss.npz")):
+            if os.path.exists(f):
+                Z = np.load(f)
+                break
+        else:
+            return _ZUG
+        flr, (EL0, EL1, EB0, EB1), (ew, eh) = Z["fl"], Z["box"], Z["wh"]
+        fh, fw = flr.shape[:2]
+        mer = lambda la: np.log(np.tan(np.pi / 4 + np.radians(la) / 2))  # noqa: E731
+        ex = ((GLON - EL0) / (EL1 - EL0) * fw).astype(np.float32)
+        ey = ((mer(EB1) - mer(GLAT)) / (mer(EB1) - mer(EB0)) * fh).astype(np.float32)
+        fx = cv2.remap(np.ascontiguousarray(flr[..., 0]), ex, ey, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        fy = cv2.remap(np.ascontiguousarray(flr[..., 1]), ex, ey, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        dlo = fx * (EL1 - EL0) / ew
+        dla = -np.degrees(fy * (mer(EB1) - mer(EB0)) / eh) * np.cos(np.radians(GLAT))
+        _ZUG = (dlo.astype(np.float32), dla.astype(np.float32))
+        log("Zugbahn für das Prognosemuster:", f"{float(np.hypot(dlo, dla).mean()) * 111 * 2:.0f} km/h im Mittel")
+    except Exception as e:  # noqa: BLE001
+        log("Zugbahn nicht verfügbar:", repr(e))
+    return _ZUG
+
+
 def hh_niederschlag(rate_roh, anteil, fein_rate=None, w_radar=None):
     """Feiner Niederschlag im Hamburg-Ausschnitt: Rate im Log-Raum leicht geglättet,
     kubisch auf 6-fache Auflösung interpoliert, dann scharf in die Farbstufen geschnitten.
@@ -1097,6 +1131,24 @@ def main():
                     log("Nachbearbeitung V28 fehlgeschlagen:", repr(e))
             except Exception as e:  # noqa: BLE001
                 log("Radartextur S1 fehlgeschlagen:", repr(e))
+        elif off > 0:
+            # Prognose: gleiches Verfahren (S1 + V28 ohne Satellitenfilter)
+            try:
+                import radar_textur as RT
+                import niederschlag_nach as NN
+                if R is not None:
+                    w80 = 1.0 - sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 80.0, 0, 1), 4), 0, 1))
+                else:
+                    w80 = np.ones(GLAT.shape, np.float32)
+                # Muster je gültiger Stunde (gleich wie im ICON-EU-Bild derselben Stunde → keine Kante am D2-Rand)
+                seed = int(valid.timestamp() // 3600) % 100000
+                la_s, lo_s = GLAT, GLON
+                rate = RT.textur(rate, R, w80, px_km, seed, lat=la_s, lon=lo_s)
+                rate = NN.nachbearbeiten(rate, px_km, w80, None, seed=seed)
+                rate_roh = rate
+                jetzt_formtreu = True
+            except Exception as e:  # noqa: BLE001
+                log(f"Prognose +{off} min: Radartextur/V28 fehlgeschlagen:", repr(e))
 
         # Art: Modell-WW und Ratenanteile, sonst Temperatur
         w = np.nan_to_num(WW, nan=-1).astype(int)

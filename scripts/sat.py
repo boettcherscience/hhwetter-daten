@@ -751,9 +751,10 @@ def bereich(zeit, box, breite, vor, name, loch=False):
         global _EU_FLUSS
         _EU_FLUSS = (fluss.astype(np.float32), (LON0, LON1, LAT0, LAT1), w, h)
         try:   # Zugbahn (Pixel je 30 min) für die Stationsechos (stationen.py), auf 1/4 verkleinert
-            np.savez_compressed(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "satfluss.npz"),
-                                fl=fluss[::4, ::4].astype(np.float32), box=np.array([LON0, LON1, LAT0, LAT1]), wh=np.array([w, h]),
-                                zeit=np.array(zeit.timestamp()))
+            for _ziel in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "satfluss.npz"), os.path.join(ROH, "satfluss.npz")):
+                os.makedirs(os.path.dirname(_ziel), exist_ok=True)
+                np.savez_compressed(_ziel, fl=fluss[::4, ::4].astype(np.float32), box=np.array([LON0, LON1, LAT0, LAT1]),
+                                    wh=np.array([w, h]), zeit=np.array(zeit.timestamp()))
         except Exception as e:  # noqa: BLE001
             print("sat: Zugbahn nicht gespeichert:", repr(e))
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))

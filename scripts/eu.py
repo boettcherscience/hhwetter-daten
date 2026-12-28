@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 49 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 50 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -571,7 +571,18 @@ def main():
             _s1_h2, _s1_w2 = _s1_bild.shape[0] // 2, _s1_bild.shape[1] // 2
             B.save_png_pal(cv2.resize(_s1_bild, (_s1_w2, _s1_h2), interpolation=cv2.INTER_NEAREST), f"eu/{key}_precip.png")
         else:
-            B.save_png_pal(B.niederschlag_rgba(rate, typ, w_eu.astype("float32"), up=1.5), f"eu/{key}_precip.png")
+            # spätere Stunden: gleiches Verfahren (S1 + V28 ohne Satellitenfilter) in Modellauflösung
+            _pg, _pf = rate, False
+            try:
+                import radar_textur as RT
+                import niederschlag_nach as NN
+                _sd = int(valid.timestamp() // 3600) % 100000
+                _pg = RT.textur(np.clip(np.nan_to_num(np.asarray(rate, np.float32)), 0, None), None, np.ones(rate.shape, np.float32), px_km, _sd, lat=GLAT, lon=GLON)
+                _pg = NN.nachbearbeiten(_pg, px_km, np.ones(rate.shape, np.float32), None, seed=_sd)
+                _pf = True
+            except Exception as e:
+                B.log("EU Prognose", key, "Radartextur/V28 fehlgeschlagen:", repr(e))
+            B.save_png_pal(B.niederschlag_rgba(_pg, typ, w_eu.astype("float32"), up=1.5, formtreu=_pf), f"eu/{key}_precip.png")
         fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)   # wie die Nebelebene der Karte
 
         c = np.clip(gaussian_filter(np.nan_to_num(G(cl), nan=0.0), 0.8) / 100.0, 0, 1)
@@ -744,7 +755,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 49, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 50, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

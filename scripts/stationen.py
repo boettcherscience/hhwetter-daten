@@ -455,6 +455,8 @@ def echos(st, akt):
     aus["vec"] = True
     # Folgeschritte: mit der Zugbahn (Satellit, Europa) verschieben und bis +2 h ins Modell ausblenden
     fl = os.path.join(HERE, "..", "satfluss.npz")
+    if not os.path.exists(fl):
+        fl = os.path.join(HERE, "..", "sat_roh", "satfluss.npz")
     if n_echo and os.path.exists(fl):
         try:
             import cv2
