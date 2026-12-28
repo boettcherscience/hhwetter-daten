@@ -53,13 +53,14 @@ def muster(shape, km_px, seed):
 # und ICON-EU-Bild an ihren Rändern dieselbe Struktur haben (keine Kachelkanten)
 GEO_LON0, GEO_LON1, GEO_LAT0, GEO_LAT1, GEO_DLON = -25.0, 46.0, 28.0, 72.0, 0.012
 _GEO = {}
+_GEO_TP = {}
 
 
 def _merc(la):
     return np.degrees(np.log(np.tan(np.pi / 4 + np.radians(la) / 2)))
 
 
-def muster_geo(lat, lon, seed):
+def muster_geo(lat, lon, seed, km_px=None):
     if seed not in _GEO:
         w = int(round((GEO_LON1 - GEO_LON0) / GEO_DLON))
         h = int(round((_merc(GEO_LAT1) - _merc(GEO_LAT0)) / GEO_DLON))
@@ -69,6 +70,16 @@ def muster_geo(lat, lon, seed):
         _CACHE.clear()
     from scipy.ndimage import map_coordinates
     g = _GEO[seed]
+    if km_px is not None:
+        # grobes Zielgitter (z. B. ICON-EU 2,9 km): Muster vorher tiefpassfiltern, sonst Pixelrauschen (Aliasing)
+        sig = 0.45 * km_px / (GEO_DLON * 111.2 * math.cos(math.radians(52)))
+        if sig > 0.6:
+            key = (seed, round(sig, 1))
+            if key not in _GEO_TP:
+                _GEO_TP.clear()
+                gt = gaussian_filter(g, sig)
+                _GEO_TP[key] = (gt - gt.mean()) / (gt.std() + 1e-9)
+            g = _GEO_TP[key]
     x = (np.asarray(lon, np.float64) - GEO_LON0) / GEO_DLON
     y = (_merc(GEO_LAT1) - _merc(np.asarray(lat, np.float64))) / GEO_DLON
     return map_coordinates(g, [y, x], order=1, mode="nearest").astype(np.float32)
@@ -83,13 +94,17 @@ def _konstanten(anteil):
     return gq, float(np.sum(f * dichte) * (g[1] - g[0]))
 
 
-def textur(P, R, w, km_px, seed, anteil=0.60, menge=0.8, lat=None, lon=None):
+def textur(P, R, w, km_px, seed, anteil=0.60, menge=0.8, lat=None, lon=None, konv=None, bias=None):
     """P: Modellrate (mm/h), R: Radarrate (mm/h, NaN = keine Abdeckung) oder None,
     w: Anteil Muster 0..1 (0 = reines Radar, 1 = reines Muster), km_px: Gitterweite, seed: je Stunde.
     Gibt die gemischte Rate zurück."""
     P = np.nan_to_num(np.asarray(P, np.float32), nan=0.0)
     w = np.clip(np.asarray(w, np.float32), 0.0, 1.0)
-    G = muster_geo(lat, lon, seed) if lat is not None else muster(P.shape, km_px, seed)
+    G = muster_geo(lat, lon, seed, km_px) if lat is not None else muster(P.shape, km_px, seed)
+    if bias is not None:
+        # konvektive Zellen dorthin legen, wo das Satbild Schauerwolken zeigt
+        b = np.nan_to_num(np.asarray(bias, np.float32))
+        G = (G + b) / np.sqrt(1.0 + float(np.mean(b * b)))
     hat_radar = R is not None and np.isfinite(R).any()
     if hat_radar:
         Rr = np.where(np.isfinite(R), np.nan_to_num(R, nan=0.0), 0.0).astype(np.float32)
@@ -103,12 +118,26 @@ def textur(P, R, w, km_px, seed, anteil=0.60, menge=0.8, lat=None, lon=None):
         else:
             A = np.zeros_like(A)
         G = ((1 - w) * A + w * G) / np.sqrt((1 - w) ** 2 + w ** 2 + 1e-9)
-    S = P * np.exp(1.1 * G - 0.605)
-    S = gaussian_filter(S, max(0.5 / km_px, 0.4))
-    # Bedeckung und Menge unabhängig vom Gebiet (gleiche Regel im ICON-D2- und ICON-EU-Bild, keine Kante):
-    # Echo, wo das Muster über seinem (1 - anteil)-Quantil liegt, sonst stark abgeschwächt; Menge = menge * Modell
-    gq, m = _konstanten(anteil)
-    S = np.where(G > gq, S, S * 0.15) * (menge / m)
+    if konv is None:
+        S = P * np.exp(1.1 * G - 0.605)
+        S = gaussian_filter(S, max(0.5 / km_px, 0.4))
+        # Bedeckung und Menge unabhängig vom Gebiet (gleiche Regel im ICON-D2- und ICON-EU-Bild, keine Kante):
+        # Echo, wo das Muster über seinem (1 - anteil)-Quantil liegt, sonst stark abgeschwächt; Menge = menge * Modell
+        gq, m = _konstanten(anteil)
+        S = np.where(G > gq, S, S * 0.15) * (menge / m)
+    else:
+        # stratiform (konv 0): schwaches Muster, 92 % der Fläche mit Echo -> flächig wie Landregen im Radar;
+        # konvektiv (konv 1): wie bisher (kräftig, 60 %). Menge in beiden Fällen = menge * Modell (geschlossene Formel)
+        from scipy.special import ndtr, ndtri
+        k = np.clip(np.asarray(konv, np.float32), 0, 1)
+        amp = 0.45 + (1.1 - 0.45) * k
+        an = 0.92 + (anteil - 0.92) * k
+        gq = ndtri(1.0 - an).astype(np.float32)
+        S = P * np.exp(amp * G - 0.5 * amp * amp)
+        S = gaussian_filter(S, max(0.5 / km_px, 0.4))
+        pz = ndtr(amp - gq).astype(np.float32)
+        m = pz + 0.15 * (1 - pz)
+        S = np.where(G > gq, S, S * 0.15) * (menge / m)
     if not hat_radar:
         return np.where(w > 0, np.exp((1 - w) * np.log(P + EPS) + w * np.log(S + EPS)) - EPS, P).clip(0, None)
     out = np.exp((1 - w) * np.log(Rr + EPS) + w * np.log(S + EPS)) - EPS

@@ -413,11 +413,11 @@ function orteDaten() {
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] },
       properties: { name: o.name, nh: nameH(o.name, o.lat, o.lon), z: z || '', t: (t == null ? '' : Math.round(t) + '°'), tc: t == null ? '#fff' : tfarbe(t),
         tk: t == null ? '' : 'tk|' + Math.round(t) + '|' + tfarbe(t),
-        s: sn > 0 ? sn : 0, sc: sn > 0 ? ' ' + sn + ' cm' : '',
+        s: sn > 0 ? sn : 0, sc: sn > 0 ? sn + ' cm' : '',
         stufe: o.gruppe === 'hamburg' ? 4 : o.prio, extra: EXTRA.has(o.name) ? 1 : 0 } };
   });
   for (const g of GAZWAHL) f.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [g.lon, g.lat] },
-    properties: { name: g.name, nh: nameH(g.name, g.lat, g.lon), z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), tk: 'tk|' + Math.round(g.t) + '|' + tfarbe(g.t), s: g.s > 0 ? g.s : 0, sc: g.s > 0 ? ' ' + g.s + ' cm' : '', stufe: 9, extra: 1, gaz: 1 } });
+    properties: { name: g.name, nh: nameH(g.name, g.lat, g.lon), z: g.z, t: Math.round(g.t) + '°', tc: tfarbe(g.t), tk: 'tk|' + Math.round(g.t) + '|' + tfarbe(g.t), s: g.s > 0 ? g.s : 0, sc: g.s > 0 ? g.s + ' cm' : '', stufe: 9, extra: 1, gaz: 1 } });
   return { type: 'FeatureCollection', features: f };
 }
 
@@ -1687,10 +1687,10 @@ async function laden(ausSpeicher, erzwingen) {
       layout: { 'icon-image': ['get', 'tk'], 'icon-anchor': 'center', 'icon-allow-overlap': false,
         'text-field': ['case', ['>', ['get', 's'], 0],
           ['format',
-            // Schneehöhe in eigener Zeile unter dem Wetterzustand, Flocke bündig mit dessen erstem Buchstaben
+            // Schneehöhe in eigener Zeile unter dem Wetterzustand, bündig mit dessen erstem Buchstaben
             ['coalesce', ['get', 'nh'], ['get', 'name']], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
             ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }, '\n', {},
-            ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.8, 'text-color': '#9fdcff' }],
+            ['get', 'sc'], { 'font-scale': 0.8, 'text-color': '#9fdcff' }],
           ['format',
             ['coalesce', ['get', 'nh'], ['get', 'name']], { 'font-scale': 0.92, 'text-color': '#ffffff' }, '\n', {},
             ['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' }]],
@@ -1767,7 +1767,7 @@ function orteStil() {
   if (wetter) teile.push(['get', 'z'], { 'font-scale': 0.8, 'text-color': '#e9ecef' });
   // Schneehöhe als eigene Zeile unter dem Wetterzustand (bzw. unter dem Namen), linksbündig
   const schnee = teile.length ? ['format', ...teile, '\n', {},
-      ['image', 'flocke'], {}, ['get', 'sc'], { 'font-scale': 0.8, 'text-color': '#9fdcff' }] : null;
+      ['get', 'sc'], { 'font-scale': 0.8, 'text-color': '#9fdcff' }] : null;
   const text = teile.length ? (schnee ? ['case', ['>', ['get', 's'], 0], schnee, ['format', ...teile]] : ['format', ...teile]) : '';
   for (const l of ORTE_EBENEN) {
     if (!map.getLayer(l)) continue;

@@ -938,6 +938,8 @@ def main():
                    "typ": auf(z["typ"], GLAT, GLON, "nearest").astype(np.int8),
                    "fog": np.clip(auf(z["fog"], GLAT, GLON), 0, 1),
                    "cl": np.clip(auf(z["cl"], CLAT_, CLON_), 0, 1)}
+            if "kw" in z.files:
+                res["kw"] = np.clip(auf(z["kw"], GLAT, GLON), 0, 1)
             if "kv" in z.files:
                 res["kv"] = np.clip(auf(z["kv"], CLAT_, CLON_), 0, 1)
         except Exception as e:  # noqa: BLE001
@@ -1117,15 +1119,23 @@ def main():
                 import niederschlag_nach as NN
                 seed = NN.MUSTER_SEED
                 la_s, lo_s = NN.muster_koordinaten(GLAT, GLON, valid)
-                rate = RT.textur(rate, R, w80, px_km, seed, lat=la_s, lon=lo_s)
+                # Satbild auf die Radarzeit verschoben; Konvektion aus Modell (WW) und Satbild
+                bed, bed_zeit = NN.bedeckung_zu("d2", GLAT, GLON, valid)
+                if bed is None:
+                    bed, bed_zeit = NN.bedeckung_zu("eu", GLAT, GLON, valid)
+                konv = NN.modell_konv(WW, rate, px_km)
+                if EU is not None and "kw" in EU:
+                    konv = np.where(inside, w_ue * konv + (1 - w_ue) * EU["kw"], EU["kw"]).astype(np.float32)
+                bias = None
+                if bed is not None:
+                    zelle, KRs = NN.zellsignal(bed, px_km)
+                    konv = np.maximum(konv, KRs)
+                    bias = 1.2 * (2 * zelle - 1) * konv      # Schauer auf die Schauerwolken des Satbilds
+                rate = RT.textur(rate, R, w80, px_km, seed, lat=la_s, lon=lo_s, konv=konv, bias=bias)
                 rate_roh = rate
                 log("Radartextur S1 eingesetzt")
                 try:  # V28: Schauerwolken/wolkenfrei, stratiform flächig, Stufen ohne Sprung, Radar wie gemessen
-                    import niederschlag_nach as NN
-                    bed, bed_zeit = NN.bedeckung("d2", GLAT, GLON)
-                    if bed is None:
-                        bed, bed_zeit = NN.bedeckung("eu", GLAT, GLON)
-                    rate = NN.nachbearbeiten(rate, px_km, w80, bed, seed=seed)
+                    rate = NN.nachbearbeiten(rate, px_km, w80, bed, seed=seed, konv=konv)
                     rate_roh = rate
                     jetzt_formtreu = True
                     log("Nachbearbeitung V28 eingesetzt, Satellit:", bed_zeit)
@@ -1145,8 +1155,21 @@ def main():
                 # festes Muster, mit der Zugbahn verschoben (gleich wie im ICON-EU-Bild derselben Zeit)
                 seed = NN.MUSTER_SEED
                 la_s, lo_s = NN.muster_koordinaten(GLAT, GLON, valid)
-                rate = RT.textur(rate, R, w80, px_km, seed, lat=la_s, lon=lo_s)
-                rate = NN.nachbearbeiten(rate, px_km, w80, None, seed=seed)
+                konv = NN.modell_konv(WW, rate, px_km)
+                if EU is not None and "kw" in EU:
+                    konv = np.where(inside, w_ue * konv + (1 - w_ue) * EU["kw"], EU["kw"]).astype(np.float32)
+                # bis +60 min: Satbild mit der Zugbahn verschoben (Schauer auf Wolken, wolkenfrei ohne Schauer)
+                bed, bias = None, None
+                if off <= 60:
+                    bed, _ = NN.bedeckung_zu("d2", GLAT, GLON, valid)
+                    if bed is None:
+                        bed, _ = NN.bedeckung_zu("eu", GLAT, GLON, valid)
+                    if bed is not None:
+                        zelle, KRs = NN.zellsignal(bed, px_km)
+                        konv = np.maximum(konv, KRs)
+                        bias = 1.2 * (2 * zelle - 1) * konv
+                rate = RT.textur(rate, R, w80, px_km, seed, lat=la_s, lon=lo_s, konv=konv, bias=bias)
+                rate = NN.nachbearbeiten(rate, px_km, w80, bed, seed=seed, konv=konv)
                 rate_roh = rate
                 jetzt_formtreu = True
             except Exception as e:  # noqa: BLE001

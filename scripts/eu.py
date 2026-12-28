@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 51 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 52 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -505,6 +505,8 @@ def main():
         anteil[B.TYPEN.index("freezing")] *= 2.0
         anteil[B.TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
+        import niederschlag_nach as NN
+        _kw = NN.modell_konv(w, rate, px_km)   # 0 stratiform … 1 Schauer/Gewitter (aus WW)
 
         if s <= 3:
             try:  # Konvektionsanteil des Modells: (RAIN_CON + SNOW_CON) / TOT_PREC; R = Anteil · 255, G = Schauer-/Gewittercode (WW 80–99), A = Niederschlag > 0,02 mm/h
@@ -539,17 +541,21 @@ def main():
                 _s1_r = np.clip(_s1_gr(rate, cv2.INTER_CUBIC), 0, None)
                 import niederschlag_nach as NN
                 _s1_mla, _s1_mlo = NN.muster_koordinaten(_s1_gr(GLAT), _s1_gr(GLON), valid)
-                _s1_t = RT.textur(_s1_r, None, np.ones_like(_s1_r), px_km / 3, NN.MUSTER_SEED, lat=_s1_mla, lon=_s1_mlo)
+                _s1_la, _s1_lo = _s1_gr(GLAT), _s1_gr(GLON)
+                _s1_k = np.clip(_s1_gr(_kw), 0, 1)
+                _s1_bed, _s1_bz = NN.bedeckung_zu("eu", _s1_la, _s1_lo, valid)
+                _s1_bias = None
+                if _s1_bed is not None:
+                    _s1_z, _s1_KR = NN.zellsignal(_s1_bed, px_km / 3)
+                    _s1_k = np.maximum(_s1_k, _s1_KR)
+                    _s1_bias = 1.2 * (2 * _s1_z - 1) * _s1_k
+                _s1_t = RT.textur(_s1_r, None, np.ones_like(_s1_r), px_km / 3, NN.MUSTER_SEED, lat=_s1_mla, lon=_s1_mlo,
+                                  konv=_s1_k, bias=_s1_bias)
                 _s1_typ = cv2.resize(typ.astype(np.uint8), (_s1_w * 3, _s1_h * 3), interpolation=cv2.INTER_NEAREST)
                 _s1_formtreu = False
                 try:  # V28-Nachbearbeitung (Satellit nur, wenn zeitnah: sonst ohne Konvektions-/Wolkenfilter)
-                    import niederschlag_nach as NN
-                    _s1_la, _s1_lo = _s1_gr(GLAT), _s1_gr(GLON)
-                    _s1_bed, _s1_bz = NN.bedeckung("eu", _s1_la, _s1_lo)
-                    if _s1_bz and abs((dt.datetime.fromisoformat(_s1_bz) - valid).total_seconds()) > 5400:
-                        _s1_bed = None
                     _s1_t = NN.nachbearbeiten(_s1_t, px_km / 3, np.ones_like(_s1_t), _s1_bed,
-                                              seed=int(valid.timestamp() // 3600) % 100000)
+                                              seed=NN.MUSTER_SEED, konv=_s1_k)
                     _s1_formtreu = True
                     B.log("Nachbearbeitung V28 (EU)", key, "Satellit:", _s1_bz if _s1_bed is not None else "nicht zeitnah")
                 except Exception as e:
@@ -579,12 +585,13 @@ def main():
                 import niederschlag_nach as NN
                 _sd = NN.MUSTER_SEED
                 _mla, _mlo = NN.muster_koordinaten(GLAT, GLON, valid)
-                _pg = RT.textur(np.clip(np.nan_to_num(np.asarray(rate, np.float32)), 0, None), None, np.ones(rate.shape, np.float32), px_km, _sd, lat=_mla, lon=_mlo)
-                _pg = NN.nachbearbeiten(_pg, px_km, np.ones(rate.shape, np.float32), None, seed=_sd)
+                _pg = RT.textur(np.clip(np.nan_to_num(np.asarray(rate, np.float32)), 0, None), None, np.ones(rate.shape, np.float32), px_km, _sd,
+                                lat=_mla, lon=_mlo, konv=_kw)
+                _pg = NN.nachbearbeiten(_pg, px_km, np.ones(rate.shape, np.float32), None, seed=_sd, konv=_kw)
                 _pf = True
             except Exception as e:
                 B.log("EU Prognose", key, "Radartextur/V28 fehlgeschlagen:", repr(e))
-            B.save_png_pal(B.niederschlag_rgba(_pg, typ, w_eu.astype("float32"), up=1.5, formtreu=_pf), f"eu/{key}_precip.png")
+            B.save_png_pal(B.niederschlag_rgba(_pg, typ, w_eu.astype("float32"), up=2.0, formtreu=_pf), f"eu/{key}_precip.png")
         fogf = gaussian_filter(np.isin(w, [45, 48]).astype("float32"), SIG * 1.5)   # wie die Nebelebene der Karte
 
         c = np.clip(gaussian_filter(np.nan_to_num(G(cl), nan=0.0), 0.8) / 100.0, 0, 1)
@@ -642,7 +649,8 @@ def main():
                             rr=gaussian_filter(np.nan_to_num(RR, nan=0.0).astype("float32"), SIG)[r0:r1, c0:c1].astype("float16"),
                             typ=typ[r0:r1, c0:c1].astype(np.int8),
                             cl=c[r0:r1, c0:c1].astype("float16"),
-                            fog=fogf[r0:r1, c0:c1].astype("float16"), kv=kv[r0:r1, c0:c1].astype("float16"))
+                            fog=fogf[r0:r1, c0:c1].astype("float16"), kv=kv[r0:r1, c0:c1].astype("float16"),
+                            kw=_kw[r0:r1, c0:c1].astype("float16"))
 
         # Hoch- und Tiefkerne aus dem Luftdruck (PMSL)
         try:
@@ -757,7 +765,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 51, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 52, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
