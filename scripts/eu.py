@@ -788,8 +788,9 @@ def main():
         tt = FZ.verfolgen(tk, [[(c["lon"], c["lat"], i) for i, c in enumerate(d) if c.get("t") == "T"] for d in dr],
                           grund_km=250.0, je_stunde_km=80.0, glaetten=False, min_stunden=1)
         for h, k in enumerate(tk):
-            for nr, _, _, i, _ in tt[h]:
-                dr[h][i]["nr"] = nr
+            for nr, _, _, i, eingesetzt in tt[h]:
+                if not eingesetzt and i < len(dr[h]):
+                    dr[h][i]["nr"] = nr
             json.dump(dr[h], open(os.path.join(OUT, f"{k}_druck.json"), "w"), separators=(",", ":"))
     except Exception as e:  # noqa: BLE001
         B.log("Verfolgung der Punkte/Tiefs fehlgeschlagen:", repr(e))
