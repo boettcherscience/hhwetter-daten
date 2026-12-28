@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 47 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 48 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -506,6 +506,20 @@ def main():
         anteil[B.TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
+        if s <= 3:
+            try:  # Konvektionsanteil des Modells: (RAIN_CON + SNOW_CON) / TOT_PREC; R = Anteil · 255, G = Schauer-/Gewittercode (WW 80–99), A = Niederschlag > 0,02 mm/h
+                rc1, rc0, sc1, sc0 = f("RAIN_CON", lead), f("RAIN_CON", lead - 1), f("SNOW_CON", lead), f("SNOW_CON", lead - 1)
+                if rc1 is not None and rc0 is not None:
+                    kon = np.clip(rc1 - rc0, 0, None) + (np.clip(sc1 - sc0, 0, None) if (sc1 is not None and sc0 is not None) else 0)
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        anteil_k = np.clip(np.nan_to_num(G(kon) / np.where(RR > 0.02, RR, np.nan), nan=0.0), 0, 1)
+                    _ka = np.zeros(GLAT.shape + (4,), np.uint8)
+                    _ka[..., 0] = (anteil_k * 255).astype(np.uint8)
+                    _ka[..., 1] = np.where((w >= 80) & (w <= 99), 255, 0).astype(np.uint8)
+                    _ka[..., 3] = np.where(np.nan_to_num(RR, nan=0) > 0.02, 255, 0).astype(np.uint8)
+                    B.save_png(_ka, f"eu/{key}_kanteil.png")
+            except Exception as e:
+                B.log("Konvektionsanteil (EU) nicht gespeichert:", repr(e))
         if s <= 1:
             try:  # Rohdaten des Modells (ohne Radartextur) für Vergleiche: R/G = mm/h * 100 (16 bit), B = Typ, A = gültig
                 _roh_v = np.clip(np.nan_to_num(np.asarray(rate, np.float64)) * 100, 0, 65535).astype(np.uint16)
@@ -717,7 +731,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 47, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 48, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
