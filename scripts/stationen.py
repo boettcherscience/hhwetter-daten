@@ -396,10 +396,11 @@ def echos(st, akt):
         gx, gy = np.meshgrid(km, km)
         import cv2
         ww_ = (a.get("ww") or "") if q == "metar" else ""
-        nur_niesel = bool(re.search(r"(DZ|SG)", ww_)) and not re.search(r"(RA|SN|PL|GR|GS|IC|UP)", ww_)
+        # ergänzte ("erfundene") Echos immer nur Stufe 1: klein, aufgebrochen, im Nieselregenmuster eines Radarbilds
+        nur_niesel = True
         if nur_niesel:
             # Sprühregen / Schneegriesel: nur Stufe 1, als offenes, lückiges Muster aus vielen kleinen Flecken
-            env = np.exp(-((gx / rng.uniform(6, 8.5)) ** 2 + (gy / rng.uniform(6, 8.5)) ** 2) / 2)
+            env = np.exp(-((gx / rng.uniform(3.5, 5.5)) ** 2 + (gy / rng.uniform(3.5, 5.5)) ** 2) / 2)
             bp = cv2.GaussianBlur(rng.normal(0, 1, gx.shape).astype(np.float32), (0, 0), 0.7 / PX_KM) \
                 - 0.6 * cv2.GaussianBlur(rng.normal(0, 1, gx.shape).astype(np.float32), (0, 0), 2.5 / PX_KM)
             bp /= (bp.std() + 1e-6)
@@ -411,7 +412,8 @@ def echos(st, akt):
             st0, st1 = (meta.get("stufen_mm_h") or [0.06, 0.4])[:2]
             f = np.where(f > 0.5, st0 * 1.0 + (st1 - st0) * 0.5 * f, f * st0 * 1.9).astype(np.float32)
             f = np.minimum(f, st1 * 0.9)
-            art = "snow" if "SG" in ww_ and "DZ" not in ww_ else ("freezing" if "FZDZ" in ww_ else art)
+            if re.search(r"(DZ|SG)", ww_) and not re.search(r"(RA|SN|PL|GR|GS|IC|UP)", ww_):
+                art = "snow" if "SG" in ww_ and "DZ" not in ww_ else ("freezing" if "FZDZ" in ww_ else art)
             vektor.append({"la": la, "lo": lo, "f": f, "art": art})
             rate = 0
         f = np.zeros(gx.shape, np.float32) if not nur_niesel else f
