@@ -1098,6 +1098,8 @@ async function aeptLaden(s) {
       paint: { 'text-color': 'rgba(60,45,35,.85)', 'text-halo-color': 'rgba(255,255,255,.7)', 'text-halo-width': 1.2 } });
   }
   for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible');
+  // Satbild-Kacheln (Jetzt) unter die Luftmassen legen
+  if (map.getLayer('sat-kachel') && map.getLayer('eu-aept')) map.moveLayer('sat-kachel', 'eu-aept');
 }
 async function druckLaden(s) {
   if (DNAMEN === null) {
