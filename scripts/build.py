@@ -673,20 +673,31 @@ def save_png(rgba, name):
 ALPHA_STUFEN = np.array([0, 24, 48, 72, 96, 120, 144, 168, 192, 214, 235, 255], np.int16)
 
 
+_ALPHA_LUT = None
+
+
 def _palette(rgba):
-    """RGBA → (Index-Bild, Palette, Transparenz) mit gerundeter Deckkraft; None bei über 256 Farben."""
-    a = np.asarray(rgba, np.uint8).copy()
-    al = a[..., 3].astype(np.int16)
-    a[..., 3] = ALPHA_STUFEN[np.abs(al[..., None] - ALPHA_STUFEN[None, None, :]).argmin(axis=2)].astype(np.uint8)
-    a[a[..., 3] == 0] = 0
-    code = (a[..., 0].astype(np.uint32) << 24) | (a[..., 1].astype(np.uint32) << 16) | (a[..., 2].astype(np.uint32) << 8) | a[..., 3]
-    werte, inv = np.unique(np.concatenate([[0], code.ravel()]), return_inverse=True)
+    """RGBA → (Index-Bild, Palette, Transparenz) mit gerundeter Deckkraft; None bei über 256 Farben.
+    Schnell: Deckkraft über Tabelle, Farben nur über die sichtbaren Pixel gezählt."""
+    global _ALPHA_LUT
+    if _ALPHA_LUT is None:
+        _ALPHA_LUT = ALPHA_STUFEN[np.abs(np.arange(256)[:, None] - ALPHA_STUFEN[None, :]).argmin(axis=1)].astype(np.uint8)
+    a = np.asarray(rgba, np.uint8)
+    al = _ALPHA_LUT[a[..., 3]]
+    sicht = al > 0
+    code = np.zeros(a.shape[:2], np.uint32)
+    if sicht.any():
+        v = a[sicht]
+        code[sicht] = (v[:, 0].astype(np.uint32) << 24) | (v[:, 1].astype(np.uint32) << 16) | (v[:, 2].astype(np.uint32) << 8) | al[sicht]
+    werte, inv_s = np.unique(np.concatenate([[0], code[sicht]]), return_inverse=True)
     if len(werte) > 256:
         return None
+    idx = np.zeros(a.shape[:2], np.uint8)
+    idx[sicht] = inv_s[1:].astype(np.uint8)
     pal = np.zeros((256, 3), np.uint8); trns = np.full(256, 255, np.uint8)
     pal[:len(werte), 0] = werte >> 24; pal[:len(werte), 1] = (werte >> 16) & 255; pal[:len(werte), 2] = (werte >> 8) & 255
     trns[:len(werte)] = werte & 255
-    return inv[1:].reshape(a.shape[:2]).astype(np.uint8), pal, trns[:len(werte)]
+    return idx, pal, trns[:len(werte)]
 
 
 def kacheln_pal(rgba, box, ziel, zmin=3, zmax=7):
@@ -733,20 +744,13 @@ def save_png_pal(rgba, name):
     """Bild mit wenigen Farben (Niederschlag) als PNG mit Farbtabelle: Deckkraft auf 12 Stufen gerundet
     (sichtbar nur am weichen Rand), Farben unverändert. Viel kleiner als RGBA; bei über 256 Farben RGBA."""
     from PIL import Image
-    a = np.asarray(rgba, np.uint8).copy()
-    al = a[..., 3].astype(np.int16)
-    a[..., 3] = ALPHA_STUFEN[np.abs(al[..., None] - ALPHA_STUFEN[None, None, :]).argmin(axis=2)].astype(np.uint8)
-    a[a[..., 3] == 0] = 0
-    code = (a[..., 0].astype(np.uint32) << 24) | (a[..., 1].astype(np.uint32) << 16) | (a[..., 2].astype(np.uint32) << 8) | a[..., 3]
-    werte, inv = np.unique(code.ravel(), return_inverse=True)
-    if len(werte) > 256:
+    r = _palette(rgba)
+    if r is None:
         return save_png(rgba, name)
-    pal = np.zeros((256, 3), np.uint8); trns = np.full(256, 255, np.uint8)
-    pal[:len(werte), 0] = werte >> 24; pal[:len(werte), 1] = (werte >> 16) & 255; pal[:len(werte), 2] = (werte >> 8) & 255
-    trns[:len(werte)] = werte & 255
-    im = Image.fromarray(inv.reshape(a.shape[:2]).astype(np.uint8), "P")
+    idx, pal, trns = r
+    im = Image.fromarray(idx, "P")
     im.putpalette(pal.ravel().tolist())
-    im.save(os.path.join(OUT, name), optimize=False, compress_level=6, transparency=bytes(trns[:len(werte)].tolist()))
+    im.save(os.path.join(OUT, name), optimize=False, compress_level=6, transparency=bytes(trns.tolist()))
 
 
 def station_temp(sid):
