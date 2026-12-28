@@ -893,6 +893,80 @@ function schneeGitter() {
     map.addLayer({ id: 'schnee-gitter', type: 'raster', source: 'schnee-gitter', paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 } }, map.getLayer('water') ? 'water' : undefined); }
   map.setLayoutProperty('schnee-gitter', 'visibility', 'visible');
 }
+// Niederschlag in hohen Zoomstufen (ab 8) im Browser fein nachgerechnet: Stufen aus dem Bild gelesen,
+// Kanten zwischen den Bildpunkten gerundet (gewichteter Median der Nachbarn) – folgt exakt den Formen, keine Pixelecken
+const GLATT_AB = 8;
+let glattLauf = 0, glattT = 0, GLATT_LUT = null;
+function glattLut() {
+  if (GLATT_LUT || !meta || !meta.palette) return GLATT_LUT;
+  GLATT_LUT = new Map();
+  for (const fs of Object.values(meta.palette)) fs.forEach((f, k) => GLATT_LUT.set((parseInt(f.slice(1, 3), 16) << 16) | (parseInt(f.slice(3, 5), 16) << 8) | parseInt(f.slice(5, 7), 16), k));
+  return GLATT_LUT;
+}
+function precipGlatt() { clearTimeout(glattT); glattT = setTimeout(precipGlattRechnen, 120); }
+function glattAus() {
+  if (map.getLayer('precip-glatt')) map.setLayoutProperty('precip-glatt', 'visibility', 'none');
+  for (const id of ['precip', 'precip-hh']) if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', 1);
+}
+async function precipGlattRechnen() {
+  if (!KARTE_BEREIT || !meta) return;
+  const an = document.getElementById('e-precip').checked && map.getZoom() >= GLATT_AB && !spiel;
+  if (!an) { glattAus(); return; }
+  const lut = glattLut(); if (!lut) return;
+  const lauf = ++glattLauf;
+  const quellen = [];
+  for (const id of ['precip-hh', 'precip']) {
+    const src = map.getSource(id); if (!src || !src.url || !map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
+    const b = await nBild(src.url); if (!b) continue;
+    const c = src.coordinates; quellen.push({ id, b, lo0: c[0][0], lo1: c[1][0], la1: c[0][1], la0: c[2][1] });
+  }
+  if (lauf !== glattLauf) return;
+  if (!quellen.length) { glattAus(); return; }
+  const cv = map.getCanvas(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.min(2600, Math.round(cv.clientWidth * dpr)), H = Math.min(2200, Math.round(cv.clientHeight * dpr));
+  const bb = map.getBounds(), LO0 = bb.getWest(), LO1 = bb.getEast(), LA0 = Math.max(-84, bb.getSouth()), LA1 = Math.min(84, bb.getNorth());
+  const m1 = merc(LA1), m0 = merc(LA0);
+  for (const q of quellen) { q.M1 = merc(q.la1); q.M0 = merc(q.la0);
+    // Stufe je Quellpunkt einmal bestimmen (-1 = nichts)
+    const n = q.b.w * q.b.h, st = new Int8Array(n), d = q.b.d;
+    for (let i = 0; i < n; i++) { const o = i * 4; if (d[o + 3] < 8) { st[i] = -1; continue; } const k = lut.get((d[o] << 16) | (d[o + 1] << 8) | d[o + 2]); st[i] = k === undefined ? 0 : k; }
+    q.st = st; }
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), im = g.createImageData(W, H), out = im.data;
+  const nb = [0, 0, 0, 0], nw = [0, 0, 0, 0];
+  for (let y = 0; y < H; y++) {
+    const my = m1 - (y + 0.5) / H * (m1 - m0);
+    for (let x = 0; x < W; x++) {
+      const lo = LO0 + (x + 0.5) / W * (LO1 - LO0);
+      for (const q of quellen) {
+        if (lo < q.lo0 || lo > q.lo1 || my > q.M1 || my < q.M0) continue;
+        const fx = (lo - q.lo0) / (q.lo1 - q.lo0) * q.b.w - 0.5, fy = (q.M1 - my) / (q.M1 - q.M0) * q.b.h - 0.5;
+        const ix = Math.max(0, Math.min(q.b.w - 2, Math.floor(fx))), iy = Math.max(0, Math.min(q.b.h - 2, Math.floor(fy)));
+        const ax = Math.min(1, Math.max(0, fx - ix)), ay = Math.min(1, Math.max(0, fy - iy)), i0 = iy * q.b.w + ix;
+        nb[0] = i0; nb[1] = i0 + 1; nb[2] = i0 + q.b.w; nb[3] = i0 + q.b.w + 1;
+        nw[0] = (1 - ax) * (1 - ay); nw[1] = ax * (1 - ay); nw[2] = (1 - ax) * ay; nw[3] = ax * ay;
+        // im hh-Bild nur zeichnen, wo es Daten hat (außerhalb der Hamburg-Box Rand = transparent → grobes Bild)
+        let nass = 0; for (let k = 0; k < 4; k++) if (q.st[nb[k]] >= 0) nass += nw[k];
+        if (q.id === 'precip-hh' && nass === 0 && q.b.d[nb[0] * 4 + 3] === 0 && (fx < 1 || fy < 1 || fx > q.b.w - 2 || fy > q.b.h - 2)) continue;
+        if (nass < 0.5) break;                                   // trocken (gerundeter Rand)
+        let S = -1; for (let s = 5; s >= 0; s--) { let a = 0; for (let k = 0; k < 4; k++) if (q.st[nb[k]] >= s) a += nw[k]; if (a >= 0.5) { S = s; break; } }
+        let best = -1, bw = -1; for (let k = 0; k < 4; k++) if (q.st[nb[k]] === S && nw[k] > bw) { bw = nw[k]; best = nb[k]; }
+        if (best < 0) for (let k = 0; k < 4; k++) if (q.st[nb[k]] >= S && nw[k] > bw) { bw = nw[k]; best = nb[k]; }
+        const o = (y * W + x) * 4, so = best * 4, kante = Math.min(1, (nass - 0.5) / 0.12);
+        out[o] = q.b.d[so]; out[o + 1] = q.b.d[so + 1]; out[o + 2] = q.b.d[so + 2];
+        let al = 0, aw = 0; for (let k = 0; k < 4; k++) if (q.st[nb[k]] >= 0) { al += nw[k] * q.b.d[nb[k] * 4 + 3]; aw += nw[k]; }
+        out[o + 3] = Math.round((aw > 0 ? al / aw : 0) * kante);
+        break;
+      }
+    }
+  }
+  g.putImageData(im, 0, 0); if (lauf !== glattLauf) return;
+  const url = c.toDataURL('image/png'), coords = [[LO0, LA1], [LO1, LA1], [LO1, LA0], [LO0, LA0]];
+  if (map.getSource('precip-glatt')) map.getSource('precip-glatt').updateImage({ url, coordinates: coords });
+  else { map.addSource('precip-glatt', { type: 'image', url, coordinates: coords });
+    map.addLayer({ id: 'precip-glatt', type: 'raster', source: 'precip-glatt', paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, map.getLayer('echo-vec') ? 'echo-vec' : 'b6'); }
+  map.setLayoutProperty('precip-glatt', 'visibility', 'visible');
+  for (const id of ['precip', 'precip-hh']) if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', 0);
+}
 // Ortshöhe aus Geländekacheln (Terrain Tiles, AWS Open Data; Zoom 10): ab 100 m in Klammern hinter dem Ort
 const HOEHE = new Map(), HKACHEL = new Map(); let hoeheT = 0;
 function hoehe(lat, lon) {
@@ -1003,6 +1077,7 @@ function wolkenStruktur(s) {
 }
 function zeigen(i) {
   idx = i;
+  if (KARTE_BEREIT) map.once('idle', precipGlatt);
   document.querySelectorAll('#spur .p').forEach((b, j) => { b.classList.toggle('an', j <= i); b.classList.toggle('akt', j === i); b.setAttribute('aria-pressed', j === i); });
   const s = meta.schritte[i];
   jetztUhr();
@@ -1621,8 +1696,9 @@ document.getElementById('spur').addEventListener('click', ev => { const b = ev.t
 document.getElementById('zurueck').onclick = () => meta && zeigen(Math.max(0, idx - 1));
 document.getElementById('vor').onclick = () => meta && zeigen(Math.min(meta.schritte.length - 1, idx + 1));
 document.getElementById('play').onclick = ev => {
-  if (spiel) { clearInterval(spiel); spiel = null; ev.target.textContent = '▶'; return; }
+  if (spiel) { clearInterval(spiel); spiel = null; ev.target.textContent = '▶'; precipGlatt(); return; }
   ev.target.textContent = '❚❚';
+  glattAus();
   spiel = setInterval(() => zeigen((idx + 1) % meta.schritte.length), 1200);
 };
 // Quellenangaben (statt der Kartenecke) unten im Legendekasten
@@ -1771,11 +1847,11 @@ if (!DKG) { warnOrt(WARN_START); setInterval(() => warnOrt(warnFokus), 10 * 60 *
 document.querySelectorAll('#zstufen button').forEach(b => b.onclick = () => map.easeTo({ zoom: +b.dataset.z, duration: 500 }));
 function zoomAnzeige() { const zz = map.getZoom(), z = ZSTUFEN.reduce((a, b) => Math.abs(b - zz) < Math.abs(a - zz) ? b : a); document.querySelectorAll('#zstufen button').forEach(b => b.classList.toggle('akt', +b.dataset.z === z)); }
 map.on('zoomend', zoomAnzeige); zoomAnzeige();
-map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); isoFein(); if (meta) { schneeSymbole(); schneeEbene(); schneeGitter(); }
+map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); isoFein(); if (meta) { schneeSymbole(); schneeEbene(); schneeGitter(); precipGlatt(); }
   map.once('idle', () => { orteMinimum(); map.once('idle', wasserAuswahl); });
   if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());
-document.getElementById('e-precip').addEventListener('change', () => setTimeout(() => { if (meta) { schneeSymbole(); echoZeigen(idx); } }, 0));
+document.getElementById('e-precip').addEventListener('change', () => setTimeout(() => { if (meta) { schneeSymbole(); echoZeigen(idx); precipGlatt(); } }, 0));
 map.on('load', () => { map.loadImage('glaette114.png').then(r => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', r.data, { pixelRatio: 3 }); })
     .catch(() => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 }); });
   if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(true).finally(() => laden()); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });

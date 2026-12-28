@@ -477,7 +477,7 @@ def boeen_punkte(lat, lon, gust_kmh, u, v, abstand, behalten=None):
 
 
 # --------------------------------------------------------------------------- Ausgabe
-def hh_niederschlag(rate_roh, anteil, fein_rate=None):
+def hh_niederschlag(rate_roh, anteil, fein_rate=None, w_radar=None):
     """Feiner Niederschlag im Hamburg-Ausschnitt: Rate im Log-Raum leicht geglättet,
     kubisch auf 6-fache Auflösung interpoliert, dann scharf in die Farbstufen geschnitten.
     Die Niederschlagsart wird aus den (linear interpolierten) Typ-Anteilen bestimmt."""
@@ -494,8 +494,17 @@ def hh_niederschlag(rate_roh, anteil, fein_rate=None):
     hy, hx = (j1 - j0) * HH_FAKTOR, (i1 - i0) * HH_FAKTOR
     fein = fein[oy:oy + hy, ox:ox + hx]
     if fein_rate is not None and fein_rate.shape == fein.shape:
-        # gemessene 250-m-Reflektivität, wo vorhanden; sonst die interpolierte Rate
-        fein = np.where(np.isfinite(fein_rate), np.log(np.nan_to_num(fein_rate) + 0.01), fein)
+        # gemessene 250-m-Reflektivität, wo vorhanden; sonst die interpolierte Rate. Gewichtet mit der
+        # Radar-Abdeckung (wie im groben Bild), damit am Radarrand kein harter Übergang zum Modell entsteht
+        lf = np.log(np.nan_to_num(fein_rate) + 0.01)
+        if w_radar is not None:
+            wf = zoom(np.asarray(w_radar, np.float32)[ja:jb, ia:ib], HH_FAKTOR, order=1, mode="nearest", grid_mode=True)[oy:oy + hy, ox:ox + hx]
+            wf = np.where(np.isfinite(fein_rate), np.clip(wf, 0, 1), 0)
+            fein = wf * lf + (1 - wf) * fein
+        else:
+            fein = np.where(np.isfinite(fein_rate), lf, fein)
+        # Pixelecken der 250-m-Messung runden (folgt den Formen, ca. 120 m)
+        fein = gaussian_filter(fein, 1.0)
     typ = np.argmax(an[:, oy:oy + hy, ox:ox + hx], axis=0)
     st = np.digitize(fein, np.log(np.asarray(STUFEN, dtype="float32") + 0.01)) - 1
     lut = np.zeros((len(TYPEN) * len(STUFEN) + 1, 4), dtype=np.uint8)
@@ -1132,7 +1141,7 @@ def main():
                     log("HX 250 m eingesetzt,", hxzeit.strftime("%H:%M UTC"))
                 except Exception as e:  # noqa: BLE001
                     log("HX nicht verfügbar:", repr(e))
-            hh = hh_niederschlag(rate_roh, anteil, fr)
+            hh = hh_niederschlag(rate_roh, anteil, fr, w_radar=(wr if R is not None else None))
             save_png_pal(hh, f"precip_hh_{n}.png")
             j0, j1, i0, i1 = HH_SL
             f_ = rgba.shape[0] / GLAT.shape[0]
