@@ -1039,7 +1039,7 @@ function zeigen(i) {
   wxLaden(s);
   const nx = meta.schritte[i + 1];
   if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + (e === 'clouds' ? '.webp' : '.png') + '?v=' + ver; }
-  if (nx && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(nx.eu)) { const im = new Image(); im.src = 'eu/' + nx.eu + '_clouds.webp'; }
+  if (nx && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(nx.eu)) { const im = new Image(); im.src = 'eu/' + nx.eu + '_clouds.webp?v=' + encodeURIComponent(meta.eu.lauf || ''); }
   if (nx && nx.hh) { const im = new Image(); im.src = 'precip_hh_' + nx.n + '.png?v=' + ver; }
 }
 
@@ -1265,7 +1265,7 @@ async function schneeSymbole() {
     const src = map.getSource(id);
     if (!src || !map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
     // Kacheln (ICON-EU, erste Stunden): für die Symbole das halb so große Gesamtbild lesen
-    const url = src.url || (id === 'eu-precip' && meta && meta.eu ? 'eu/' + meta.schritte[idx].eu + '_precip.png' : null);
+    const url = src.url || (id === 'eu-precip' && meta && meta.eu ? 'eu/' + meta.schritte[idx].eu + '_precip.png?v=' + encodeURIComponent(meta.eu.lauf || '') : null);
     if (!url) continue;
     const bild = await nBild(url);
     if (bild) quellen.push([bild, src.coordinates || meta.eu.bounds]);
@@ -1333,7 +1333,7 @@ async function windLaden(s) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an && ok ? 'visible' : 'none');
   }
   const holen = async u => { try { const r = await fetch(u); return r.ok ? await r.json() : []; } catch (e) { return []; } };
-  const [d2, eu] = await Promise.all([holen('wind_' + s.n + '.json?v=' + ver), euOk ? holen('eu/' + s.eu + '_wind.json') : []]);
+  const [d2, eu] = await Promise.all([holen('wind_' + s.n + '.json?v=' + ver), euOk ? holen('eu/' + s.eu + '_wind.json?v=' + ver) : []]);
   const stufe = g => Math.max(0, BOE_GRENZEN.filter(x => g >= x).length - 1);
   const fc = { type: 'FeatureCollection', features: d2.concat(eu).map(p => ({ type: 'Feature',
     geometry: { type: 'Point', coordinates: [p[0], p[1]] }, properties: { g: p[2], r: p[3] - 90, k: stufe(p[2]) } })) };
