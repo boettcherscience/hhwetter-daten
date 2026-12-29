@@ -113,3 +113,12 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
     tieferen Bodendruck (Unterschied der Enden ≥ 0,5 hPa) dreht die Richtung der Front gegen den Uhrzeigersinn, um so
     stärker, je näher das Ende: Drehwinkel = W · u^p (u = 0 … 1 über die 30 %, W 25–60°, p 2 oder 3). Die Linie wird aus den
     gedrehten Teilstücken neu zusammengesetzt (Längen bleiben). Enden an Wellen-/Okklusionspunkten bleiben unverändert.
+
+## Ergänzung W28 (Basis W27.6, vom Nutzer gewählt)
+
+24. **Endprüfung Windrichtung**: Ganz am Schluss (nach allen Formänderungen) wird jede freie Kalt-/Warmfront geprüft:
+    Weht der 850-hPa-Querwind (≥ 2 m/s) gegen die Symbolseite, wird die Front umgedreht. Ihr Typ folgt der Luftmasse
+    auf der Leeseite, gemessen 300 km quer zur Front (wärmer = Kaltfront, kälter = Warmfront; 150 km ist zu nah, dort ist
+    der Unterschied oft ≈ 0). Frontenketten werden gemeinsam gedreht, die Gegenläufigkeit bleibt.
+    Ursache des Fehlers in W27.6: Nach dem Vorwölben lag k6 so, dass der ÄPT-Unterschied auf 150 km fast null war; die
+    Gegenläufigkeits-Ausrichtung (nur ÄPT) hat die Symbole dann gegen den Wind gesetzt.
