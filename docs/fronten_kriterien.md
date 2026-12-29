@@ -122,3 +122,17 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
     der Unterschied oft ≈ 0). Frontenketten werden gemeinsam gedreht, die Gegenläufigkeit bleibt.
     Ursache des Fehlers in W27.6: Nach dem Vorwölben lag k6 so, dass der ÄPT-Unterschied auf 150 km fast null war; die
     Gegenläufigkeits-Ausrichtung (nur ÄPT) hat die Symbole dann gegen den Wind gesetzt.
+
+## Ergänzungen W29–W31 (Sandkasten, noch nicht live)
+
+25. **Keine Kreuzungen – Abstandsverfahren (W31)**: Zwei Fronten kommen sich nirgends näher als 30–60 km, echte Schnittpunkte
+    sind nie erlaubt (außer zwei Enden treffen sich auf ≤ 30 km). Erlaubte Anschlüsse: beide Fronten enden am selben
+    Wellen-/Okklusionspunkt bzw. Tiefkern (Umkreis 60 km) oder eine Warm- und eine Kaltfront berühren sich Ende an Ende.
+    Sonst wird von der schwächeren Front jedes zu nahe Stück samt 30 km Rand gestrichen; Reste unter 150 km entfallen.
+    Wiederholt, bis keine Verletzung bleibt. Läuft als letzter Formschritt (im Livebetrieb auch nach der zeitlichen Glättung).
+26. **Knoten an Wellenpunkten**: höchstens eine Warm- (Ast am weitesten nach Osten) und eine Kaltfront (am weitesten nach
+    Südwesten); weitere Äste und Okklusionen werden um 150 km vom Punkt gelöst.
+27. **Einbiegen nur bei Druckfall**: nur wenn der Druck auf den letzten 30 % zum Ende um ≥ 0,3 hPa fällt, und nur so weit,
+    dass das neue Ende nicht in höheren Druck kommt (100/66/33 % des Winkels).
+28. **Fluchtende Fronten verbinden**: vor einem freien Ende in gleicher Richtung (±25°) liegende Front, deren Ende zurück
+    zeigt, 150–400 (600) km entfernt: Verbindung über einen weichen Bogen.
