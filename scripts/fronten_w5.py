@@ -860,7 +860,7 @@ def rechnen(F_, lin_, t2m_):
     return alle
 
 
-def rechnen_mit_punkten(F_, lin_, t2m_, fest=None):
+def rechnen_mit_punkten(F_, lin_, t2m_, fest=None, param=None):
     """Wie rechnen, gibt zusätzlich die Okklusionspunkte xs und Wellenpunkte ys zurück (Anfangs- und Endlage).
     fest=(xs, ys): Punkte vorgeben statt sie in dieser Stunde neu zu suchen."""
     global PUNKTE_FEST, F, LIN, KERN, TIEFS, REIF, Rs, GN, T2, BELEGT, GESCHUETZT
@@ -894,9 +894,14 @@ def rechnen_mit_punkten(F_, lin_, t2m_, fest=None):
         globals().update(WARM_SUCHEN=True, SCHWACH=(0.0, "bogen"), BOGEN=(220.0, 150.0), ZIRK_KM=600.0, ABFALL=0.25,
                          KURZ_BEHALTEN=True, ZWEITER=True, ABSCHNITTE=True, BAND=(1.0,), VERL=(0.03, 400.0, 0.5),
                          SCHNITT=(0.15, 0.0, 0.0))
+        p = dict(param or {})
+        rw, dreh = p.pop("REICHWEITE", 700.0), p.pop("DREH", 25.0)
+        rh, rk = p.pop("REIF_HPA", 990), p.pop("REIF_KLAR", 4)
+        REIF = [t for t in TIEFS if t["hpa"] <= rh and t["klar"] >= rk]
+        globals().update(p)
         if not TIEFS:
             return [tuple(e) for e in lin_], [], [], xs0, ys0
-        alle, xs, ys = verfahren(700, 25.0, 0.0)
+        alle, xs, ys = verfahren(rw, dreh, 0.0)
         return alle, xs, ys, xs0, ys0
     finally:
         PUNKTE_FEST = None

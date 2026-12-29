@@ -1098,7 +1098,7 @@ async function punkteLaden(s) {
 async function aeptLaden(s) {
   const an = document.getElementById('e-aept').checked;
   const ok = an && s && s.eu && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu) && meta.eu.bounds;
-  const ids = ['eu-aept', 'aept-linie', 'aept-name'];
+  const ids = ['eu-aept', 'aept-wasser', 'aept-linie', 'aept-name'];
   if (!ok) { for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); return; }
   const url = 'eu/' + s.eu + '_aept.webp?v=' + ver;
   // über den Wolken, unter Nebel und Niederschlag (wie in W9.4)
@@ -1107,6 +1107,9 @@ async function aeptLaden(s) {
   else {
     map.addSource('eu-aept', { type: 'image', url, coordinates: meta.eu.bounds });
     map.addLayer({ id: 'eu-aept', type: 'raster', source: 'eu-aept', paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, unter);
+    // über Meeren und Seen heller, damit Land und Wasser sofort zu unterscheiden sind
+    map.addLayer({ id: 'aept-wasser', type: 'fill', source: 'osm', 'source-layer': 'water',
+      paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.42, 'fill-antialias': true } }, unter);
   }
   let fc = { type: 'FeatureCollection', features: [] };
   try { const r = await fetch('eu/' + s.eu + '_aept.json?v=' + ver); if (r.ok) fc = await r.json(); } catch (e) { /* keine Daten */ }
@@ -1126,6 +1129,10 @@ async function aeptLaden(s) {
   for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible');
   // Satbild-Kacheln (Jetzt) unter die Luftmassen legen
   if (map.getLayer('sat-kachel') && map.getLayer('eu-aept')) map.moveLayer('sat-kachel', 'eu-aept');
+  if (map.getLayer('aept-wasser') && map.getLayer('eu-aept')) {
+    const ls = map.getStyle().layers.map(l => l.id), i = ls.indexOf('eu-aept');
+    if (ls[i + 1] && ls[i + 1] !== 'aept-wasser') map.moveLayer('aept-wasser', ls[i + 1]);
+  }
 }
 async function druckLaden(s) {
   if (DNAMEN === null) {
