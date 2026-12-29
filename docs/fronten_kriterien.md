@@ -55,3 +55,24 @@ Umsetzung: `scripts/fronten_regeln.py`, Punktsuche: `scripts/fronten_w5.py` (`we
    4 beginnende Okklusion (Okklusionspunkt < 600 km vom Kern) · 5 fortgeschrittene Okklusion (≥ 600 km) ·
    6 Auflösung (geschlossenes Tief ≤ 1000 hPa ohne Front im Umkreis von 300 km). Fronten ab 400 km ohne System im Umkreis
    von 300 km: Einzelfront.
+
+## Okklusionspunkt x4 am Ende eines Regenband-Astes (W21.5, vom Nutzer als wichtig bestätigt)
+
+So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/entwuerfe.py):
+1. Am Wellenpunkt (hier y2 über Dänemark) Startrichtung suchen: unter −60° … +40° um Ost die Richtung mit dem höchsten
+   mittleren Niederschlag auf den nächsten 250 km (Niederschlag ICON-EU, geglättet σ 1,2 Gitterpunkte).
+2. In 40-km-Schritten weiter, Drehung je Schritt höchstens ±24°, Bewertung = mittlerer Niederschlag 40/80/120 km voraus
+   (überbrückt kurze Lücken), keine Umkehr nach Westen (Ostkomponente ≥ 0,35).
+3. Ende, wenn der vorausliegende Niederschlag unter 0,06 mm/h fällt oder die Linie nach mindestens 250 km bis auf 160 km
+   an eine andere Front herankommt. Dann wird der nächste Punkt dieser Front angeschlossen.
+4. Die Anschlussstelle wird Okklusionspunkt (x4).
+
+## Ergänzungen W22
+
+10. **Weicher Bogen**: Berühren sich Warm- und Kaltfront ohne Wellen- oder Okklusionspunkt (Abstand ≥ 150 km zu jedem
+    Punkt), wird die gemeinsame Linie geglättet (Gauß 150–300 km, Enden fest) und erst danach am Wechsel geteilt.
+11. **Wechsel nach Druckrückgang**: Auf einem Ast vom Wellenpunkt zum Okklusionspunkt wird die Front ab der Stelle, an der der
+    Bodendruck nach seinem Maximum entlang der Linie um ΔP fällt, zur Kaltfront (ΔP 0 / 0,5 / 1 hPa). Symbole gegenläufig.
+12. **Rest der Okklusion**: Setzt eine Kaltfront an einem Okklusionspunkt an, bleibt der Teil der Okklusion Richtung Tief
+    Okklusion, der Rest jenseits des Punktes wird Warmfront.
+13. **Nummern**: k1…, w1…, o1… je Typ, von Nord nach Süd (3°-Streifen), innerhalb von West nach Ost.
