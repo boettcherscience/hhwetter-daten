@@ -61,6 +61,15 @@ def phasenname(alter_frac, beleuchtet):
     return "zunehmender Mond" if zunehmend else "abnehmender Mond"
 
 
+def naechste_phasen(jetzt, anzahl=2):
+    """Die nächsten Hauptphasen (Neumond, Erstes Viertel, Vollmond, Letztes Viertel) mit Zeitpunkt (lokal)."""
+    d = ephem.Date(jetzt.replace(tzinfo=None))
+    alle = [("Neumond", ephem.next_new_moon(d)), ("Erstes Viertel", ephem.next_first_quarter_moon(d)),
+            ("Vollmond", ephem.next_full_moon(d)), ("Letztes Viertel", ephem.next_last_quarter_moon(d))]
+    alle.sort(key=lambda x: float(x[1]))
+    return [{"name": n, "zeit": lokal(t).isoformat(timespec="minutes")} for n, t in alle[:anzahl]]
+
+
 def main(ziel):
     jetzt = datetime.now(timezone.utc)
     heute = jetzt.astimezone(TZ).date()
@@ -85,6 +94,7 @@ def main(ziel):
         "morgen": ereignisse(heute + timedelta(days=1)),
         "vollmond": nv.isoformat(timespec="minutes"),
         "neumond": nn.isoformat(timespec="minutes"),
+        "phasen": naechste_phasen(jetzt, 2),
     }
     os.makedirs(os.path.dirname(ziel) or ".", exist_ok=True)
     with open(ziel, "w", encoding="utf-8") as f:

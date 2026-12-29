@@ -6,16 +6,19 @@
 <title>Mond über Hamburg</title>
 <style>
 html,body{margin:0;font:13px/1.4 "Noto Sans",Arial,sans-serif;color:#1d2a36;background:#fff}
-.mond{display:flex;align-items:center;gap:10px;padding:7px 9px;border:1px solid #d9e0e6;border-radius:6px;background:#f7f9fb}
-svg{flex:0 0 auto;width:62px;height:62px}
-h3{margin:0 0 3px;font-size:13px;line-height:1.25}h3 span{display:block;font-weight:400;color:#4b5a66;font-size:12px}
+.mond{padding:4px 9px;border:1px solid #d9e0e6;border-radius:6px;background:#f7f9fb}
+.oben{display:flex;align-items:center;gap:10px}
+svg{flex:0 0 auto;width:52px;height:52px}
+h3{margin:0 0 1px;font-size:13px;line-height:1.25}h3 span{display:block;font-weight:400;color:#4b5a66;font-size:12px}
 .z{font-variant-numeric:tabular-nums}
-.z{font-size:12px}.z b{display:inline-block;min-width:66px;font-weight:600}
-.k{color:#4b5a66;font-size:11.5px;padding:4px 9px 0}
+.z{font-size:12px;line-height:1.25}.z b{display:inline-block;min-width:66px;font-weight:600}
+.ph{font-size:11.5px;line-height:1.25;color:#4b5a66;margin-top:2px;padding-top:2px;border-top:1px solid #e3e8ec;font-variant-numeric:tabular-nums}
+.ph b{display:inline-block;min-width:96px;font-weight:600;color:#1d2a36}
 </style>
 </head>
 <body>
 <div class="mond">
+ <div class="oben">
   <svg viewBox="-50 -50 100 100" aria-hidden="true">
     <defs>
       <radialGradient id="hell" cx="35%" cy="35%" r="75%"><stop offset="0" stop-color="#fffbe6"/><stop offset="1" stop-color="#e4dcb4"/></radialGradient>
@@ -28,8 +31,9 @@ h3{margin:0 0 3px;font-size:13px;line-height:1.25}h3 span{display:block;font-wei
     <h3 id="phase">Mond wird berechnet …</h3>
     <div class="z" id="zeiten"></div>
   </div>
+ </div>
+ <div class="ph" id="phasen"></div>
 </div>
-<div class="k" id="naechst"></div>
 <script>
 {
 const R = 46;
@@ -56,12 +60,15 @@ async function laden() {
   for (const [n, t] of ev) z.push('<div><b>' + n + '</b>' + t + ' Uhr</div>');
   if (!h.auf) z.push('<div><b>Aufgang</b>heute keiner</div>');
   if (!h.unter) z.push('<div><b>Untergang</b>heute keiner</div>');
+  // die nächsten beiden Hauptphasen hinter den Auf- und Untergangszeiten
+  const kurz = iso => new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }).replace(',', '');
+  let ph = m.phasen;
+  if (!ph) {   // ältere Daten: nur Voll- und Neumond vorhanden
+    ph = [{ name: 'Vollmond', zeit: m.vollmond }, { name: 'Neumond', zeit: m.neumond }].sort((a, b) => new Date(a.zeit) - new Date(b.zeit));
+  }
   document.getElementById('zeiten').innerHTML = z.join('');
-  const voll = new Date(m.vollmond), neu = new Date(m.neumond);
-  document.getElementById('naechst').textContent = voll < neu
-    ? 'Nächster Vollmond: ' + tag(m.vollmond) + ' Uhr'
-    : 'Nächster Neumond: ' + tag(m.neumond) + ' Uhr';
-  document.getElementById('naechst').title = 'Berechnet für Hamburg (53,55° N, 9,99° O), Oberrand des Mondes am Horizont';
+  document.getElementById('phasen').innerHTML = ph.slice(0, 2).map(p => '<div><b>' + p.name + '</b>' + kurz(p.zeit) + ' Uhr</div>').join('');
+  document.querySelector('.mond').title = 'Berechnet für Hamburg (53,55° N, 9,99° O), Oberrand des Mondes am Horizont';
 }
 laden();
 setInterval(laden, 30 * 60 * 1000);
