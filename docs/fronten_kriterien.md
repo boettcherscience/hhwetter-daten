@@ -43,3 +43,15 @@ eines 3°-Breitenstreifens von West nach Ost.
 7. An kräftigen Wellen immer beide Fronten.
 
 Umsetzung: `scripts/fronten_regeln.py`, Punktsuche: `scripts/fronten_w5.py` (`wellen`, `okklusionen`).
+
+## Ergänzung 29.12.2026 (Serie W21)
+
+8. **Gegenläufigkeit**: Warm- und Kaltfronten, die aneinanderhängen, zeigen mit ihren Symbolen immer zu entgegengesetzten
+   Seiten (Warmfront zur kalten, Kaltfront zur warmen Luft). Bestimmt wird die kalte Seite für die ganze Frontenkette
+   gemeinsam (ÄPT, 150 km beiderseits), nicht je Teilstück.
+9. **Entwicklungsphase je System** (Stull, Abb. 13.3):
+   1 Welle (offener Wellenpunkt, kein geschlossenes Tief innerhalb 300 km) · 2 junges Tief (geschlossener Kern > 990 hPa,
+   Warm- und Kaltfront innerhalb 250 km am Kern) · 3 reifes Tief (dasselbe, ≤ 990 hPa, noch keine Okklusion) ·
+   4 beginnende Okklusion (Okklusionspunkt < 600 km vom Kern) · 5 fortgeschrittene Okklusion (≥ 600 km) ·
+   6 Auflösung (geschlossenes Tief ≤ 1000 hPa ohne Front im Umkreis von 300 km). Fronten ab 400 km ohne System im Umkreis
+   von 300 km: Einzelfront.
