@@ -61,7 +61,7 @@ async function laden() {
   if (!h.auf) z.push('<div><b>Aufgang</b>heute keiner</div>');
   if (!h.unter) z.push('<div><b>Untergang</b>heute keiner</div>');
   // die nächsten beiden Hauptphasen hinter den Auf- und Untergangszeiten
-  const kurz = iso => new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }).replace(',', '');
+  const kurz = iso => new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }).replace(/,/g, '');
   let ph = m.phasen;
   if (!ph) {   // ältere Daten: nur Voll- und Neumond vorhanden
     ph = [{ name: 'Vollmond', zeit: m.vollmond }, { name: 'Neumond', zeit: m.neumond }].sort((a, b) => new Date(a.zeit) - new Date(b.zeit));

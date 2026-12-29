@@ -1,9 +1,10 @@
 """Grundregeln für die Frontenlegung (Vorgaben vom 29.12.2026), nach dem Frontenverfahren anzuwenden.
 
-1. Warm- oder Kaltfronten gehen nie in eine Front desselben Typs über: liegt eine gleichartige Front in
-   Verlängerung (Enden nah, Richtung gleich), wird daraus eine einzige Front; sonst werden die Enden getrennt.
+1. Warm- und Kaltfronten gehen nie in gleicher Richtung ineinander über (weder Kalt in Warm noch gleiche Typen):
+   liegt eine Front in Verlängerung einer anderen (Enden nah, Richtung gleich), wird daraus eine einzige Front;
+   ihr Typ richtet sich nach Länge x Stärke der beiden Teile.
 2. An einem Tief, einer Welle oder einem Okklusionspunkt (und an jedem Knoten, an dem Fronten zusammentreffen)
-   setzen höchstens eine Kalt- und eine Warmfront an; weitere gleichartige Fronten werden dort gelöst (gekürzt).
+   setzen höchstens eine Kalt- und eine Warmfront an; die schwächere gleichartige Front wird zur Okklusion.
 3. Keine S-Kurven: wechselt die Krümmung einer Front deutlich das Vorzeichen, wird sie am Wendepunkt in zwei
    Fronten mit kleiner Lücke geteilt; kurze Haken an den Enden werden abgeschnitten.
 Linien: (typ, punkte[(lon, lat)], staerke[...]) – Stärke je Punkt bleibt erhalten.
@@ -18,10 +19,17 @@ P = dict(KNOTEN_KM=90.0,      # Enden/Punkte innerhalb dieses Abstands bilden ei
          S_SCHRITT=25.0,      # Abtastung der Krümmung (km)
          S_GLATT=3,           # Glättung der Richtung (Schritte)
          TEIL_MIN=150.0,      # kürzeres Teilstück wird abgeschnitten statt geteilt (km)
-         LUECKE=45.0,         # halbe Lücke an Teilungs-/Lösestellen (km)
+         LUECKE=55.0,         # halbe Lücke an Teilungs-/Lösestellen (km)
          LOESEN=110.0,        # so weit wird ein überzähliges Ende vom Knoten zurückgenommen (km)
          MIN_KM=120.0,        # kürzere Reste fallen weg
-         GLAETTEN_KM=60.0)    # vorher: kleine Wellen der Linie glätten (Gauß entlang der Linie, km; Enden bleiben fest)
+         GLAETTEN_KM=60.0,
+         SPITZ_WINKEL=50.0,   # Regel 4: Fronten, die von einem Punkt aus spitzer als dies auseinanderlaufen, laufen aufeinander zu
+         AST_KM=250.0,
+         WELLE_KM=160.0,
+         BOGEN_ANTEIL=0.10,   # Regel 6: Ende einer Kaltfront biegt um diesen Anteil der Länge zurück
+         BOGEN_AUSSEN=0.45,   # Regel 6: der Bogen beginnt im äußeren Anteil jeder Hälfte
+         ERG_MIN=0.35,        # Regel 7: Welle gilt als kräftig ab dieser mittleren Frontstärke
+         ERG_MAX_KM=900.0)    # Regel 7: höchstens so lang wird ein ergänzter Ast      # Fronten, die bis zu so weit an einem Wellenpunkt enden, werden an ihn angeschlossen (km)        # Länge, über die die Richtung eines Astes am Knoten bestimmt wird (km)    # vorher: kleine Wellen der Linie glätten (Gauß entlang der Linie, km; Enden bleiben fest)
 
 
 def _xy(p):
@@ -64,9 +72,9 @@ def _richtung_ende(p, am_ende, km_=150.0):
     """Richtung (Einheitsvektor, in Laufrichtung nach außen) am Ende/Anfang über die letzten km_."""
     xy = _xy(p); d = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
     if am_ende:
-        j = int(np.searchsorted(d, d[-1] - km_)); v = xy[-1] - xy[min(j, len(xy) - 2)]
+        j = max(int(np.searchsorted(d, d[-1] - km_)), 0); v = xy[-1] - xy[min(j, len(xy) - 2)]
     else:
-        j = int(np.searchsorted(d, km_)); v = xy[0] - xy[max(j, 1)]
+        j = min(int(np.searchsorted(d, km_)), len(xy) - 1); v = xy[0] - xy[max(j, 1)]
     n = np.hypot(*v)
     return v / n if n > 0 else np.array([1.0, 0.0])
 
@@ -155,9 +163,12 @@ def _verbinden(lin, info):
         geaendert = False
         for i in range(len(lin)):
             for j in range(len(lin)):
-                if i == j or lin[i][0] != lin[j][0] or lin[i][0] not in ("kalt", "warm"):
+                if i == j or lin[i][0] not in ("kalt", "warm") or lin[j][0] not in ("kalt", "warm"):
                     continue
-                a, p, s = lin[i]; _, q, t = lin[j]
+                a, p, s = lin[i]; b_, q, t = lin[j]
+                if a != b_:   # Kalt/Warm in gleicher Richtung: eine Front, Typ nach Länge x Stärke
+                    gi = laenge(p) * float(np.mean(s)); gj = laenge(q) * float(np.mean(t))
+                    a = a if gi >= gj else b_
                 # Ende von i an Anfang von j (Laufrichtung beachten, sonst umdrehen)
                 for qq, tt in ((q, t), (q[::-1], t[::-1])):
                     if km(p[-1], qq[0]) <= P["KNOTEN_KM"]:
@@ -165,7 +176,7 @@ def _verbinden(lin, info):
                         if math.degrees(math.acos(max(-1, min(1, float(r1 @ r2))))) <= P["VERL_WINKEL"]:
                             lin[i] = (a, list(p) + list(qq), list(s) + list(tt))
                             del lin[j]
-                            info.append(("verbunden", a))
+                            info.append(("verbunden", a, b_))
                             geaendert = True
                             break
                 if geaendert: break
@@ -192,6 +203,7 @@ def _knoten(lin, anker, info):
         frei = [k for k in frei if k not in g]
         if len(g) > 1: gruppen.append(g)
     kuerzen = {}                                        # linie -> (vorne_km, hinten_km)
+    zu_okkl = set()
     for g in gruppen:
         for typ in ("kalt", "warm"):
             dabei = [k for k in g if lin[enden[k][0]][0] == typ]
@@ -201,11 +213,17 @@ def _knoten(lin, anker, info):
             dabei.sort(key=lambda k: (-float(np.mean(lin[enden[k][0]][2])), -laenge(lin[enden[k][0]][1])))
             for k in dabei[1:]:
                 i, am_ende, _ = enden[k]
-                v, h = kuerzen.get(i, (0.0, 0.0))
-                kuerzen[i] = (v, P["LOESEN"]) if am_ende else (P["LOESEN"], h)
-                info.append(("gelöst", typ))
+                if P.get("ZUR_OKKL", True):
+                    zu_okkl.add(i)
+                    info.append(("zur Okklusion", typ))
+                else:
+                    v, h = kuerzen.get(i, (0.0, 0.0))
+                    kuerzen[i] = (v, P["LOESEN"]) if am_ende else (P["LOESEN"], h)
+                    info.append(("gelöst", typ))
     out = []
     for i, e in enumerate(lin):
+        if i in zu_okkl:
+            e = ("okkl", e[1], e[2])
         if i in kuerzen:
             v, h = kuerzen[i]; L = laenge(e[1])
             if L - v - h >= P["MIN_KM"]:
@@ -215,7 +233,189 @@ def _knoten(lin, anker, info):
     return [e for e in out if e is not None]
 
 
-def anwenden(lin, anker=(), param=None):
+def _aus_richtung(p, am_ende, km_=None):
+    """Richtung (Einheitsvektor) vom Knoten weg in die Front hinein."""
+    return -_richtung_ende(p, am_ende, km_ or P["AST_KM"])
+
+
+def _winkel(a, b):
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(a @ b)))))
+
+
+def _gewicht(e):
+    return laenge(e[1]) * float(np.mean(e[2]))
+
+
+def _wellen(lin, wellen, info):
+    """Regel 5 (Typwechsel am Wellenpunkt) und Regel 4 (aufeinander zulaufende Fronten) an den Wellenpunkten."""
+    lin = list(lin)
+    for Y in wellen:
+        Y = (float(Y[0]), float(Y[1]))
+        # durchlaufende Fronten am Wellenpunkt teilen
+        neu = []
+        for e in lin:
+            a, p, st = e
+            if a in ("kalt", "warm") and len(p) > 2:
+                d = [km(q, Y) for q in p]; j = int(np.argmin(d))
+                dd = _dist(p)
+                if d[j] <= P["WELLE_KM"] and dd[j] > P["WELLE_KM"] and dd[-1] - dd[j] > P["WELLE_KM"]:
+                    neu += [(a, list(p[:j + 1]), list(st[:j + 1])), (a, list(p[j:]), list(st[j:]))]
+                    info.append(("am Wellenpunkt geteilt", a))
+                    continue
+            neu.append(e)
+        lin = neu
+        # Äste: Fronten mit einem Ende am Wellenpunkt (Ende genau auf den Punkt setzen, Ast zeigt vom Punkt weg)
+        aeste = []
+        for i, (a, p, st) in enumerate(lin):
+            if a not in ("kalt", "warm"):
+                continue
+            if km(p[0], Y) <= P["WELLE_KM"]:
+                lin[i] = (a, [Y] + list(p[1:]), st); aeste.append(i)
+            elif km(p[-1], Y) <= P["WELLE_KM"]:
+                lin[i] = (a, list(p[::-1][:-1]) and [Y] + list(p[::-1][1:]), list(st[::-1])); aeste.append(i)
+        # Regel 4: spitz zueinander laufende Äste – der schwächere fällt weg
+        weg = set()
+        geaendert = True
+        while geaendert:
+            geaendert = False
+            rest = [i for i in aeste if i not in weg]
+            for x in range(len(rest)):
+                for y in range(x + 1, len(rest)):
+                    i, j = rest[x], rest[y]
+                    if _winkel(_aus_richtung(lin[i][1], False), _aus_richtung(lin[j][1], False)) < P["SPITZ_WINKEL"]:
+                        weg.add(i if _gewicht(lin[i]) < _gewicht(lin[j]) else j)
+                        info.append(("spitz, schwächere weg", "Welle"))
+                        geaendert = True
+                        break
+                if geaendert: break
+        rest = sorted([i for i in aeste if i not in weg], key=lambda i: -_gewicht(lin[i]))
+        # Regel 5: die zwei kräftigsten Äste – nach Osten weiterführender Ast Warm-, der andere Kaltfront
+        if len(rest) >= 2:
+            i, j = rest[0], rest[1]
+            ost = lambda k: float(_aus_richtung(lin[k][1], False)[0])  # noqa: E731
+            w, c = (i, j) if ost(i) >= ost(j) else (j, i)
+            for k, typ in ((w, "warm"), (c, "kalt")):
+                if lin[k][0] != typ:
+                    info.append(("Typwechsel am Wellenpunkt", lin[k][0], "->", typ))
+                lin[k] = (typ, lin[k][1], lin[k][2])
+            for k in rest[2:]:
+                lin[k] = ("okkl", lin[k][1], lin[k][2]); info.append(("weiterer Ast zur Okklusion", "Welle"))
+        lin = [e for k, e in enumerate(lin) if k not in weg]
+    return lin
+
+
+def _spitz(lin, info):
+    """Regel 4 an allen übrigen Knoten: zwei Fronten, die vom gemeinsamen Ende aus spitz auseinanderlaufen."""
+    lin = list(lin)
+    weg = set()
+    enden = [(i, am, (e[1][-1] if am else e[1][0])) for i, e in enumerate(lin) if e[0] in ("kalt", "warm") for am in (False, True)]
+    for x in range(len(enden)):
+        for y in range(x + 1, len(enden)):
+            i, ai, qi = enden[x]; j, aj, qj = enden[y]
+            if i == j or i in weg or j in weg or km(qi, qj) > P["KNOTEN_KM"]:
+                continue
+            if _winkel(_aus_richtung(lin[i][1], ai), _aus_richtung(lin[j][1], aj)) < P["SPITZ_WINKEL"]:
+                weg.add(i if _gewicht(lin[i]) < _gewicht(lin[j]) else j)
+                info.append(("spitz, schwächere weg", "Knoten"))
+    return [e for k, e in enumerate(lin) if k not in weg]
+
+
+def _links(p):
+    """Linke Normale (Einheitsvektoren) je Punkt im lokalen km-System."""
+    xy = _xy(p)
+    t = np.gradient(xy, axis=0)
+    t /= np.maximum(np.hypot(t[:, 0], t[:, 1]), 1e-9)[:, None]
+    return np.c_[-t[:, 1], t[:, 0]]
+
+
+def _verschieben(p, dxy_km):
+    p = np.asarray(p, float); la0 = math.radians(float(np.mean(p[:, 1])))
+    return [(float(lo + dx / (111.2 * math.cos(la0))), float(la + dy / 111.2)) for (lo, la), (dx, dy) in zip(p, dxy_km)]
+
+
+def ausrichten(lin, theta):
+    """Laufrichtung so legen, dass die Zugrichtung links liegt (Symbole links):
+    Kaltfront zieht zur warmen Seite, Warmfront zur kalten. theta(lon, lat) = ÄPT."""
+    out = []
+    for a, p, st in lin:
+        if a in ("kalt", "warm") and len(p) >= 3:
+            n = _links(p); P_ = np.asarray(p, float); la0 = math.radians(float(np.mean(P_[:, 1])))
+            d = 0.0
+            for k in range(0, len(p), max(1, len(p) // 12)):
+                ql = (P_[k, 0] + n[k, 0] * 80 / (111.2 * math.cos(la0)), P_[k, 1] + n[k, 1] * 80 / 111.2)
+                qr = (P_[k, 0] - n[k, 0] * 80 / (111.2 * math.cos(la0)), P_[k, 1] - n[k, 1] * 80 / 111.2)
+                d += theta(*ql) - theta(*qr)                       # > 0: links wärmer
+            links_warm = d > 0
+            if (a == "kalt") != links_warm:
+                p, st = list(p)[::-1], list(st)[::-1]
+        out.append((a, list(p), list(st)))
+    return out
+
+
+def kaltfront_bogen(lin, fest=()):
+    """Regel 6: Kaltfronten wölben sich in Zugrichtung vor – in Zugrichtung gesehen biegt das rechte Ende nach
+    rechts, das linke nach links (beide Enden bleiben zurück). An Wellen-/Okklusionspunkten hängende Enden bleiben fest."""
+    out = []
+    for a, p, st in lin:
+        if a != "kalt" or len(p) < 4:
+            out.append((a, p, st)); continue
+        L = laenge(p)
+        d = _dist(p); t = 2 * d / max(L, 1e-9) - 1                     # −1 … +1 entlang der Linie
+        n = _links(p)                                                 # Zugrichtung (links)
+        a0 = 1 - P["BOGEN_AUSSEN"]
+        w = np.clip((np.abs(t) - a0) / (1 - a0), 0, 1) ** 2           # nur äußere Teile, zum Ende hin stärker
+        fest_a = any(km(p[0], q) <= P["WELLE_KM"] for q in fest)
+        fest_e = any(km(p[-1], q) <= P["WELLE_KM"] for q in fest)
+        if fest_a: w = np.where(t < 0, 0, w)
+        if fest_e: w = np.where(t > 0, 0, w)
+        off = -P["BOGEN_ANTEIL"] * L * w                              # zurück, gegen die Zugrichtung
+        out.append((a, _verschieben(p, n * off[:, None]), st))
+    return out
+
+
+def welle_ergaenzen(lin, wellen, signal, info):
+    """Regel 7: an kräftigen Wellen immer Warm- UND Kaltfront. Fehlt ein Ast, wird er vom Wellenpunkt aus entlang
+    des stärksten Frontsignals (signal(lon, lat), 0…1) gelegt: Kaltfront nach Süden/Westen, Warmfront nach Osten."""
+    lin = list(lin)
+    for Y in wellen:
+        Y = (float(Y[0]), float(Y[1]))
+        aeste = [(i, e) for i, e in enumerate(lin) if e[0] in ("kalt", "warm") and
+                 (km(e[1][0], Y) <= P["WELLE_KM"] or km(e[1][-1], Y) <= P["WELLE_KM"])]
+        if len(aeste) != 1:
+            continue
+        i, (a, p, st) = aeste[0]
+        if float(np.mean(st)) < P["ERG_MIN"]:
+            continue
+        am_ende = km(p[-1], Y) < km(p[0], Y)
+        r = _aus_richtung(p, am_ende)                                 # Richtung des vorhandenen Astes (km-System)
+        neu_typ = "kalt" if a == "warm" else "warm"
+        # Startrichtung: Kaltfront nach Südwesten, Warmfront nach Osten/Südosten; ungefähr gegenüber dem Ast
+        ziel = np.array([-0.7, -0.7]) if neu_typ == "kalt" else np.array([0.85, -0.5])
+        h = -r + 1.2 * ziel; h /= np.hypot(*h)
+        q = np.array(Y, float); pts = [tuple(q)]; sts = []
+        s0 = signal(*Y); L = 0.0
+        while L < P["ERG_MAX_KM"]:
+            best = None
+            for dw in np.radians(np.arange(-30, 31, 7.5)):
+                c, s_ = math.cos(dw), math.sin(dw)
+                hh = np.array([c * h[0] - s_ * h[1], s_ * h[0] + c * h[1]])
+                la0 = math.radians(q[1])
+                qq = q + np.array([hh[0] * 40 / (111.2 * math.cos(la0)), hh[1] * 40 / 111.2])
+                v = signal(*qq) - 0.002 * abs(math.degrees(dw))      # leichte Bevorzugung gerader Fortsetzung
+                if best is None or v > best[0]:
+                    best = (v, qq, hh)
+            v, q, h = best
+            if v < max(0.25, 0.45 * s0):
+                break
+            pts.append(tuple(q)); sts.append(float(np.clip(v, 0.06, 1))); L += 40
+        if L >= P["MIN_KM"]:
+            sts = [sts[0]] + sts
+            lin.append((neu_typ, pts, sts))
+            info.append(("Ast ergänzt", neu_typ, round(L)))
+    return lin
+
+
+def anwenden(lin, anker=(), param=None, wellen=()):
     """lin: Linien (typ, punkte, staerke); anker: Punkte (lon, lat) von Tiefs, Wellen- und Okklusionspunkten.
     Gibt (neue Linien, Protokoll) zurück."""
     if param: P.update(param)
@@ -227,12 +427,15 @@ def anwenden(lin, anker=(), param=None):
     for e in lin:                                                 # Regel 3
         neu += _s_teilen(e, info)
     lin = [e for e in neu if e is not None and laenge(e[1]) >= P["MIN_KM"]]
+    lin = _wellen(lin, list(wellen), info)                        # Regel 5 und 4 an den Wellenpunkten
+    lin = _spitz(lin, info)                                       # Regel 4 an den übrigen Knoten
+    lin = [e for e in lin if laenge(e[1]) >= P["MIN_KM"]]
     lin = _knoten(lin, list(anker), info)                         # Regel 2
     lin = _knoten(lin, [], info)                                  # nach dem Lösen nochmals (Rest Regel 1)
     return lin, info
 
 
-def pruefen(lin, anker=()):
+def pruefen(lin, anker=(), wellen=()):
     """Zählt Verstöße: Fronten mit S-Kurve/Endhaken und Knoten mit zwei gleichen Fronttypen."""
     s = 0
     for e in lin:
@@ -242,4 +445,10 @@ def pruefen(lin, anker=()):
             s += 1
     k = []
     _knoten([_norm(e) for e in lin], list(anker), k)
-    return {"S": s, "Knoten": len(k)}
+    v = []
+    _verbinden([_norm(e) for e in lin], v)
+    w = []
+    _wellen([_norm(e) for e in lin], list(wellen), w)
+    sp = []
+    _spitz([_norm(e) for e in lin], sp)
+    return {"S": s, "Knoten": len(k), "Übergang": len(v), "Welle": len([x for x in w if x[0] != "weiterer Ast zur Okklusion"]), "spitz": len(sp)}
