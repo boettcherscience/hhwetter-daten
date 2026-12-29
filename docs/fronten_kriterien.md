@@ -106,3 +106,9 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
 21. **Verstärkung an Systemen**: Fronten mit einem Ende ≤ 200 km an Wellen-/Okklusionspunkt oder Tiefkern: Stärke + B
     (0,25/0,4), über 550 km abklingend, nahe am Punkt mindestens 0,15 + B.
 22. **Okklusionssymbole** paarweise, Abstand = Symbolgröße (berühren sich).
+
+## Ergänzung W26 (Basis W25.3, vom Nutzer gewählt)
+
+23. **Einbiegen am tiefen Ende**: Das Ende einer Front mit dem tieferen Bodendruck (Unterschied der Enden ≥ 0,5 hPa) biegt
+    weich gegen den Uhrzeigersinn ein (zum Ende hin gesehen nach links). Versatz = A · (f · L) · u² auf dem letzten Anteil f
+    der Länge (A 8–20 %, f 40–60 %). Enden an Wellen-/Okklusionspunkten bleiben unverändert.
