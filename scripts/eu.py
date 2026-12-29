@@ -694,11 +694,14 @@ def main():
             t8, r8, u8, v8 = pl("T"), pl("RELHUM"), pl("U"), pl("V")
             if all(x is not None for x in (t8, r8, u8, v8)):
                 try:
-                    import fronten_demo as FDM          # Verfahren K4.7.3 + W9.4 (abgenommen 27.12.2026)
-                    fr, _fd = FDM.live_fronten_daten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne, T2)
+                    import fronten_demo as FDM
+                    import fronten_w28 as FW            # Verfahren W28.4 (abgenommen 29.12.2026), Regeln in docs/fronten_kriterien.md
+                    _fd = FW.erste_runde(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne, T2,
+                                         [dict(k) for k in anzeige])
                     fr_daten[key] = _fd
+                    fr = FDM.fc_aus_linien(_fd[7])       # vorläufig; das Regelwerk läuft nach der Verfolgung der Punkte
                 except Exception as e:  # noqa: BLE001
-                    B.log("Fronten K4.7.3/W9.4 fehlgeschlagen, Verfahren V5.4:", repr(e))
+                    B.log("Fronten W28.4 fehlgeschlagen, Verfahren V5.4:", repr(e))
                     try:
                         fr = FDM.live_fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne)
                     except Exception as e2:  # noqa: BLE001
@@ -763,17 +766,18 @@ def main():
             xs_t = FZ.verfolgen(ks, [[(x[1][0], x[1][1], x) for x in fr_daten[k][5]] for k in ks])
             ys_t = FZ.verfolgen(ks, [[(y[1][0], y[1][1], y) for y in fr_daten[k][6]] for k in ks])
             neu_gelegt = 0
+            import fronten_w28 as FW
             for h, k in enumerate(ks):
-                F_, lin4, t2k, xs, ys, xs0, ys0 = fr_daten[k]
+                xs, ys, xs0, ys0 = fr_daten[k][3], fr_daten[k][4], fr_daten[k][5], fr_daten[k][6]
                 fx = [(p[3][0], (p[1], p[2]), p[3][2]) for p in xs_t[h]]
                 fy = [(p[3][0], (p[1], p[2]), p[3][2]) for p in ys_t[h]]
-                if FZ.anders(fx, xs0) or FZ.anders(fy, ys0):
-                    try:
-                        fc2, xs, ys = FDM.fronten_zweite_runde(fr_daten[k], (fx, fy))
-                        json.dump(fc2, open(os.path.join(OUT, f"{k}_fronten.json"), "w"), separators=(",", ":"))
-                        neu_gelegt += 1
-                    except Exception as e:  # noqa: BLE001
-                        B.log("Fronten zweite Runde", k, "fehlgeschlagen:", repr(e))
+                try:                                     # Regelwerk W28.4, mit den verfolgten Punkten, wenn sie abweichen
+                    fest = (fx, fy) if (FZ.anders(fx, xs0) or FZ.anders(fy, ys0)) else None
+                    fc2, xs, ys = FW.legen(fr_daten[k], fest)
+                    json.dump(fc2, open(os.path.join(OUT, f"{k}_fronten.json"), "w"), separators=(",", ":"))
+                    neu_gelegt += fest is not None
+                except Exception as e:  # noqa: BLE001
+                    B.log("Fronten Regelwerk W28.4", k, "fehlgeschlagen:", repr(e))
                 pk = []
                 for art, liste, spur in (("x", xs, xs_t[h]), ("y", ys, ys_t[h])):
                     for p in liste:
