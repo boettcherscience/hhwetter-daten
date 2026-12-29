@@ -88,6 +88,7 @@ def wellen():
     for t in TIEFS:
         q = (t["lon"], t["lat"])
         if t in REIF: continue
+        if t["hpa"] <= KERN_ALS_TIEF: continue      # tiefer geschlossener Kern = Tief, kein Wellenpunkt
         if front_abstand(q) < 200 and im_niederschlag(q):
             k.append((1.0 + t["klar"], q, f'Kern {t["hpa"]} hPa, Klarheit {t["klar"]}'))
     # (2) offene Wellen: Druckminimum entlang einer Front (Tiefe ≥ 0,3 hPa gegenüber ±250 km), im Niederschlag,
@@ -101,7 +102,9 @@ def wellen():
             links = [pr[j] for j in nb if d[j] < d[i]]; rechts = [pr[j] for j in nb if d[j] > d[i]]
             if not links or not rechts: continue
             tiefe = min(min(links), min(rechts)) - pr[i]
-            if tiefe >= 0.3 and pr[i] == min(pr[max(0, i - 3):i + 4]) and im_niederschlag(p[i]) \
+            if KERN_ALS_TIEF > 0 and any(t["hpa"] <= KERN_ALS_TIEF and F.km(p[i], (t["lon"], t["lat"])) < WELLE_ABSTAND_TIEF for t in TIEFS):
+                continue                                    # am Tief selbst ist es ein Tiefkern, keine Welle
+            if tiefe >= MIN_WELLENTIEFE and pr[i] == min(pr[max(0, i - 3):i + 4]) and im_niederschlag(p[i]) \
                     and F.probe(F.LAP, *F.rc(*p[i])) > 0:
                 k.append((0.5 + tiefe, p[i], f'offene Welle, {tiefe:.1f} hPa tiefer als die Front daneben'))
     return k
@@ -111,7 +114,7 @@ def okklusionen():
     250–1100 km vom Kern."""
     L = gaussian_filter(F.LAP, 1.0); k = []
     kand = []
-    for r, c in np.argwhere((L == maximum_filter(L, size=9)) & (L > np.percentile(L, 80)) & F.ok):
+    for r, c in np.argwhere((L == maximum_filter(L, size=9)) & (L > np.percentile(L, OKKL_PERZ)) & F.ok):
         q = (float(F.lo[r, c]), float(F.la[r, c]))
         if front_abstand(q) > 150 or not im_niederschlag(q): continue
         if q[0] < -22.0 or q[0] > 43.5 or q[1] > 69.8 or q[1] < 30.5: continue     # nicht am Kartenrand
@@ -119,7 +122,7 @@ def okklusionen():
         kand.append((float(L[r, c]), q))
     for t in REIF:
         T = (t["lon"], t["lat"])
-        c = [(w, q) for w, q in kand if 250 < F.km(q, T) < 1100 and
+        c = [(w, q) for w, q in kand if OKKL_KM[0] < F.km(q, T) < OKKL_KM[1] and
              min(REIF, key=lambda s: F.km(q, (s["lon"], s["lat"]))) is t]
         if c:
             w, q = max(c)
@@ -137,6 +140,11 @@ def nordsued(liste):
 
 
 
+KERN_ALS_TIEF = 0.0          # Kerne mit Druck <= diesem Wert gelten als Tief, nicht als Wellenpunkt (0 = aus)
+WELLE_ABSTAND_TIEF = 300.0   # offene Welle frühestens so weit von einem solchen Tief (km)
+MIN_WELLENTIEFE = 0.3        # offene Welle: so viel hPa tiefer als die Front daneben
+OKKL_PERZ = 80               # Okklusionspunkt: Trog-Maximum über diesem Perzentil des Laplace-Drucks
+OKKL_KM = (250.0, 1100.0)    # Okklusionspunkt: Abstand zum Kern (km)
 KURZ_BEHALTEN = ZWEITER = ABSCHNITTE = False
 MIN_WELLE = 60.0
 

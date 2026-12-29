@@ -249,13 +249,29 @@ def _gewicht(e):
 def _wellen(lin, wellen, info):
     """Regel 5 (Typwechsel am Wellenpunkt) und Regel 4 (aufeinander zulaufende Fronten) an den Wellenpunkten."""
     lin = list(lin)
+    # Front zwischen zwei Wellenpunkten (Wellenkette): in der Mitte teilen, damit jede Welle ihren eigenen Ast hat –
+    # westlich die Warmfront der westlichen Welle, östlich die Kaltfront der östlichen Welle
+    W_ = [(float(Y[0]), float(Y[1])) for Y in wellen]
+    neu = []
+    for e in lin:
+        a, p, st = e
+        if a in ("kalt", "warm", "okkl") and len(p) > 3 and len(W_) > 1:
+            ya = min(W_, key=lambda Y: km(p[0], Y)); yb = min(W_, key=lambda Y: km(p[-1], Y))
+            if ya != yb and km(p[0], ya) <= P["WELLE_KM"] and km(p[-1], yb) <= P["WELLE_KM"]:
+                L = laenge(p); g = P["LUECKE"]
+                if L > 2 * (P["MIN_KM"] + g):
+                    neu += [t for t in (_ausschnitt(e, 0, L / 2 - g), _ausschnitt(e, L / 2 + g, L)) if t]
+                    info.append(("Front zwischen zwei Wellen geteilt", a))
+                    continue
+        neu.append(e)
+    lin = neu
     for Y in wellen:
         Y = (float(Y[0]), float(Y[1]))
         # durchlaufende Fronten am Wellenpunkt teilen
         neu = []
         for e in lin:
             a, p, st = e
-            if a in ("kalt", "warm") and len(p) > 2:
+            if a in ("kalt", "warm", "okkl") and len(p) > 2:
                 d = [km(q, Y) for q in p]; j = int(np.argmin(d))
                 dd = _dist(p)
                 if d[j] <= P["WELLE_KM"] and dd[j] > P["WELLE_KM"] and dd[-1] - dd[j] > P["WELLE_KM"]:
@@ -267,7 +283,7 @@ def _wellen(lin, wellen, info):
         # Äste: Fronten mit einem Ende am Wellenpunkt (Ende genau auf den Punkt setzen, Ast zeigt vom Punkt weg)
         aeste = []
         for i, (a, p, st) in enumerate(lin):
-            if a not in ("kalt", "warm"):
+            if a not in ("kalt", "warm", "okkl"):
                 continue
             if km(p[0], Y) <= P["WELLE_KM"]:
                 lin[i] = (a, [Y] + list(p[1:]), st); aeste.append(i)
@@ -291,9 +307,12 @@ def _wellen(lin, wellen, info):
         rest = sorted([i for i in aeste if i not in weg], key=lambda i: -_gewicht(lin[i]))
         # Regel 5: die zwei kräftigsten Äste – nach Osten weiterführender Ast Warm-, der andere Kaltfront
         if len(rest) >= 2:
-            i, j = rest[0], rest[1]
-            ost = lambda k: float(_aus_richtung(lin[k][1], False)[0])  # noqa: E731
-            w, c = (i, j) if ost(i) >= ost(j) else (j, i)
+            # Warmfront = der am weitesten nach Osten weiterführende Ast, Kaltfront = der am weitesten nach
+            # Südwesten/Westen führende der übrigen; weitere Äste werden Okklusion
+            ri = {k: _aus_richtung(lin[k][1], False) for k in rest}
+            w = max(rest, key=lambda k: float(ri[k][0]))
+            c = max([k for k in rest if k != w], key=lambda k: float(-ri[k][0] - 0.6 * ri[k][1]))
+            rest = [w, c] + [k for k in rest if k not in (w, c)]
             for k, typ in ((w, "warm"), (c, "kalt")):
                 if lin[k][0] != typ:
                     info.append(("Typwechsel am Wellenpunkt", lin[k][0], "->", typ))
@@ -428,7 +447,8 @@ def anwenden(lin, anker=(), param=None, wellen=()):
         neu += _s_teilen(e, info)
     lin = [e for e in neu if e is not None and laenge(e[1]) >= P["MIN_KM"]]
     lin = _wellen(lin, list(wellen), info)                        # Regel 5 und 4 an den Wellenpunkten
-    lin = _spitz(lin, info)                                       # Regel 4 an den übrigen Knoten
+    if P.get("REGEL4", True):
+        lin = _spitz(lin, info)                                   # Regel 4 an den übrigen Knoten
     lin = [e for e in lin if laenge(e[1]) >= P["MIN_KM"]]
     lin = _knoten(lin, list(anker), info)                         # Regel 2
     lin = _knoten(lin, [], info)                                  # nach dem Lösen nochmals (Rest Regel 1)
