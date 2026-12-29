@@ -85,3 +85,13 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
 15. **Okklusion biegt nach links**: In Richtung Tief (Ende näher an einem Tief ≤ 1000 hPa innerhalb 700 km, sonst vom
     x-Punkt weg, sonst zum tieferen Druck) wird die Okklusion nach links versetzt: Versatz = A · Länge · (s/Länge)²,
     A = 10–20 %, am Anfang tangential.
+
+## Ergänzungen W24
+
+16. **Fronten ziehen mit der 850-hPa-Strömung**: Mittlere Windkomponente quer zur Front (850 hPa) zur warmen Seite
+    (> Schwelle, 1–3 m/s) = Kaltfront, zur kalten Seite = Warmfront. Umgedrehte Fronten wölben sich als Kaltfront in
+    Zugrichtung (Regel 6). Konflikt: Mit der Regel für alle Fronten wird k3 (y2→x4) wieder Warmfront und w4 südlich x4
+    Kaltfront (Querwind ca. 14 m/s zur kalten Seite) – Variante „nur freie Fronten“ lässt die Punktäste unverändert.
+17. **Knickgrenze**: Richtungsänderung über 150 km höchstens 30–60°. Liegt der Knick im äußeren Drittel einer Front ohne
+    festen Punkt am Ende, wird der Endhaken abgeschnitten, sonst wird örtlich geglättet.
+18. **Symbolgröße** folgt der Liniendicke: Größe (Grad) = 0,10 + 0,11 · Liniendicke (pt).
