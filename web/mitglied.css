@@ -106,3 +106,5 @@ body.dkg #zeit .kn{position:relative;z-index:2;background:#fff}
 body.dkg #spur{margin-left:48px;margin-right:6px;padding-left:4px}
 @media(max-width:900px){body.dkg #spur{margin-left:0}}
 #mstand{margin-top:1px}
+/* Nadel am eigenen Ort nicht zeigen; der eigene Ort steht in der Spalte links */
+body.dkg .mpin{display:none}

@@ -189,7 +189,7 @@ const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
 const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
 if (DKG) {
   document.body.classList.add('dkg');
-  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=5">');
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=6">');
   for (const id of ['e-str', 'e-strname', 'e-iso', 'e-himmel']) document.getElementById(id).checked = false;
 }
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
