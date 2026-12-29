@@ -1546,7 +1546,22 @@ def zeit_glaetten_dateien(ordner, stunden):
     pfade = [os.path.join(ordner, f"{k}_fronten.json") for k in stunden]
     da = [os.path.exists(x) for x in pfade]
     lin = [linien_aus_fc(json.load(open(x))) if ok else [] for x, ok in zip(pfade, da)]
-    neu = zeit_glaetten_mehrfach(lin)
+
+    def sauber(l):                                   # nur Linien mit ≥ 3 Punkten und passender Stärkeliste
+        out = []
+        for a, p, st in l:
+            p = [tuple(q) for q in p]
+            if len(p) < 3 or _laenge_ll(p) < 50: continue
+            st = list(st) if len(st) == len(p) else [float(np.mean(st)) if len(st) else 0.6] * len(p)
+            out.append((a, p, st))
+        return out
+    lin = [sauber(l) for l in lin]
+    try:
+        neu = zeit_glaetten_mehrfach(lin)
+    except Exception:  # noqa: BLE001
+        import traceback
+        print("Zeitliche Glättung: Fehler", traceback.format_exc(limit=-3).replace("\n", " | ")[-600:], flush=True)
+        raise
     for x, ok, l in zip(pfade, da, neu):
         if ok:
             json.dump(fc_aus_linien(l, symbole=True), open(x, "w"), separators=(",", ":"))
