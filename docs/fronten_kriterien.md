@@ -109,6 +109,7 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
 
 ## Ergänzung W26 (Basis W25.3, vom Nutzer gewählt)
 
-23. **Einbiegen am tiefen Ende**: Das Ende einer Front mit dem tieferen Bodendruck (Unterschied der Enden ≥ 0,5 hPa) biegt
-    weich gegen den Uhrzeigersinn ein (zum Ende hin gesehen nach links). Versatz = A · (f · L) · u² auf dem letzten Anteil f
-    der Länge (A 8–20 %, f 40–60 %). Enden an Wellen-/Okklusionspunkten bleiben unverändert.
+23. **Eindrehen am tiefen Ende** (Fassung W27, ersetzt den Querversatz aus W26): Auf den letzten 30 % zum Ende mit dem
+    tieferen Bodendruck (Unterschied der Enden ≥ 0,5 hPa) dreht die Richtung der Front gegen den Uhrzeigersinn, um so
+    stärker, je näher das Ende: Drehwinkel = W · u^p (u = 0 … 1 über die 30 %, W 25–60°, p 2 oder 3). Die Linie wird aus den
+    gedrehten Teilstücken neu zusammengesetzt (Längen bleiben). Enden an Wellen-/Okklusionspunkten bleiben unverändert.
