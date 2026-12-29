@@ -76,3 +76,12 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
 12. **Rest der Okklusion**: Setzt eine Kaltfront an einem Okklusionspunkt an, bleibt der Teil der Okklusion Richtung Tief
     Okklusion, der Rest jenseits des Punktes wird Warmfront.
 13. **Nummern**: k1…, w1…, o1… je Typ, von Nord nach Süd (3°-Streifen), innerhalb von West nach Ost.
+
+## Ergänzungen W23
+
+14. **Bogen am Okklusionspunkt**: Setzt am Okklusionspunkt eine Kaltfront an, werden Kaltfront und Okklusion gemeinsam
+    geglättet (Gauß 150–250 km, Enden fest) und so verschoben, dass der Bogen durch den x-Punkt läuft. Die Okklusion setzt
+    die Symbolseite der Kaltfront fort.
+15. **Okklusion biegt nach links**: In Richtung Tief (Ende näher an einem Tief ≤ 1000 hPa innerhalb 700 km, sonst vom
+    x-Punkt weg, sonst zum tieferen Druck) wird die Okklusion nach links versetzt: Versatz = A · Länge · (s/Länge)²,
+    A = 10–20 %, am Anfang tangential.
