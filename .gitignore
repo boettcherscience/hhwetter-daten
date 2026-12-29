@@ -2,3 +2,6 @@ sat_roh/
 d2cache/
 gribcache/
 __pycache__/
+site/
+stationen/
+satfluss.npz
