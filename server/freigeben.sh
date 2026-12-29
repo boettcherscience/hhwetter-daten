@@ -2,6 +2,7 @@
 # Neue Version der Wetterkarte prüfen und – nur nach Bestätigung – übernehmen. Aufruf als root:
 #   bash /srv/hhwetter/code/server/freigeben.sh
 set -euo pipefail
+cd /srv/hhwetter                 # nicht in /root arbeiten (Rechte des Benutzers hhw)
 C=/srv/hhwetter/code
 runuser -u hhw -- git -C "$C" fetch -q origin main
 alt=$(runuser -u hhw -- git -C "$C" rev-parse HEAD); neu=$(runuser -u hhw -- git -C "$C" rev-parse origin/main)
@@ -14,7 +15,7 @@ echo; read -r -p "Diese Version übernehmen? (ja/nein) " a
 r_alt=$(sha1sum < "$C/requirements.txt")
 runuser -u hhw -- git -C "$C" reset -q --hard "$neu"
 if [ "$r_alt" != "$(sha1sum < "$C/requirements.txt")" ]; then
-  runuser -u hhw -- env HOME=/srv/hhwetter UV_PYTHON_INSTALL_DIR=/srv/hhwetter/python /srv/hhwetter/uvenv/bin/uv pip install -q --python /srv/hhwetter/venv/bin/python -r "$C/requirements.txt"
+  runuser -u hhw -- env HOME=/srv/hhwetter UV_NO_CONFIG=1 UV_CACHE_DIR=/srv/hhwetter/.cache/uv UV_PYTHON_INSTALL_DIR=/srv/hhwetter/python /srv/hhwetter/uvenv/bin/uv pip install -q --python /srv/hhwetter/venv/bin/python -r "$C/requirements.txt"
   echo "Python-Pakete aktualisiert."
 fi
 echo "Übernommen: ${neu:0:7}. Der nächste Lauf (innerhalb von 5 min) rechnet damit."
