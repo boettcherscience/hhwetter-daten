@@ -1321,7 +1321,12 @@ def main():
     cl = G(get("CLCT", lead)) / 100.0
     kerne = E.druckkerne(pm)
     F = Felder(t8, r8, u8, v8, pm, rr, cl, kerne)
-    np.savez_compressed(os.path.join(ZIEL, "felder.npz"), t8=t8[::8, ::8].astype(np.float32), r8=r8[::8, ::8].astype(np.float32),
+    try:
+        t2 = G(get("T_2M", lead)) - 273.15
+    except Exception:  # noqa: BLE001
+        t2 = np.full(GLAT.shape, np.nan, np.float32)
+    np.savez_compressed(os.path.join(ZIEL, "felder.npz"), t2=np.asarray(t2)[::8, ::8].astype(np.float32),
+                        t8=t8[::8, ::8].astype(np.float32), r8=r8[::8, ::8].astype(np.float32),
                         u8=u8[::8, ::8].astype(np.float32), v8=v8[::8, ::8].astype(np.float32), pm=pm[::8, ::8].astype(np.float32),
                         rr=rr[::8, ::8].astype(np.float32), cl=cl[::8, ::8].astype(np.float32), kerne=json.dumps(kerne))
     erg = verfahren_runde5(F, kerne)
