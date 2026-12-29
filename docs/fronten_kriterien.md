@@ -136,3 +136,10 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
     dass das neue Ende nicht in höheren Druck kommt (100/66/33 % des Winkels).
 28. **Fluchtende Fronten verbinden**: vor einem freien Ende in gleicher Richtung (±25°) liegende Front, deren Ende zurück
     zeigt, 150–400 (600) km entfernt: Verbindung über einen weichen Bogen.
+
+## Live seit 29.12.2026 abends: Verfahren W33.6
+
+Gewichte ÄPT 0,30 · Windsprung 0,15 · Temperaturgradient 850 hPa 0,25 · Boden 0,10 (Rest anteilig), ÄPT-Glättung ~160 km,
+Regeln 1–28 mit Einbiegen ≤ 30° nur bei Druckfall, Wölbung 8 %, Okklusion links 5 %, Verbinden ≤ 400 km,
+Knotenregel und Abstandsverfahren 45 km – im Livebetrieb zusätzlich noch einmal nach der zeitlichen Glättung.
+Code: scripts/fronten_w28.py (Name historisch), Aufruf in scripts/eu.py.

@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 56 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 57 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -695,13 +695,13 @@ def main():
             if all(x is not None for x in (t8, r8, u8, v8)):
                 try:
                     import fronten_demo as FDM
-                    import fronten_w28 as FW            # Verfahren W28.4 (abgenommen 29.12.2026), Regeln in docs/fronten_kriterien.md
+                    import fronten_w28 as FW            # Verfahren W33.6 (abgenommen 29.12.2026), Regeln in docs/fronten_kriterien.md
                     _fd = FW.erste_runde(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne, T2,
                                          [dict(k) for k in anzeige])
                     fr_daten[key] = _fd
                     fr = FDM.fc_aus_linien(_fd[7])       # vorläufig; das Regelwerk läuft nach der Verfolgung der Punkte
                 except Exception as e:  # noqa: BLE001
-                    B.log("Fronten W28.4 fehlgeschlagen, Verfahren V5.4:", repr(e))
+                    B.log("Fronten W33.6 fehlgeschlagen, Verfahren V5.4:", repr(e))
                     try:
                         fr = FDM.live_fronten(G(t8), G(r8), G(u8), G(v8), G(pm) / 100.0, RR, c, kerne)
                     except Exception as e2:  # noqa: BLE001
@@ -771,13 +771,13 @@ def main():
                 xs, ys, xs0, ys0 = fr_daten[k][3], fr_daten[k][4], fr_daten[k][5], fr_daten[k][6]
                 fx = [(p[3][0], (p[1], p[2]), p[3][2]) for p in xs_t[h]]
                 fy = [(p[3][0], (p[1], p[2]), p[3][2]) for p in ys_t[h]]
-                try:                                     # Regelwerk W28.4, mit den verfolgten Punkten, wenn sie abweichen
+                try:                                     # Regelwerk W33.6, mit den verfolgten Punkten, wenn sie abweichen
                     fest = (fx, fy) if (FZ.anders(fx, xs0) or FZ.anders(fy, ys0)) else None
                     fc2, xs, ys = FW.legen(fr_daten[k], fest)
                     json.dump(fc2, open(os.path.join(OUT, f"{k}_fronten.json"), "w"), separators=(",", ":"))
                     neu_gelegt += fest is not None
                 except Exception as e:  # noqa: BLE001
-                    B.log("Fronten Regelwerk W28.4", k, "fehlgeschlagen:", repr(e))
+                    B.log("Fronten Regelwerk W33.6", k, "fehlgeschlagen:", repr(e))
                 pk = []
                 for art, liste, spur in (("x", xs, xs_t[h]), ("y", ys, ys_t[h])):
                     for p in liste:
@@ -808,6 +808,30 @@ def main():
     except Exception as e:  # noqa: BLE001
         B.log("Zeitliche Glättung der Fronten fehlgeschlagen:", repr(e))
 
+    # nach der Glättung: Knotenregel und Abstandsverfahren (W33.6), damit sich auch geglättete Fronten nicht kreuzen
+    try:
+        import fronten_demo as FDM
+        import fronten_w28 as FW
+        geaendert = 0
+        for k in stunden:
+            ff, fp, fd = (os.path.join(OUT, f"{k}_{n}.json") for n in ("fronten", "punkte", "druck"))
+            if not (os.path.exists(ff) and os.path.exists(fp)):
+                continue
+            lin = FDM.linien_aus_fc(json.load(open(ff)))
+            pk = json.load(open(fp)); dr = json.load(open(fd)) if os.path.exists(fd) else []
+            pts = pk.get("features", pk) if isinstance(pk, dict) else pk
+            xy = [((q["geometry"]["coordinates"] if "geometry" in q else (q["lon"], q["lat"])),
+                   ((q.get("properties") or q).get("k"))) for q in pts]
+            ys_ = [tuple(c) for c, art in xy if art == "y"]
+            anker = [tuple(c) for c, _ in xy] + [(t["lon"], t["lat"]) for t in dr if t.get("t") == "T"]
+            neu = FW.nach_glaettung(lin, anker, ys_)
+            if len(neu) != len(lin) or any(len(a[1]) != len(b[1]) for a, b in zip(neu, lin)):
+                geaendert += 1
+            json.dump(FDM.fc_aus_linien(neu, symbole=True), open(ff, "w"), separators=(",", ":"))
+        B.log("Fronten nach der Glättung geprüft (keine Kreuzungen):", geaendert, "Stunden angepasst")
+    except Exception as e:  # noqa: BLE001
+        B.log("Kreuzungsprüfung nach der Glättung fehlgeschlagen:", repr(e))
+
     # alte Stunden aufräumen
     for fn in os.listdir(OUT):
         if fn[:10].isdigit() and fn[:10] not in stunden:
@@ -822,7 +846,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 56, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 57, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))

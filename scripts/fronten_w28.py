@@ -1,4 +1,4 @@
-"""Frontenverfahren W28.4 (Sandkasten-Serie W19–W28, abgenommen 29.12.2026) für den Livebetrieb.
+"""Frontenverfahren W33.6 (Sandkasten-Serie W19–W33, abgenommen 29.12.2026) für den Livebetrieb (Datei hieß zuerst nach W28.4).
 
 Erste Runde: ICON-EU 850 hPa → K4.7.3-Linien mit den Gewichten aus W16.2 (ÄPT-Gradient 0,35, Windsprung 0,15,
 ÄPT-Glättung σ 7), Wellen-/Okklusionspunkte nach fronten_w5 (Tiefkerne ≤ 990 hPa sind Tiefs, Okklusionspunkt im
@@ -23,7 +23,7 @@ def gew(a, s_):
     out = {k: round(v * rest / alt, 3) for k, v in b.items() if k not in ('A', 'S')}; out.update(A=a, S=s_); return out
 
 P = {'AEPT_SIG': 7.0, 'S_MIN': 0.28, 'KA_MIN': 0.24, 'MIN_KM': 250, 'REICHWEITE': 700, 'DREH': 25, 'REIF_HPA': 990, 'REIF_KLAR': 2, 'SCHNITT': 0.15, 'BOGEN': [220, 150], 'ZIRK_KM': 600, 'ABFALL': 0.25, 'KERN_ALS_TIEF': 990, 'OKKL_KM': [200, 900], 'OKKL_PERZ': 80, 'WELLE_ABSTAND_TIEF': 300, 'MIN_WELLENTIEFE': 0.3, 'XMETH': 'regen', 'REGEL5': 1, 'WELLE_KM': 160, 'AST_KM': 250, 'BRUECKE': 'mitte', 'BAND_X': 1, 'BOGEN_KM': 150, 'DRUCK_DP': 0.0, 'XBOGEN': 250, 'XFEST': 1, 'LINKS': 0.1, 'WIND': 2.0, 'WIND_FREI': 1, 'KNICK': 45, 'KNICK_ART': 'schnitt', 'STROM': 0.15, 'DREH_MAX': 60, 'VERST': 0.25, 'DR_W': 60, 'DR_P': 3, 'DR_OKKL': 1, 'WSEITE': 2.0, 'WKETTE': 1, 'TH_KM': 150}
-P["GEW"] = gew(.35, .15)
+P["GEW"] = None                               # wird unten gesetzt (W33.6)
 
 
 def _par():
@@ -588,10 +588,10 @@ def verstaerken(alle, anker, B, extra):
     return out
 
 
-def eindrehen(F, alle, fest, wmax, pot, mit_okkl, extra, f=0.30):
-    """Regel 23 (neu): Auf den letzten 30 % zum Ende mit dem tieferen Bodendruck dreht die Richtung der Front gegen den
-    Uhrzeigersinn, und zwar um so stärker, je näher das Ende: Drehwinkel = wmax · u^pot (u = 0 am Beginn der 30 %, 1 am Ende).
-    Die Linie wird aus den gedrehten Teilstücken neu zusammengesetzt (Längen bleiben gleich); Enden an Punkten bleiben."""
+def eindrehen(F, alle, fest, wmax, pot, mit_okkl, extra, f=0.30, druckfall=False):
+    """Regel 23 (+26): letzte 30 % zum tiefen Ende gegen den Uhrzeigersinn, zum Ende zunehmend (wmax·u^pot).
+    Mit druckfall: nur, wenn der Druck auf den letzten 30 % zum Ende hin fällt, und nur so weit, dass das neue Ende
+    nicht in höheren Druck kommt (Winkel 100/66/33 %, sonst keine Biegung)."""
     out = []
     for a, p, st in alle:
         typen = ('kalt', 'warm', 'okkl') if mit_okkl else ('kalt', 'warm')
@@ -605,17 +605,29 @@ def eindrehen(F, alle, fest, wmax, pot, mit_okkl, extra, f=0.30):
         if any(km_(q[-1], X) < 160 for X in fest):
             out.append((a, p, st)); continue
         s, X, Y, S_ = _resample(q, s_)
+        L = s[-1]
         la0 = math.radians(float(np.mean(Y)))
         xy = np.c_[X * 111.2 * math.cos(la0), Y * 111.2]
-        seg = np.diff(xy, axis=0); sm = 0.5 * (s[1:] + s[:-1]); L = s[-1]
+        seg = np.diff(xy, axis=0); sm = 0.5 * (s[1:] + s[:-1])
         u = np.clip((sm - (1 - f) * L) / (f * L), 0, 1)
-        w = np.radians(wmax) * u ** pot
-        c, si = np.cos(w), np.sin(w)
-        seg2 = np.c_[c * seg[:, 0] - si * seg[:, 1], si * seg[:, 0] + c * seg[:, 1]]   # + = gegen den Uhrzeigersinn
-        xy2 = np.vstack([xy[0], xy[0] + np.cumsum(seg2, axis=0)])
-        neu = list(zip(xy2[:, 0] / (111.2 * math.cos(la0)), xy2[:, 1] / 111.2)); S_ = list(S_)
+        pr = lambda lo, la: float(F.probe(F.P, *F.rc(lo, la)))  # noqa: E731
+        j0 = int(np.searchsorted(s, (1 - f) * L))
+        if druckfall and not (pr(X[j0], Y[j0]) - pr(X[-1], Y[-1]) >= 0.3):
+            out.append((a, p, st)); extra.append(('kein Druckfall am Ende', a)); continue
+        best = None
+        for fak in ((1.0, 0.66, 0.33) if druckfall else (1.0,)):
+            w = np.radians(wmax * fak) * u ** pot
+            c, si = np.cos(w), np.sin(w)
+            seg2 = np.c_[c * seg[:, 0] - si * seg[:, 1], si * seg[:, 0] + c * seg[:, 1]]
+            xy2 = np.vstack([xy[0], xy[0] + np.cumsum(seg2, axis=0)])
+            neu = list(zip(xy2[:, 0] / (111.2 * math.cos(la0)), xy2[:, 1] / 111.2))
+            if not druckfall or pr(*neu[-1]) <= pr(X[-1], Y[-1]) + 0.05:
+                best = (neu, fak); break
+        if best is None:
+            out.append((a, p, st)); extra.append(('Einbiegen würde in höheren Druck führen', a)); continue
+        neu, fak = best; S_ = list(S_)
         out.append((a, neu if vorw else neu[::-1], S_ if vorw else S_[::-1]))
-        extra.append(('eingedreht', a, round(L), 'km', wmax, '°'))
+        extra.append(('eingedreht', a, round(L), 'km', round(wmax * fak), '°'))
     return out
 
 
@@ -662,6 +674,177 @@ def wind_seite(F, alle, punkte, vmin, kette, th_km, extra):
             alle[i] = (typ, p2, st2)
             extra.append(('mit dem Wind gedreht', a, '->', typ, round(vq, 1), 'm/s', round(p[len(p) // 2][0], 1), round(p[len(p) // 2][1], 1)))
     return alle
+
+
+def gw(A, S, N=None, T8=None, T2=None):
+    """Gewichte: A (ÄPT-Gradient), S (Windsprung 850 hPa) fest, optional N (Niederschlag), T8/T2 (Temperaturgradient
+    850 hPa/Boden) fest; die übrigen werden im alten Verhältnis auf den Rest verteilt. Summe = 1."""
+    b = dict(T8=.20, T2=.20, W=.10, N=.10, V=.05)
+    fest = dict(A=A, S=S); 
+    for k, v in (('N', N), ('T8', T8), ('T2', T2)):
+        if v is not None: fest[k] = v
+    rest = 1 - sum(fest.values()); frei = {k: v for k, v in b.items() if k not in fest}; alt = sum(frei.values())
+    out = {k: round(v * rest / alt, 3) for k, v in frei.items()}; out.update(fest); return out
+
+def verbinden(alle, punkte, dmax, gleich, extra):
+    """Regel 28: Liegt vor dem freien Ende einer Front in gleicher Ausrichtung (±25°) eine weitere Front, deren Ende
+    zurück zeigt, werden beide über einen weichen Bogen verbunden. Gleicher Typ: eine Front; verschiedene: Übergang."""
+    def richtung(p, ende):
+        q = p[::-1] if ende == 0 else p
+        dd = FR._dist(q); j = int(np.searchsorted(dd, max(dd[-1] - 150, 0)))
+        xy = np.array(FR._xy([q[j], q[-1]])); v = xy[1] - xy[0]; n = np.hypot(*v)
+        return v / n if n > 0 else None
+    for _ in range(20):
+        kand = []
+        for i, e in enumerate(alle):
+            if e[0] not in ('kalt', 'warm', 'okkl'): continue
+            for ei in (0, 1):
+                E1 = e[1][0] if ei == 0 else e[1][-1]
+                if any(km_(E1, q) < 160 for q in punkte): continue
+                r1 = richtung(e[1], ei)
+                if r1 is None: continue
+                for j, g in enumerate(alle):
+                    if j == i or g[0] not in ('kalt', 'warm', 'okkl'): continue
+                    if gleich and g[0] != e[0]: continue
+                    for ej in (0, 1):
+                        E2 = g[1][0] if ej == 0 else g[1][-1]
+                        d = km_(E1, E2)
+                        if d < 150 or d > dmax or any(km_(E2, q) < 160 for q in punkte): continue   # kürzere Lücken stammen aus den Regeln (Teilungen, 2×55 km)
+                        v = np.array(FR._xy([E1, E2])); v = (v[1] - v[0]) / max(np.hypot(*(v[1] - v[0])), 1e-9)
+                        r2 = richtung(g[1], ej)
+                        if r2 is None: continue
+                        if v @ r1 < math.cos(math.radians(25)) or (-v) @ r2 < math.cos(math.radians(25)): continue
+                        kand.append((d, i, ei, j, ej))
+        if not kand: break
+        d, i, ei, j, ej = min(kand)
+        a, p, sa = alle[i]; b, q, sb = alle[j]
+        sa = list(sa) if len(sa) == len(p) else [float(np.mean(sa))] * len(p)
+        sb = list(sb) if len(sb) == len(q) else [float(np.mean(sb))] * len(q)
+        P1 = list(p) if ei == 1 else list(p[::-1]); S1 = sa if ei == 1 else sa[::-1]          # endet an E1
+        P2 = list(q) if ej == 0 else list(q[::-1]); S2 = sb if ej == 0 else sb[::-1]          # beginnt an E2
+        # Hermite-Brücke
+        A_, B_ = np.array(P1[-1]), np.array(P2[0])
+        ha = np.array(P1[-1]) - np.array(P1[max(0, len(P1) - 4)]); hb = np.array(P2[min(3, len(P2) - 1)]) - np.array(P2[0])
+        ha /= max(np.hypot(*ha), 1e-9); hb /= max(np.hypot(*hb), 1e-9); sc = np.hypot(*(B_ - A_))
+        br = []
+        for t in np.linspace(0, 1, max(3, int(d / 30)) + 1)[1:-1]:
+            h00, h10, h01, h11 = 2*t**3-3*t**2+1, t**3-2*t**2+t, -2*t**3+3*t**2, t**3-t**2
+            br.append(tuple(h00 * A_ + h10 * ha * sc + h01 * B_ + h11 * hb * sc))
+        sbr = list(np.linspace(S1[-1], S2[0], len(br) + 2)[1:-1])
+        rest = [x for n, x in enumerate(alle) if n not in (i, j)]
+        if a == b:
+            rest.append((a, P1 + br + P2, S1 + sbr + S2))
+        else:
+            m = len(br) // 2
+            rest += [(a, P1 + br[:m + 1], S1 + sbr[:m + 1]), (b, br[m:] + P2, sbr[m:] + S2)]
+        alle = rest
+        extra.append(('verbunden (fluchtend)', a, b, round(d), 'km'))
+    return alle
+
+def _schnitt(a, b, c, d):
+    """Schnittpunkt der Strecken a-b und c-d (lon/lat, kleinräumig eben), sonst None."""
+    r = (b[0] - a[0], b[1] - a[1]); s = (d[0] - c[0], d[1] - c[1])
+    den = r[0] * s[1] - r[1] * s[0]
+    if abs(den) < 1e-12: return None
+    t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den
+    v = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den
+    if 0 <= t <= 1 and 0 <= v <= 1: return t, v
+    return None
+
+def _pkt_strecke(q, a, b):
+    """Abstand Punkt–Strecke in km (örtlich eben)."""
+    c = math.cos(math.radians(q[1]))
+    ax, ay = (a[0] - q[0]) * 111.2 * c, (a[1] - q[1]) * 111.2
+    bx, by = (b[0] - q[0]) * 111.2 * c, (b[1] - q[1]) * 111.2
+    dx, dy = bx - ax, by - ay; L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / L2))
+    return math.hypot(ax + t * dx, ay + t * dy)
+
+def _abst_linie(q, P):
+    return min(_pkt_strecke(q, P[k], P[k + 1]) for k in range(len(P) - 1)) if len(P) > 1 else km_(q, P[0])
+
+def abstand_regel(alle, anker, dmin, extra, rand_km=30.0, knoten_km=60.0, min_km=150.0):
+    """Regel 25 (neu): Zwei Fronten kommen sich nirgends näher als dmin km – damit sind Kreuzungen, Überlagerungen und
+    Berührungen ausgeschlossen. Ausnahmen (erlaubte Anschlüsse): (a) beide Fronten enden am selben Wellen-/
+    Okklusionspunkt bzw. Tiefkern (Umkreis knoten_km), (b) zwei Enden berühren sich (Übergang Warm/Kalt, ≤ 60 km).
+    Sonst wird von der schwächeren Front (Länge × Stärke) jedes Stück gestrichen, das zu nah liegt, plus rand_km
+    Rand; Reste unter min_km entfallen. Wiederholt, bis keine Verletzung bleibt."""
+    def norm(e):
+        a, p, st = e
+        st = list(st) if len(st) == len(p) else list(np.interp(np.linspace(0, 1, len(p)), np.linspace(0, 1, max(len(st), 1)), st if len(st) else [0.5]))
+        s, X, Y, S_ = _resample(list(p), st, 15.0)
+        return (a, list(zip(X, Y)), list(S_))
+    alle = [norm(e) if len(e[1]) >= 2 else e for e in alle]
+    for runde in range(60):
+        geaendert = False
+        for i in range(len(alle)):
+            for j in range(len(alle)):
+                if i == j or i >= len(alle) or j >= len(alle): continue
+                A_, B_ = alle[i], alle[j]
+                if len(A_[1]) < 2 or len(B_[1]) < 2: continue
+                gA, gB = FR._gewicht(FR._norm(A_)), FR._gewicht(FR._norm(B_))
+                if gA > gB or (gA == gB and i < j): continue          # A_ ist die schwächere
+                P, Q = A_[1], B_[1]
+                # Knoten, an denen beide enden
+                frei_um = []
+                for X in anker:
+                    if min(km_(P[0], X), km_(P[-1], X)) <= knoten_km and min(km_(Q[0], X), km_(Q[-1], X)) <= knoten_km:
+                        frei_um.append(X)
+                if {A_[0], B_[0]} == {'warm', 'kalt'}:          # nur der Übergang Warm↔Kalt darf Ende an Ende liegen
+                    for ea in (P[0], P[-1]):
+                        for eb in (Q[0], Q[-1]):
+                            if km_(ea, eb) <= 60: frei_um.append(ea)
+                zu_nah = np.array([_abst_linie(q, Q) < dmin and not any(km_(q, X) <= knoten_km for X in frei_um) for q in P])
+                # echte Schnittpunkte sind nie erlaubt – außer zwei Enden treffen sich (≤ 30 km von beiden Enden)
+                for ia in range(len(P) - 1):
+                    for jb in range(len(Q) - 1):
+                        r = _schnitt(P[ia], P[ia + 1], Q[jb], Q[jb + 1])
+                        if r is None: continue
+                        x = (P[ia][0] + r[0] * (P[ia + 1][0] - P[ia][0]), P[ia][1] + r[0] * (P[ia + 1][1] - P[ia][1]))
+                        if min(km_(x, P[0]), km_(x, P[-1])) <= 30 and min(km_(x, Q[0]), km_(x, Q[-1])) <= 30: continue
+                        zu_nah[ia] = zu_nah[ia + 1] = True
+                if not zu_nah.any(): continue
+                dd = FR._dist(P); weg = np.zeros(len(P), bool)
+                for k in np.nonzero(zu_nah)[0]:
+                    weg |= np.abs(dd - dd[k]) <= rand_km
+                stuecke, cur = [], []
+                for k in range(len(P)):
+                    if weg[k]:
+                        if cur: stuecke.append(cur); cur = []
+                    else: cur.append(k)
+                if cur: stuecke.append(cur)
+                neu = [(A_[0], [P[k] for k in c], [A_[2][k] for k in c]) for c in stuecke if len(c) >= 2 and dd[c[-1]] - dd[c[0]] >= min_km]
+                alle = [e for n, e in enumerate(alle) if n != i] + neu
+                extra.append(('Abstand', A_[0], 'zu', B_[0], f'{int(zu_nah.sum() * 15)} km zu nah', f'{len(neu)} Rest'))
+                geaendert = True
+                break
+            if geaendert: break
+        if not geaendert: break
+    return alle
+
+def knoten_regel(alle, ys, extra, r_km=100.0, ab_km=150.0):
+    """An einem Wellenpunkt höchstens eine Warm- und eine Kaltfront: Warmfront = Ast am weitesten nach Osten,
+    Kaltfront = Ast am weitesten nach Südwesten/Westen; jeder weitere Ast wird vom Punkt gelöst (ab_km gekürzt)."""
+    for (_, Y, _) in ys:
+        aeste = []
+        for i, e in enumerate(alle):
+            if e is None or len(e[1]) < 2: continue
+            if e[0] == 'okkl' and min(km_(e[1][0], Y), km_(e[1][-1], Y)) <= r_km:      # an einer Welle keine Okklusion
+                a, pp, st = vom_punkt(e, Y); j = int(np.searchsorted(FR._dist(pp), ab_km))
+                alle[i] = (a, pp[j:], st[j:]) if len(pp) - j > 3 else None
+                extra.append(('Knoten: Okklusion vom Wellenpunkt gelöst',)); continue
+            if e[0] not in ('kalt', 'warm'): continue
+            if min(km_(e[1][0], Y), km_(e[1][-1], Y)) <= r_km:
+                a, pp, st = vom_punkt(e, Y); aeste.append((i, a, pp, st))
+        for typ, wert in (('warm', lambda pp: pp[-1][0] - Y[0]), ('kalt', lambda pp: -(pp[-1][0] - Y[0]) - (Y[1] - pp[-1][1]) * 0.5)):
+            t = [x for x in aeste if x[1] == typ]
+            if len(t) < 2: continue
+            t.sort(key=lambda x: -wert(x[2]))
+            for i, a, pp, st in t[1:]:
+                j = int(np.searchsorted(FR._dist(pp), ab_km))
+                alle[i] = (a, pp[j:], st[j:]) if len(pp) - j > 3 else None
+                extra.append(('Knoten: zweite', typ, 'vom Wellenpunkt gelöst'))
+    return [e for e in alle if e]
 
 
 def bandaeste(F, alle, xs, ys, extra):
@@ -715,6 +898,7 @@ def regeln(F, alle, xs, ys, anzeige):
         if x_vor:
             alle = okkl_rest_warm(alle, X4, min(x_vor, key=lambda q: km_(q, X4)), extra)
     punkte = [q[1] for q in xs] + [q[1] for q in ys]
+    alle = verbinden(alle, punkte, p['VERB_KM'], p.get('VERB_GLEICH'), extra)
     alle, umg = windregel(F, alle, punkte, p['WIND'], p.get('WIND_FREI'), extra)
     th = gaussian_filter(F.the_roh, 3.0)
     theta = lambda lo, la: float(F.probe(th, *F.rc(lo, la)))  # noqa: E731
@@ -729,8 +913,10 @@ def regeln(F, alle, xs, ys, anzeige):
     alle = knick(alle, p['KNICK'], p['KNICK_ART'], [q[1] for q in xs] + [q[1] for q in ys], extra)
     anker2 = [(k['lon'], k['lat']) for k in DRUCK if k['t'] == 'T'] + [q[1] for q in xs] + [q[1] for q in ys]
     alle = drehung_begrenzen(alle, anker2, p['DREH_MAX'], p.get('DREH_GLATT'), extra)
-    alle = eindrehen(F, alle, [q[1] for q in xs] + [q[1] for q in ys], p['DR_W'], p['DR_P'], p.get('DR_OKKL'), extra)
+    alle = eindrehen(F, alle, [q[1] for q in xs] + [q[1] for q in ys], p['DR_W'], p['DR_P'], p.get('DR_OKKL'), extra, druckfall=p.get('DRUCKFALL'))
     alle = verstaerken(alle, anker2, p['VERST'], extra)
+    alle = knoten_regel(alle, ys, extra)
+    alle = abstand_regel(alle, anker2, p['ABST'], extra)
     alle = gegenlaeufig(F, alle, [])
     alle = okkl_wie_kalt(alle, xs)
     alle = wind_seite(F, alle, [q[1] for q in xs] + [q[1] for q in ys], p['WSEITE'], p.get('WKETTE'), p.get('TH_KM', 300), extra)
@@ -740,3 +926,18 @@ def regeln(F, alle, xs, ys, anzeige):
 
 
 LETZTE = []
+
+
+# Verfahren W33.6 (abgenommen 29.12.2026): Gewichte ÄPT 0,30 · Windsprung 0,15 · Temperatur 850 hPa 0,25 · Boden 0,10,
+# Krümmungen halbiert, Einbiegen nur bei Druckfall, fluchtende Fronten verbinden, Knotenregel, Abstandsverfahren 45 km.
+P["GEW"] = gw(.30, .15, T8=.25, T2=.10)
+P.update(DR_W=30, STROM=0.08, LINKS=0.05, VERB_KM=400, DRUCKFALL=1, ABST=45)
+
+
+def nach_glaettung(lin, anker, ys_punkte):
+    """Nach der zeitlichen Glättung: Knotenregel und Abstandsverfahren noch einmal, damit sich auch die geglätteten
+    Fronten nicht kreuzen. ys_punkte: [(lon, lat)] der Wellenpunkte, anker: Tiefkerne + alle Punkte."""
+    ex = []
+    lin = [e for e in lin if len(e[1]) >= 2]
+    lin = knoten_regel(lin, [(1.0, tuple(y), '') for y in ys_punkte], ex)
+    return abstand_regel(lin, [tuple(a) for a in anker], P['ABST'], ex)
