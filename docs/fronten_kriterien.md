@@ -95,3 +95,14 @@ So wurde x4 gefunden (`band_anwenden` / `regenband` in /home/claude/w20–w22/en
 17. **Knickgrenze**: Richtungsänderung über 150 km höchstens 30–60°. Liegt der Knick im äußeren Drittel einer Front ohne
     festen Punkt am Ende, wird der Endhaken abgeschnitten, sonst wird örtlich geglättet.
 18. **Symbolgröße** folgt der Liniendicke: Größe (Grad) = 0,10 + 0,11 · Liniendicke (pt).
+
+## Ergänzungen W25
+
+19. **Nie gegen die Strömung**: Eine Front, deren Symbole gegen den 850-hPa-Querwind zeigten (Regel 16 hat sie umgedreht),
+    wölbt sich danach in Windrichtung (Pfeilhöhe zur Leeseite, mindestens 8–15 % der Länge; eine Wölbung gegen den Wind
+    wird gespiegelt). Andere Fronten bleiben unverändert.
+20. **Gesamtdrehung**: Vom festen Ende (Tief, Wellen- oder Okklusionspunkt) aus wird die aufsummierte Richtungsänderung
+    verfolgt; überschreitet sie 45–90° im äußeren Teil (ab 60 % der Länge), wird der Rest (Haken) abgeschnitten.
+21. **Verstärkung an Systemen**: Fronten mit einem Ende ≤ 200 km an Wellen-/Okklusionspunkt oder Tiefkern: Stärke + B
+    (0,25/0,4), über 550 km abklingend, nahe am Punkt mindestens 0,15 + B.
+22. **Okklusionssymbole** paarweise, Abstand = Symbolgröße (berühren sich).
