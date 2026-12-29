@@ -1387,7 +1387,37 @@ def fronten_zweite_runde(daten, fest):
     return fc_aus_linien(alle), xs, ys
 
 
-def fc_aus_linien(lin):
+def symbol_punkte(lin, basis_km=45.0, okkl_km=75.0):
+    """Frontsymbole als Punkte – wie im Sandkasten (karte.symbole): links der Linienrichtung, Größe aus der örtlichen
+    Stärke. Eigenschaften: sym (dreieck/halb/okkl), rot (Drehung in Grad für die Karte), g (Stärke 0…1),
+    s (Dichtestufe: 0 = jedes 8. Symbol … 3 = alle; die Karte zeigt je Zoomstufe mehr Stufen)."""
+    import math
+    M = lambda la: math.degrees(math.log(math.tan(math.pi / 4 + math.radians(max(min(la, 85), -85)) / 2)))  # noqa: E731
+    out = []
+    for e in lin:
+        a, p = e[0], [tuple(q) for q in e[1]]
+        if a not in ("kalt", "warm", "okkl") or len(p) < 2:
+            continue
+        st = list(e[2]) if len(e) > 2 and len(e[2]) == len(p) else [float(np.mean(e[2])) if len(e) > 2 and len(e[2]) else 0.6] * len(p)
+        d = np.concatenate([[0], np.cumsum([float(_kmv([p[i - 1]], p[i])[0]) for i in range(1, len(p))])])
+        ab = okkl_km if a == "okkl" else basis_km
+        k = 0
+        for sp in np.arange(ab / 2, d[-1], ab):
+            i = min(max(int(np.searchsorted(d, sp)), 1), len(p) - 1); j = i - 1
+            f = (sp - d[j]) / max(d[i] - d[j], 1e-9)
+            lo = p[j][0] + f * (p[i][0] - p[j][0]); la = p[j][1] + f * (p[i][1] - p[j][1])
+            dx = p[i][0] - p[j][0]; dy = M(p[i][1]) - M(p[j][1])
+            rot = (math.degrees(math.atan2(dx, dy)) - 90.0) % 360.0
+            g = float(st[j] + f * (st[i] - st[j]))
+            stufe = 0 if k % 8 == 0 else (1 if k % 4 == 0 else (2 if k % 2 == 0 else 3))
+            sym = "dreieck" if a == "kalt" else ("halb" if a == "warm" else "okkl")
+            out.append({"type": "Feature", "properties": {"typ": a, "sym": sym, "rot": round(rot, 1), "g": round(g, 2), "s": stufe},
+                        "geometry": {"type": "Point", "coordinates": [round(float(lo), 3), round(float(la), 3)]}})
+            k += 1
+    return out
+
+
+def fc_aus_linien(lin, symbole=False):
     feats = []
     for e in lin:
         a, p = e[0], e[1]
@@ -1401,6 +1431,8 @@ def fc_aus_linien(lin):
             b = float(np.mean(st[i:j]))
             feats.append({"type": "Feature", "properties": {"typ": a, "b": round(b, 2)},
                           "geometry": {"type": "LineString", "coordinates": koord[i:j]}})
+    if symbole:
+        feats += symbol_punkte(lin)
     return {"type": "FeatureCollection", "features": feats}
 
 
@@ -1409,6 +1441,8 @@ def linien_aus_fc(fc):
     out = []
     for f in fc.get("features", []):
         pr = f.get("properties", {}); c = f["geometry"]["coordinates"]
+        if "sym" in pr or f["geometry"].get("type") != "LineString":
+            continue
         if "b" not in pr:
             out.append([pr.get("typ", "kalt"), [tuple(x) for x in c], [0.0] * len(c), [0] * len(c), 0])
         elif out:
@@ -1515,5 +1549,5 @@ def zeit_glaetten_dateien(ordner, stunden):
     neu = zeit_glaetten_mehrfach(lin)
     for x, ok, l in zip(pfade, da, neu):
         if ok:
-            json.dump(fc_aus_linien(l), open(x, "w"), separators=(",", ":"))
+            json.dump(fc_aus_linien(l, symbole=True), open(x, "w"), separators=(",", ":"))
     return sum(len(l) for l in lin), sum(len(l) for l in neu)

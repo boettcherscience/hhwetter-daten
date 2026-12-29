@@ -643,7 +643,7 @@ const kmAbst = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Ma
 function okklSymbol() {
   // Dreieck und Halbkreis direkt nebeneinander (Okklusionssymbol wie in Analysekarten)
   const c = document.createElement('canvas'); c.width = 72; c.height = 64;
-  const x = c.getContext('2d'); x.fillStyle = '#8e3cc8';
+  const x = c.getContext('2d'); x.fillStyle = '#a020c0';
   x.beginPath(); x.moveTo(2, 32); x.lineTo(38, 32); x.lineTo(20, 8); x.closePath(); x.fill();
   x.beginPath(); x.arc(54, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill();
   return x.getImageData(0, 0, 72, 64);
@@ -651,9 +651,9 @@ function okklSymbol() {
 function frontSymbol(art) {
   const n = 64, c = document.createElement('canvas'); c.width = c.height = n;
   const x = c.getContext('2d');
-  if (art === 'dreieck') { x.fillStyle = '#1e5bd8'; x.beginPath(); x.moveTo(14, 32); x.lineTo(50, 32); x.lineTo(32, 8); x.closePath(); x.fill(); }
-  else if (art === 'halb') { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(32, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill(); }
-  else if (art === 'halb-unten') { x.fillStyle = '#d81e1e'; x.beginPath(); x.arc(32, 32, 16, 0, Math.PI); x.closePath(); x.fill(); }
+  if (art === 'dreieck') { x.fillStyle = '#1f4fff'; x.beginPath(); x.moveTo(14, 32); x.lineTo(50, 32); x.lineTo(32, 8); x.closePath(); x.fill(); }
+  else if (art === 'halb') { x.fillStyle = '#e3121b'; x.beginPath(); x.arc(32, 32, 16, Math.PI, 2 * Math.PI); x.closePath(); x.fill(); }
+  else if (art === 'halb-unten') { x.fillStyle = '#e3121b'; x.beginPath(); x.arc(32, 32, 16, 0, Math.PI); x.closePath(); x.fill(); }
   return x.getImageData(0, 0, n, n);
 }
 async function frontLaden(s) {
@@ -664,7 +664,7 @@ async function frontLaden(s) {
   if (map.getSource('front')) {
     map.getSource('front').setData(fc);
     const mt = fc.features.some(f => f.properties && f.properties.b !== undefined);
-    if (map.getLayer('front-linie')) map.setFilter('front-linie', mt ? ['has', 'b'] : ['!', ['has', 'b']]);
+    if (map.getLayer('front-linie')) map.setFilter('front-linie', mt ? ['has', 'b'] : ['all', ['!', ['has', 'b']], ['!', ['has', 'sym']]]);
     return;
   }
   map.addSource('front', { type: 'geojson', data: fc });
@@ -674,24 +674,39 @@ async function frontLaden(s) {
   const vor = map.getLayer('druck') ? 'druck' : undefined;
   // Strichstärke fließend: Teilstücke mit Eigenschaft b (0,06 … 1); ältere Daten ohne Teilstücke: ganze Linie mit 3 px
   // wie W9.4: kräftige Fronten dick, schwache Enden dünn auslaufend
-  const breite = ['interpolate', ['linear'], ['zoom'], 3, ['+', 0.5, ['*', 4.5, ['coalesce', ['get', 'b'], 0.7]]],
-    5, ['+', 0.7, ['*', 6.0, ['coalesce', ['get', 'b'], 0.7]]], 8, ['+', 1.0, ['*', 8.0, ['coalesce', ['get', 'b'], 0.7]]]];
+  // wie im Sandkasten (karte.zeichne): Breite = 0,25 + 6 · b^1,6, je Zoomstufe skaliert
+  const lw = (f) => ['*', f, ['+', 0.25, ['*', 6.0, ['^', ['coalesce', ['get', 'b'], 0.7], 1.6]]]];
+  const breite = ['interpolate', ['linear'], ['zoom'], 3, lw(0.8), 5, lw(1.05), 8, lw(1.6)];
   const mitTeilen = fc.features.some(f => f.properties && f.properties.b !== undefined);
   map.addLayer({ id: 'front-linie', type: 'line', source: 'front', layout: { visibility: vis, 'line-join': 'round', 'line-cap': 'round' },
-    filter: mitTeilen ? ['has', 'b'] : ['!', ['has', 'b']],
-    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#d81e1e', 'okkl', '#8e3cc8', '#1e5bd8'], 'line-width': breite } }, vor);
+    filter: mitTeilen ? ['has', 'b'] : ['all', ['!', ['has', 'b']], ['!', ['has', 'sym']]],
+    paint: { 'line-color': ['match', ['get', 'typ'], 'warm', '#e3121b', 'okkl', '#a020c0', '#1f4fff'], 'line-width': breite } }, vor);
   map.addLayer({ id: 'front-stat', type: 'line', source: 'front', filter: ['all', ['!', ['has', 'b']], ['==', ['get', 'typ'], 'stat']], layout: { visibility: vis },
     paint: { 'line-color': '#d81e1e', 'line-width': 2.6, 'line-dasharray': [3, 3] } }, vor);
   const sym = (id, filter, bild, abstand) => map.addLayer({ id, type: 'symbol', source: 'front', filter: ['all', ['!', ['has', 'b']], filter],
     layout: { visibility: vis, 'symbol-placement': 'line', 'symbol-spacing': abstand, 'icon-image': bild,
       'icon-size': ['interpolate', ['linear'], ['coalesce', ['get', 'bm'], 0.6], 0.05, 0.5, 0.5, 0.85, 1, 1.35],
       'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, vor);
-  sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 60);
-  sym('front-warm', ['==', ['get', 'typ'], 'warm'], 'f-halb', 60);
-  sym('front-stat-w', ['==', ['get', 'typ'], 'stat'], 'f-halb-unten', 60);
-  sym('front-okkl', ['==', ['get', 'typ'], 'okkl'], 'f-okkl', 70);
+  // Symbole wie im Sandkasten: vorberechnete Punkte (sym, rot, g, s) mit Größe aus der örtlichen Linienstärke;
+  // ältere Daten ohne Punkte: Symbole entlang der Linie wie bisher
+  const mitPunkten = fc.features.some(f => f.properties && f.properties.sym !== undefined);
+  if (mitPunkten) {
+    // Dreiecksbasis in px = 3 + 3,2 · Linienbreite (Verhältnis aus dem Sandkasten); Bild: 18 px Basis bei Größe 1
+    const gr = (f) => ['/', ['+', 3, ['*', 3.2, ['*', f, ['+', 0.25, ['*', 6.0, ['^', ['get', 'g'], 1.6]]]]]], 18];
+    const dichte = ['step', ['zoom'], ['==', ['get', 's'], 0], 4, ['<=', ['get', 's'], 1], 6, ['<=', ['get', 's'], 2], 7, true];
+    map.addLayer({ id: 'front-sym', type: 'symbol', source: 'front', filter: ['all', ['has', 'sym'], dichte],
+      layout: { visibility: vis, 'icon-image': ['match', ['get', 'sym'], 'dreieck', 'f-dreieck', 'halb', 'f-halb', 'f-okkl'],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 3, gr(0.8), 5, gr(1.05), 8, gr(1.6)],
+        'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-anchor': 'center',
+        'icon-allow-overlap': true, 'icon-ignore-placement': true } }, vor);
+  } else {
+    sym('front-kalt', ['in', ['get', 'typ'], ['literal', ['kalt', 'stat']]], 'f-dreieck', 60);
+    sym('front-warm', ['==', ['get', 'typ'], 'warm'], 'f-halb', 60);
+    sym('front-stat-w', ['==', ['get', 'typ'], 'stat'], 'f-halb-unten', 60);
+    sym('front-okkl', ['==', ['get', 'typ'], 'okkl'], 'f-okkl', 70);
+  }
 }
-const FRONT_EBENEN = ['front-linie', 'front-stat', 'front-kalt', 'front-warm', 'front-stat-w', 'front-okkl'];
+const FRONT_EBENEN = ['front-linie', 'front-stat', 'front-kalt', 'front-warm', 'front-stat-w', 'front-okkl', 'front-sym'];
 // Reihenfolge: Isobaren < Fronten < Hoch/Tief < Orte
 function ebenenOrdnen() {
   const st = map.getStyle(); if (!st) return;
