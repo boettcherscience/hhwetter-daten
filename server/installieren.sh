@@ -19,6 +19,7 @@ ok "Pakete installiert"
 echo "== 2/6 Benutzer hhw und Ordner $B"
 id hhw >/dev/null 2>&1 || useradd --system --home-dir "$B" --shell /usr/sbin/nologin hhw
 mkdir -p "$B"; chown hhw:hhw "$B"; chmod 755 "$B"
+cd "$B"                      # nicht in /root arbeiten: hhw darf dort nichts lesen (uv sucht sonst /root/uv.toml)
 [ -d "$B/code/.git" ] || runuser -u hhw -- git clone -q "$REPO" "$B/code"
 chown -R hhw:hhw "$B/code"
 ok "Code-Stand $(runuser -u hhw -- git -C "$B/code" log -1 --format='%h vom %cd' --date=format:'%d.%m. %H:%M')"
@@ -26,8 +27,8 @@ ok "Code-Stand $(runuser -u hhw -- git -C "$B/code" log -1 --format='%h vom %cd'
 echo "== 3/6 Python 3.12 und Pakete (dauert einige Minuten)"
 runuser -u hhw -- python3 -m venv "$B/uvenv"
 runuser -u hhw -- "$B/uvenv/bin/pip" install -q --upgrade pip uv
-runuser -u hhw -- env HOME="$B" UV_PYTHON_INSTALL_DIR="$B/python" "$B/uvenv/bin/uv" venv -q --allow-existing --python 3.12 "$B/venv"
-runuser -u hhw -- env HOME="$B" UV_PYTHON_INSTALL_DIR="$B/python" "$B/uvenv/bin/uv" pip install -q --python "$B/venv/bin/python" -r "$B/code/requirements.txt"
+runuser -u hhw -- env HOME="$B" UV_NO_CONFIG=1 UV_CACHE_DIR="$B/.cache/uv" UV_PYTHON_INSTALL_DIR="$B/python" "$B/uvenv/bin/uv" venv -q --allow-existing --python 3.12 "$B/venv"
+runuser -u hhw -- env HOME="$B" UV_NO_CONFIG=1 UV_CACHE_DIR="$B/.cache/uv" UV_PYTHON_INSTALL_DIR="$B/python" "$B/uvenv/bin/uv" pip install -q --python "$B/venv/bin/python" -r "$B/code/requirements.txt"
 runuser -u hhw -- "$B/venv/bin/python" -c "import eccodes, numpy, scipy, cv2, PIL, contourpy, ephem; print('  ok      Python-Pakete laden')"
 
 echo "== 4/6 Swap (Sicherheitspuffer für den Arbeitsspeicher)"
