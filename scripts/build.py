@@ -1143,8 +1143,17 @@ def main():
             if dbz is not None:
                 konv |= np.nan_to_num(G(dbz), nan=-99.0) >= KONV_DBZ
             if konv.any():
-                konv = gaussian_filter(konv.astype("float32"), 1.5) > 0.3
-                lr = np.where(konv, np.maximum(lr, lm), lr)
+                try:                                       # Radaroptik: zerfranster Umriss + abgestufter Hof
+                    import radar_textur as RT
+                    import niederschlag_nach as NN
+                    la_z, lo_z = NN.muster_koordinaten(GLAT, GLON, valid)
+                    sd = NN.MUSTER_SEED                    # gleiches Muster wie sonst (Zwischenspeicher), 2. Probe versetzt
+                    lr = NZ.zelle_einsetzen(lr, lm, konv, px_km, RT.muster_geo(la_z, lo_z, sd),
+                                            RT.muster_geo(la_z + 0.37, lo_z + 0.53, sd))
+                except Exception as e:  # noqa: BLE001
+                    log("Zellen in Radaroptik fehlgeschlagen:", repr(e))
+                    konv_s = gaussian_filter(konv.astype("float32"), 1.5) > 0.3
+                    lr = np.where(konv_s, np.maximum(lr, lm), lr)
             rate = np.exp(lr) - 0.01
             rate[rate < 0.005] = 0.0
             quelle = "Radar-Nowcast" if wm == 0 else ("Radar/Modell" if wm < 1 else "Modell")

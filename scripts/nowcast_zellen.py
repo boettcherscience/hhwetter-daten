@@ -138,3 +138,37 @@ def verschiebung_phase(vorher, jetzt, box=None):
     win = cv2.createHanningWindow((a.shape[1], a.shape[0]), cv2.CV_32F)
     (dx, dy), resp = cv2.phaseCorrelate(np.ascontiguousarray(a, np.float32), np.ascontiguousarray(b, np.float32), win)
     return float(dx), float(dy), float(resp)
+
+
+# ---------------- Modellzellen in Radaroptik einsetzen ----------------
+def zelle_einsetzen(lr, lm, konv, px_km, mus, mus2):
+    """Kräftige Schauer/Gewitter aus dem Modell (Maske konv) ins Nowcast-Feld einsetzen, aber in Radaroptik:
+    unregelmäßiger, verwirbelter Umriss statt Kreisscheibe, innen Struktur, außen ein abgestufter Hof, der fließend
+    in den umgebenden Niederschlag übergeht (lineare Addition des Überschusses, nirgends eine Kante).
+    lr, lm: log(Rate+0.01) Nowcast bzw. Modell; mus, mus2: ortsfeste Muster (mit der Zugbahn), Mittel 0, Std 1."""
+    import numpy as np
+    from scipy.ndimage import gaussian_filter, map_coordinates
+    kf = gaussian_filter(konv.astype(np.float32), 1.5)
+    if float(kf.max()) < 0.05:
+        return lr
+    h, w = lr.shape
+    # 1) Umriss verwirbeln: Koordinaten um bis zu ~4 km verschieben (glatte Muster -> zerfranste, längliche Form)
+    amp = 6.0 / max(px_km, 0.3)
+    wx = gaussian_filter(mus, 2.0) * amp; wy = gaussian_filter(mus2, 2.0) * amp
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ys = np.clip(yy + wy, 0, h - 1); xs = np.clip(xx + wx, 0, w - 1)
+    kf_w = map_coordinates(kf, [ys, xs], order=1, mode="nearest")
+    lm_w = map_coordinates(lm, [ys, xs], order=1, mode="nearest")
+    del yy, xx, ys, xs
+    # 2) Kern: Modellintensität mit Radarstruktur (Zellenkerne und Lücken), weicher Umriss
+    kern = np.clip((kf_w - 0.12) / 0.45, 0, 1); kern = kern * kern * (3 - 2 * kern)
+    c = (np.exp(lm_w + 0.35 * mus) - 0.01).clip(0) * kern
+    # 3) Hof: abgestufte Umgebung (wie leichter Regen um Schauerzellen), ebenfalls zerfranst
+    s1, s2, s3 = (k / max(px_km, 0.3) for k in (4.0, 10.0, 20.0))
+    hof = np.maximum.reduce([0.8 * gaussian_filter(c, s1), 1.6 * gaussian_filter(c, s2), 2.4 * gaussian_filter(c, s3)])
+    hof *= np.exp(0.5 * mus2)
+    zell = np.maximum(c, hof)
+    # 4) fließend einarbeiten: nur der Überschuss über dem vorhandenen Niederschlag kommt dazu
+    r0 = np.exp(lr) - 0.01
+    neu = r0 + np.clip(zell - r0, 0, None)
+    return np.log(np.clip(neu, 0, None) + 0.01).astype(np.float32)
