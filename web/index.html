@@ -190,7 +190,7 @@ const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
 const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
 if (DKG) {
   document.body.classList.add('dkg');
-  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=6">');
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=7">');
   for (const id of ['e-str', 'e-strname', 'e-iso', 'e-himmel']) document.getElementById(id).checked = false;
 }
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
@@ -2085,7 +2085,7 @@ if (DKG) {
     for (const w of WASSER) { if (w.t == null) continue; const d = 111 * Math.hypot(w.la - lat, (w.lo - lon) * c); if (d < d0) { d0 = d; best = { n: w.n, t: w.t, km: Math.round(d) }; } } return best; };
   window.HHW = { map, wert: kartenWert, ortspunkt, farbe: tfarbe, wasser: wasserNah, stand: () => STAND_TXT, warnZeit: t => { WARN_ZEIT = t; standZeigen(); }, bereit: () => !!(meta && (WX.d2 || WX.eu)),
     zeit: () => idx === 0 || !meta ? null : meta.schritte[idx].zeit, uhr };
-  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=8'; document.body.appendChild(sk);
+  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=9'; document.body.appendChild(sk);
 }
 }
 </script>

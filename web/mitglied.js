@@ -8,6 +8,9 @@
   let heim = null, favs = [], neu = null, eltern = null, pinHeim = null, meldTimer = 0, heimAusDaten = false, zu = innerWidth <= 700;
 
   // ---- Aufbau ----
+  // Mitglieder-App (&app=1): Orte nur als schmale Namenszeile über der Karte, Datentext steht auf der Infoseite der App
+  const APP = new URLSearchParams(location.search).get('app') === '1';
+  if (APP) document.body.classList.add('app');
   const EXTERN = new URLSearchParams(location.search).get('suche') === 'extern';      // Suchfeld sitzt in der Kopfleiste der Clubseite
   const h1 = el('h1', { text: 'Aktuelles Wetter', class: 'nurvorlesen' });
   const feld = el('input', { type: 'search', placeholder: 'Ort suchen, auch im Ausland', 'aria-label': 'Ort suchen', maxlength: '80' });
@@ -22,7 +25,7 @@
   kopf.hidden = EXTERN;
   document.body.append(el('div', { id: 'mquelle' }));
   document.getElementById('mquelle').innerHTML = 'Wetterdaten: Deutscher Wetterdienst, bearbeitet · enthält veränderte EUMETSAT-Meteosat-Daten · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · OpenFreeMap · Ortssuche: Nominatim · Warnungen: DWD, WSV, EAWS<div id="mstand"></div>';
-  const standSetzen = () => { const t = HHW.stand ? HHW.stand() : ''; document.getElementById('mstand').textContent = t ? 'Stand der Daten: ' + t : ''; };
+  const standSetzen = () => { const t = HHW.stand ? HHW.stand() : ''; document.getElementById('mstand').textContent = t ? 'Stand der Daten: ' + t : ''; if (APP && t && parent !== window) for (const e of ELTERN) try { parent.postMessage({ typ: 'dkg-wetter-stand', text: 'Stand der Daten: ' + t }, e); } catch (x) { /* andere Seite */ } };
   addEventListener('hhw-stand', standSetzen); standSetzen();
   const leg = document.getElementById('legende'), knopf = el('button', { id: 'mebenen', type: 'button', 'aria-expanded': 'false', text: 'Ebenen und Legende ▾' });
   leg.classList.add('mzu'); leg.prepend(knopf);
@@ -57,9 +60,9 @@
   let fokus = null, pinWahl = null;
   function hin(o, dauer = 1200) {
     const dy = 12 / 111, dx = dy / Math.cos(o.lat * Math.PI / 180);
-    const links = innerWidth > 700 ? karten.offsetWidth + 20 : 0;                      // Ort mittig neben der Ortsspalte
+    const links = innerWidth > 700 && !APP ? karten.offsetWidth + 20 : 0;                      // Ort mittig neben der Ortsspalte
     map.fitBounds([[o.lon - dx, o.lat - dy], [o.lon + dx, o.lat + dy]], { duration: dauer, maxZoom: 12, padding: { left: links, right: 0, top: 0, bottom: 0 } });
-    fokus = o; markieren(o); warnzeile();
+    fokus = o; markieren(o); warnzeile(); if (APP) zeichnen();
   }
   function markieren(o) {
     if (pinWahl) { pinWahl.remove(); pinWahl = null; }
@@ -127,10 +130,32 @@
     if (art === 'heim' && !heimAusDaten) k.append(el('button', { class: 'x', type: 'button', title: 'Eigenen Ort ändern', 'aria-label': 'Eigenen Ort ändern', text: '✎', onclick: () => { heim = null; fokus = null; if (pinHeim) pinHeim.remove(); if (pinWahl) { pinWahl.remove(); pinWahl = null; } warnzeile(); zeichnen(); if (EXTERN && eltern) parent.postMessage({ typ: 'dkg-wetter-suchfeld' }, eltern); else feld.focus(); } }));
     return k;
   }
+  // App: ein Ort als Name; der gewählte Ort bekommt die Knöpfe zum Merken, Entfernen oder Ändern
+  function chip(o, art, i) {
+    const an = fokus ? gleich(fokus, o) : art === 'heim', wl = warnungen(o), c = el('div', { class: 'c' + (an ? ' an' : '') });
+    pruefen(o);
+    const b = el('button', { type: 'button', class: 'cn', 'aria-pressed': String(an), onclick: () => hin(o) }, titel(o));
+    if (wl.length) b.prepend(el('b', { text: wl.some(x => x.extrem) ? '⚠ ' : '● ', style: 'color:' + (wl.some(x => x.extrem) ? '#c62828' : wl[0].farbe), 'aria-label': 'Warnung:' }));
+    c.append(b);
+    if (art === 'neu') c.append(el('button', { type: 'button', class: 'ck', text: '☆ Merken', onclick: () => {
+      if (favs.length >= MAX) return melden('Es sind schon ' + MAX + ' Favoriten gespeichert. Tippe einen an und entferne ihn mit ×, dann ist wieder Platz.');
+      favs.push(neu); neu = null; sichern(); zeichnen(); } }));
+    if (an && art === 'fav') c.append(el('button', { type: 'button', class: 'ck', text: '×', 'aria-label': titel(o) + ' aus den Favoriten entfernen', onclick: () => { favs.splice(i, 1); sichern(); if (heim) hin(heim, 800); else { fokus = null; zeichnen(); } } }));
+    if (an && art === 'heim' && !heimAusDaten) c.append(el('button', { type: 'button', class: 'ck', text: '✎', 'aria-label': 'Eigenen Ort ändern', onclick: () => { heim = null; fokus = null; if (pinHeim) pinHeim.remove(); warnzeile(); zeichnen(); if (EXTERN && eltern) parent.postMessage({ typ: 'dkg-wetter-suchfeld' }, eltern); else feld.focus(); } }));
+    return c;
+  }
+  function namenszeile() {
+    const l = [], x = karten.scrollLeft;
+    if (heim) l.push(chip(heim, 'heim')); else l.push(el('span', { class: 'ch', text: 'Bitte oben den eigenen Ort suchen.' }));
+    if (neu) l.push(chip(neu, 'neu'));
+    favs.forEach((f, i) => l.push(chip(f, 'fav', i)));
+    karten.replaceChildren(...l); karten.scrollLeft = x;
+  }
   function zeichnen() {
     const w = heim ? wert(heim) : null, z = HHW.zeit();
     const wann = z ? new Date(z).toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'Europe/Berlin' }) + ', ' + HHW.uhr(new Date(z)) + ' Uhr' : '';
     h1.textContent = !heim ? 'Aktuelles Wetter' : (z ? 'Wetter in ' + titel(heim) + ' am ' + wann : 'Aktuelles Wetter in ' + titel(heim)) + (w ? ': ' + (w.z ? w.z + ', ' : '') + grad(w.t) : '');
+    if (APP) return namenszeile();
     const l = [];
     if (heim) l.push(karte(heim, 'heim')); else l.push(el('div', { class: 'hinweis', text: 'Bitte oben den eigenen Ort suchen. Er erscheint dann bei jedem Besuch zuerst.' }));
     if (neu) l.push(karte(neu, 'neu'));

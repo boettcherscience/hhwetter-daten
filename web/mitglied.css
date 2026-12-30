@@ -108,3 +108,14 @@ body.dkg #spur{margin-left:48px;margin-right:6px;padding-left:4px}
 #mstand{margin-top:1px}
 /* Nadel am eigenen Ort nicht zeigen; der eigene Ort steht in der Spalte links */
 body.dkg .mpin{display:none}
+/* Mitglieder-App (&app=1): Orte als schmale Namenszeile unter dem Ticker, kein Datentext unter der Karte */
+body.dkg.app #mquelle{display:none}
+body.dkg.app #mkarten{position:static;flex:0 0 auto;width:auto;max-height:none;flex-direction:row;align-items:center;gap:4px;padding:3px 8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;background:#fff;border-bottom:1px solid #c9d6e2}
+body.dkg.app #mkarten::-webkit-scrollbar{display:none}
+body.dkg.app #mkarten .c{display:flex;align-items:center;border-radius:6px;white-space:nowrap}
+body.dkg.app #mkarten .c.an{background:var(--hell)}
+body.dkg.app #mkarten button{font:inherit;font-size:13px;line-height:1.2;min-height:32px;border:0;background:none;color:#0F304E;padding:4px 8px;cursor:pointer}
+body.dkg.app #mkarten .an .cn{font-weight:600}
+body.dkg.app #mkarten .ck{font-weight:600;padding:4px 9px;border-left:1px solid #8fb2d3}
+body.dkg.app #mkarten .ch{font-size:13px;padding:6px}
+body.dkg.app #mnav{top:calc(var(--kopfhoehe,0px) + 8px)}
