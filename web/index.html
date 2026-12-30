@@ -94,7 +94,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-strname" checked> Straßennamen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
-  <label><input type="checkbox" id="e-zellen" checked> Zelltracking</label>
+  <label><input type="checkbox" id="e-zellen"> Zelltracking</label>
   <label><input type="checkbox" id="e-schnee" checked> Schneedecke</label>
   <label><input type="checkbox" id="e-schneegitter"> Schneehöhe Modellgitter</label>
   <label><input type="checkbox" id="e-iso" checked> Luftdruck/Fronten</label>
@@ -191,7 +191,7 @@ const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
 if (DKG) {
   document.body.classList.add('dkg');
   document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=7">');
-  for (const id of ['e-str', 'e-strname', 'e-iso', 'e-himmel']) document.getElementById(id).checked = false;
+  for (const id of ['e-strname', 'e-iso']) document.getElementById(id).checked = false;   // Straßen und Sonne/Mond bleiben an
 }
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
 const uhr = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
@@ -1052,7 +1052,9 @@ async function precipGlattRechnen() {
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), im = g.createImageData(W, H), out = im.data;
   // Gauß-gewichtete Abstimmung über 4x4 Nachbarn (sigma 0,65 Quellpixel): Treppen werden zu glatten Linien,
   // Flächen behalten ihre Form; einzelne Echos bleiben als runde Punkte erhalten
-  const SIG2 = 2 * 0.65 * 0.65, cnt = new Float32Array(7);
+  // Glättung wächst mit der Zoomstufe (bei hohen Zoomstufen wären die Quellpixel sonst als Treppen sichtbar)
+  const zg = map.getZoom(), SIG = Math.min(1.35, 0.65 + Math.max(0, zg - 8.5) * 0.17), RW = SIG > 0.85 ? 2 : 1;
+  const SIG2 = 2 * SIG * SIG, cnt = new Float32Array(7);
   for (let y = 0; y < H; y++) {
     const my = m1 - (y + 0.5) / H * (m1 - m0);
     for (let x = 0; x < W; x++) {
@@ -1063,8 +1065,8 @@ async function precipGlattRechnen() {
         const fx = (lo - q.lo0) / (q.lo1 - q.lo0) * bw_ - 0.5, fy = (q.M1 - my) / (q.M1 - q.M0) * bh_ - 0.5;
         const ix = Math.floor(fx), iy = Math.floor(fy);
         cnt.fill(0); let sw = 0, best = -1, bestw = -1;
-        for (let dy = -1; dy <= 2; dy++) { const yy = iy + dy; if (yy < 0 || yy >= bh_) continue;
-          for (let dx = -1; dx <= 2; dx++) { const xx = ix + dx; if (xx < 0 || xx >= bw_) continue;
+        for (let dy = -RW; dy <= RW + 1; dy++) { const yy = iy + dy; if (yy < 0 || yy >= bh_) continue;
+          for (let dx = -RW; dx <= RW + 1; dx++) { const xx = ix + dx; if (xx < 0 || xx >= bw_) continue;
             const ex = xx - fx, ey = yy - fy, w = Math.exp(-(ex * ex + ey * ey) / SIG2), k = yy * bw_ + xx;
             sw += w; const sk = st[k];
             if (sk >= 0 && d[k * 4 + 3] >= 118) { cnt[sk] += w; if (w > bestw) { bestw = w; best = k; } }
@@ -1577,7 +1579,7 @@ async function schneeSymbole() {
   if (lauf !== schneeLauf) return;
   const feats = [];
   if (quellen.length) {
-    const c = map.getCanvas(), W = c.clientWidth, H = c.clientHeight, A = 58;
+    const c = map.getCanvas(), W = c.clientWidth, H = c.clientHeight, A = 40;   // dichter (vorher 58)
     for (let row = 0, y = A / 2; y < H; y += A * 0.87, row++) {
       for (let x = (row % 2 ? A / 2 : 0) + A / 4; x < W; x += A) {
         const ll = map.unproject([x, y]);
