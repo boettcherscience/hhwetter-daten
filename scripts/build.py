@@ -1010,6 +1010,46 @@ def main():
                "konv_{n}.png", "fog_{n}.png", "wind_{n}.json", "boeen_{n}.png", "wx_{n}.png"]
 
     SIG = 2.2
+    # Radar auf den Jetztzustand vorausrechnen (nowcast_zellen.py): Glied des DWD-Nowcasts zur Anzeigezeit
+    # (jetzt + VORLAUF), dazu Lebenszyklus der Schauer-/Gewitterzellen aus dem Radarverlauf und dem Modelltrend
+    VORLAUF = 5                                         # Minuten: die Karte wird erst einige Minuten später angesehen
+    alter, R00, K_zelle = 0, None, None
+    if radar is not None:
+        try:
+            R00 = radar.rate(0)
+            if radar.zeit is not None:
+                alter = int(np.clip(round(((now - radar.zeit).total_seconds() / 60.0 + VORLAUF) / 5.0) * 5, 0, 60))
+            log("Radar", radar.zeit.strftime("%H:%M UTC") if radar.zeit else "?", "-> Jetzt-Bild aus dem Nowcast +", alter, "min")
+        except Exception as e:  # noqa: BLE001
+            log("Radarzeit nicht lesbar:", repr(e))
+        try:
+            import nowcast_zellen as NZ
+            if R00 is not None and radar.zeit is not None:
+                NZ.verlauf_speichern(R00, radar.zeit)
+                vk, vdt = NZ.vorher_laden(radar.zeit)
+                l0 = (radar.zeit - t0).total_seconds() / 60.0
+                q0 = max(15, int(round(l0 / 15.0)) * 15)
+                def _rr(qq):
+                    rs = [field(v_, qq) for v_ in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP")]
+                    rs = [r_ for r_ in rs if r_ is not None]
+                    return G(sum(rs) * 3600.0) if rs else None
+                rr0, rr1 = _rr(q0), _rr(q0 + 60)
+                if rr0 is not None and rr1 is not None:
+                    k_mod = (np.log(np.nan_to_num(rr1, nan=0.0) + 0.1) - np.log(np.nan_to_num(rr0, nan=0.0) + 0.1)) / 60.0
+                    k_mod = gaussian_filter(k_mod.astype(np.float32), 20)
+                else:
+                    k_mod = np.zeros(GLAT.shape, np.float32)
+                dbz0 = field("DBZ_CMAX", q0)
+                konv0 = np.nan_to_num(R00, nan=0.0) >= STUFEN[3]
+                if dbz0 is not None:
+                    konv0 |= np.nan_to_num(G(dbz0), nan=-99.0) >= KONV_DBZ - 5
+                konv0 = gaussian_filter(konv0.astype(np.float32), 3) > 0.1
+                K_zelle = NZ.trend(R00, vk, vdt, konv0, k_mod)
+                log("Zellentrend:", "Radarverlauf %.0f min" % vdt if vdt else "ohne Radarverlauf (nur Modell)",
+                    "| Zellen wachsend/schwächer werdend:", int((K_zelle > 0.004).sum()), "/", int((K_zelle < -0.004).sum()), "Felder")
+        except Exception as e:  # noqa: BLE001
+            log("Zellentrend fehlgeschlagen:", repr(e)); K_zelle = None
+
     schritte = []
     # Zeitschritte: jetzt, +15 … +120 min (Radar-Nowcast), danach volle Stunden
     h0 = now.replace(minute=0)
@@ -1076,7 +1116,15 @@ def main():
 
         # Intensität: Radar (Messung bzw. Nowcast bis +120 min), sonst Modell
         quelle = "Modell"
-        R = radar.rate(int(round(off / 5.0)) * 5) if (radar and off <= 120) else None
+        m_nc = int(round(off / 5.0)) * 5 + alter          # Nowcast-Glied ab der Radarzeit
+        R = radar.rate(m_nc) if (radar and m_nc <= 120) else None
+        if R is not None and K_zelle is not None and m_nc > 0:
+            try:                                           # Zellentrend auf die Lage des Nowcast-Glieds schieben
+                f_ = NZ.fluss(R, R00)
+                R = np.where(np.isfinite(R), R * NZ.faktor(NZ.schieben(K_zelle, f_), m_nc, R.shape), R).astype("float32")
+            except Exception as e:  # noqa: BLE001
+                log("Zellentrend Schritt", off, "fehlgeschlagen:", repr(e))
+
         if R is not None:
             # Radar-Abdeckungsrand: über 50 km weich ins Modell übergehen statt harter Kante
             wr = sstep(np.clip(_gf(np.clip(rand(np.isfinite(R)) * px_km / 50.0, 0, 1), 4), 0, 1))
@@ -1085,7 +1133,7 @@ def main():
             quelle = "Radar"
         elif R is not None:
             # bis +60 min Radar-Nowcast, dann über +60…+120 min gleitend zum Modell (im Log-Raum)
-            wm = float(np.clip((off - 60) / 60.0, 0.0, 1.0))
+            wm = float(np.clip((m_nc - 60) / 60.0, 0.0, 1.0))
             lm = np.log(np.nan_to_num(RR, nan=0.0) + 0.01)
             lr = np.where(np.isfinite(R), (1 - wm) * np.log(np.nan_to_num(R, nan=0.0) + 0.01) + wm * lm, lm)
             lr = wr * lr + (1 - wr) * lm
@@ -1216,6 +1264,23 @@ def main():
                     j0, j1, i0, i1 = HH_SL
                     fr, hxzeit = hx_regenrate_fein(((j1 - j0) * HH_FAKTOR, (i1 - i0) * HH_FAKTOR))
                     log("HX 250 m eingesetzt,", hxzeit.strftime("%H:%M UTC"))
+                    # HX auf die Anzeigezeit weiterschieben (Zug aus dem Radar-Nowcast im Hamburger Ausschnitt)
+                    if R is not None and alter > 0 and R00 is not None:
+                        try:
+                            import nowcast_zellen as NZ
+                            from scipy.ndimage import shift as _shift
+                            bx = (max(0, j0 // NZ.F - 40), j1 // NZ.F + 40, max(0, i0 // NZ.F - 40), i1 // NZ.F + 40)
+                            dxk, dyk, resp = NZ.verschiebung_phase(R00, R, bx)
+                            if resp < 0.05: raise ValueError("Zugrichtung unsicher (Güte %.2f)" % resp)
+                            a_hx = ((now - hxzeit).total_seconds() / 60.0 + VORLAUF) / float(alter)
+                            sy, sx = dyk * NZ.F * HH_FAKTOR * a_hx, dxk * NZ.F * HH_FAKTOR * a_hx
+                            ok_ = np.isfinite(fr)
+                            fr2 = _shift(np.nan_to_num(fr, nan=0.0), (sy, sx), order=1, mode="nearest")
+                            ok2 = _shift(ok_.astype(np.float32), (sy, sx), order=1, mode="nearest") > 0.5
+                            fr = np.where(ok2, fr2, np.nan).astype(np.float32)
+                            log("HX weitergeschoben um %.1f km Ost / %.1f km Süd (Güte %.2f)" % (sx * px_km / HH_FAKTOR, sy * px_km / HH_FAKTOR, resp))
+                        except Exception as e:  # noqa: BLE001
+                            log("HX weiterschieben fehlgeschlagen:", repr(e))
                 except Exception as e:  # noqa: BLE001
                     log("HX nicht verfügbar:", repr(e))
             hh = hh_niederschlag(rate_roh, anteil, fr, w_radar=(wr if R is not None else None))
@@ -1483,6 +1548,7 @@ def main():
         "erstellt": now.isoformat(),
         "modelllauf": t0.isoformat(),
         "radarzeit": radar.zeit.isoformat() if radar and radar.zeit else None,
+        "radar_voraus_min": alter,
         "schritte": schritte,
         "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]],
         "hh_bounds": HH_BOUNDS,
