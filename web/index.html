@@ -222,10 +222,16 @@ function legende(m) {
     '<div class="kopf">Böen <span class="sub">(km/h)</span></div><div class="z"><span class="n"></span>' +
       skala(['#f6e05e', '#f2a33a', '#ea6a2b', '#d62828', '#9d0b3a', '#7b2cbf'].map(f => [f, .75]), [50, 65, 75, 90, 105, 120]) + '</div>' +
     '<div class="kopf">Schneedecke <span class="sub">(cm)</span></div><div class="z"><span class="n"></span>' +
-      skala([1, 3, 10, 30].map(g => ['#fff', (g >= 30 ? 1 : (0.12 + 0.88 * Math.log(1 + g) / Math.log(31))).toFixed(2)]), [1, 3, 10, 30]) + '</div>' +
+      skala([1, 3, 10, 30].map(g => schneeLegFarbe(g)), [1, 3, 10, 30]) + '</div>' +
     '<div class="z" style="margin-top:4px"><span class="n">Wolken</span>' + skala([['#c8c8cc', .5], ['#e2e2e6', .85], '#f8f8fc'], null) + '</div>';
   h += luftmassenLegende();
   document.querySelector('#legtafel .inhalt').innerHTML = h;
+}
+// Legende Schneedecke: Weiß in der Deckkraft der Karte über dem grünen Landhintergrund (#5c7630), ebenes Gelände
+function schneeLegFarbe(g) {
+  const a = g >= SCHNEE_VOLL ? 1 : 0.12 + 0.88 * Math.log(1 + g) / Math.log(1 + SCHNEE_VOLL), s = 0.55 + 0.6 * 0.707;
+  const w = [Math.min(255, 255 * s), Math.min(255, 255 * s), Math.min(255, 262 * s)], gr = [0x5c, 0x76, 0x30];
+  return 'rgb(' + w.map((v, k) => Math.round(v * a + gr[k] * (1 - a))).join(',') + ')';
 }
 // Luftmassen nach ÄPT (850 hPa); Winterwerte Nov.–März, Sommerwerte Mai–Sept. (April/Oktober gleitend)
 const LM_KL = [['cA', 'Kontinentale Arktikluft', '#5f7dcd'], ['mA', 'Maritime Arktikluft', '#87aae1'], ['cP', 'Kontinentale Subpolarluft', '#b4d2eb'],
