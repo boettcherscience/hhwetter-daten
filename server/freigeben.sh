@@ -12,6 +12,9 @@ runuser -u hhw -- git -C "$C" log --format='  %h  %cd  %s' --date=format:'%d.%m.
 echo; echo "Geänderte Dateien:"; runuser -u hhw -- git -C "$C" diff --stat "$alt" "$neu" | tail -15
 echo; read -r -p "Diese Version übernehmen? (ja/nein) " a
 [ "$a" = "ja" ] || { echo "Nicht übernommen."; exit 0; }
+if [ -x /usr/local/sbin/hhw-update-ausfuehren ]; then   # gleicher Weg wie die Update-Seite (mit Verlauf/Zurück)
+  exec /usr/local/sbin/hhw-update-ausfuehren "$neu" freigabe
+fi
 r_alt=$(sha1sum < "$C/requirements.txt")
 runuser -u hhw -- git -C "$C" reset -q --hard "$neu"
 if [ "$r_alt" != "$(sha1sum < "$C/requirements.txt")" ]; then
