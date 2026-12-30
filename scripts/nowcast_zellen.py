@@ -19,7 +19,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 F = 4                         # Verkleinerung für Fluss und Trend (Zielgitter ≈ 1 km -> ≈ 4 km)
-K_MAX = math.log(2.0) / 30.0  # höchstens Verdopplung bzw. Halbierung je 30 min
+K_MAX = math.log(2.0) / 60.0  # höchstens Verdopplung bzw. Halbierung je 60 min (Wunsch: schwächere Entwicklung)
 ORDNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar_verlauf")
 
 

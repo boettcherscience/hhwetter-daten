@@ -1050,6 +1050,28 @@ def main():
         except Exception as e:  # noqa: BLE001
             log("Zellentrend fehlgeschlagen:", repr(e)); K_zelle = None
 
+    # Zelltracking: Gewitterzellen im Radar verfolgen, Zugbahn für die nächsten 2 Stunden (zellen.json)
+    if R00 is not None and radar.zeit is not None:
+        try:
+            import zelltracking as ZT
+            t850f = None
+            try:
+                zf = np.load(os.path.join(OUT, "eu", "felder_alle.npz"))
+                st_ = json.loads(str(zf["meta"]))["stunden"]
+                kk = min(st_, key=lambda s_: abs((dt.datetime.strptime(s_, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc) - radar.zeit).total_seconds()))
+                t8 = np.asarray(zf[kk + "_t8"], np.float32)
+                import eu as _EU
+                _lo, _la = _EU.gitter(); _lo1, _la1 = _lo[0, ::8], _la[::8, 0]
+                t850f = lambda lo_, la_: float(t8[int(np.argmin(abs(_la1 - la_))), int(np.argmin(abs(_lo1 - lo_)))])  # noqa: E731
+            except Exception as e:  # noqa: BLE001
+                log("Zelltracking: T850 nicht verfügbar:", repr(e))
+            R15 = radar.rate(15)
+            fc = ZT.verfolgen(R00, R15, radar.zeit, GLAT, GLON, px_km,
+                              [dict(name=o["name"], lat=o["lat"], lon=o["lon"], prio=o["prio"]) for o in orte], t850f, log)
+            json.dump(fc, open(os.path.join(OUT, "zellen.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        except Exception as e:  # noqa: BLE001
+            log("Zelltracking fehlgeschlagen:", repr(e))
+
     schritte = []
     # Zeitschritte: jetzt, +15 … +120 min (Radar-Nowcast), danach volle Stunden
     h0 = now.replace(minute=0)

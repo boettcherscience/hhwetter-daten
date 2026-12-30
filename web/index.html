@@ -94,6 +94,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
   <label><input type="checkbox" id="e-str" checked> Straßen</label>
   <label><input type="checkbox" id="e-strname" checked> Straßennamen</label>
   <label><input type="checkbox" id="e-wasser"> Wassertemperatur</label>
+  <label><input type="checkbox" id="e-zellen" checked> Zelltracking</label>
   <label><input type="checkbox" id="e-schnee" checked> Schneedecke</label>
   <label><input type="checkbox" id="e-schneegitter"> Schneehöhe Modellgitter</label>
   <label><input type="checkbox" id="e-iso" checked> Luftdruck/Fronten</label>
@@ -512,6 +513,53 @@ function kreisBild() {   // blauer Kreis für Wassertemperaturen
   return x.getImageData(0, 0, 64, 64);
 }
 // Wassertemperaturen: viele Punkte in ganz Europa; im Ausschnitt werden 10 gezeigt –
+// Zelltracking: Gewitter-/Schauerzellen mit bisheriger Bahn, Zugbahn für 2 h (Marken alle 15 min) und Unsicherheitskegel
+const ZFARBE = ['match', ['get', 'kat'], 'extrem', '#982281', 'stark', '#ff3d2e', '#f29f43'];
+const Z_EBENEN = ['z-kegel', 'z-bahn', 'z-prognose', 'z-marke', 'z-marke-txt', 'z-zelle', 'z-zelle-txt'];
+async function zellenLaden() {
+  let d;
+  try { d = await (await fetch('zellen.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { d = { type: 'FeatureCollection', features: [] }; }
+  if (map.getSource('zellen')) { map.getSource('zellen').setData(d); return; }
+  map.addSource('zellen', { type: 'geojson', data: d });
+  const vis = document.getElementById('e-zellen').checked ? 'visible' : 'none', f = n => ['==', ['get', 'f'], n];
+  map.addLayer({ id: 'z-kegel', type: 'fill', source: 'zellen', filter: f('kegel'), layout: { visibility: vis },
+    paint: { 'fill-color': ZFARBE, 'fill-opacity': 0.16, 'fill-outline-color': ZFARBE } });
+  map.addLayer({ id: 'z-bahn', type: 'line', source: 'zellen', filter: f('bahn'), layout: { visibility: vis, 'line-cap': 'round' },
+    paint: { 'line-color': '#333', 'line-width': 2, 'line-dasharray': [1, 1.5], 'line-opacity': 0.8 } });
+  map.addLayer({ id: 'z-prognose', type: 'line', source: 'zellen', filter: f('prognose'), layout: { visibility: vis, 'line-cap': 'round' },
+    paint: { 'line-color': ZFARBE, 'line-width': 2.6 } });
+  map.addLayer({ id: 'z-marke', type: 'circle', source: 'zellen', filter: f('marke'), layout: { visibility: vis },
+    paint: { 'circle-radius': ['case', ['==', ['%', ['get', 't'], 60], 0], 4.5, 3], 'circle-color': '#fff', 'circle-stroke-color': ZFARBE, 'circle-stroke-width': 2 } });
+  map.addLayer({ id: 'z-marke-txt', type: 'symbol', source: 'zellen', filter: f('marke'), minzoom: 7,
+    layout: { visibility: vis, 'text-field': ['get', 'uhr'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-allow-overlap': false },
+    paint: { 'text-color': '#222', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } });
+  map.addLayer({ id: 'z-zelle', type: 'circle', source: 'zellen', filter: f('zelle'), layout: { visibility: vis },
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 6, 8, 11, 11, 18], 'circle-color': 'rgba(255,255,255,0.15)',
+      'circle-stroke-color': ZFARBE, 'circle-stroke-width': 3 } });
+  map.addLayer({ id: 'z-zelle-txt', type: 'symbol', source: 'zellen', filter: f('zelle'), minzoom: 6.5,
+    layout: { visibility: vis, 'text-field': ['concat', ['get', 'richtung'], ' ', ['to-string', ['get', 'tempo']], ' km/h'],
+      'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, -1.9], 'text-allow-overlap': false },
+    paint: { 'text-color': '#222', 'text-halo-color': '#fff', 'text-halo-width': 1.8 } });
+  const pop = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '280px', offset: 14 });
+  const KAT = { 'mäßig': 'mäßige Zelle', 'stark': 'starke Zelle', 'extrem': 'extreme Zelle' };
+  map.on('click', 'z-zelle', e => {
+    const p = e.features[0].properties, o = typeof p.orte === 'string' ? JSON.parse(p.orte) : (p.orte || []);
+    const uhr = iso => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
+    const el = document.createElement('div'); el.style.font = '13px/1.45 Roboto,sans-serif';
+    const z = (t, v) => { const r = document.createElement('div'); const b = document.createElement('b'); b.textContent = t + ' '; r.append(b, v); el.append(r); };
+    const h = document.createElement('div'); h.style.cssText = 'font-weight:700;font-size:14px;margin-bottom:3px'; h.textContent = KAT[p.kat] || 'Zelle'; el.append(h);
+    z('Zug:', p.tempo >= 3 ? `${p.richtung}, ${p.tempo} km/h` : 'kaum Bewegung');
+    z('Kern:', `${String(p.mmh).replace('.', ',')} mm/h · ${p.km2} km²`);
+    if (p.art && p.art !== 'null') z('Art:', p.art + (p.t850 !== null && p.t850 !== 'null' ? ` (850 hPa ${String(p.t850).replace('.', ',')} °C)` : ''));
+    z('Beobachtet seit:', uhr(p.seit) + ' Uhr · Radar ' + uhr(p.zeit) + ' Uhr');
+    if (o.length) z('Auf der Zugbahn:', o.map(x => `${x[0]} (${x[1]})`).join(', '));
+    const hw = document.createElement('div'); hw.style.cssText = 'color:#667;font-size:11.5px;margin-top:4px';
+    hw.textContent = 'Zugbahn bis 2 h; Stärke, Richtung und Tempo können sich rasch ändern.'; el.append(hw);
+    pop.setLngLat(e.features[0].geometry.coordinates).setDOMContent(el).addTo(map);
+  });
+  map.on('mouseenter', 'z-zelle', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'z-zelle', () => { map.getCanvas().style.cursor = ''; });
+}
 // abwechselnd Küste, Seen und Flüsse, bekanntere zuerst, mit Mindestabstand
 let WASSER = [];
 async function wasserLaden() {
@@ -1781,7 +1829,7 @@ async function laden(ausSpeicher, erzwingen) {
   marken();
   leiste();
   orteMinimum(); gazKacheln();
-  wasserLaden();
+  wasserLaden(); zellenLaden();
   if (!map.getSource('orte')) {
     map.addSource('orte', { type: 'geojson', data: orteDaten() });
     // in umgekehrter Reihenfolge anlegen: die oberste Ebene (Großstädte) hat beim Platzieren Vorrang
@@ -1935,6 +1983,9 @@ document.getElementById('e-iso').addEventListener('change', ev => {
 });
 document.getElementById('e-schnee').addEventListener('change', () => schneeEbene());
 document.getElementById('e-schneegitter').addEventListener('change', () => schneeGitter());
+document.getElementById('e-zellen').addEventListener('change', ev => {
+  for (const l of Z_EBENEN) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
+});
 document.getElementById('e-wasser').addEventListener('change', ev => {
   for (const l of ['wasser', 'wasser-name']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
