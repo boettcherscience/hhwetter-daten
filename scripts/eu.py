@@ -395,7 +395,7 @@ def main():
         pass
     now = dt.datetime.now(dt.timezone.utc)
     h0 = now.replace(minute=0, second=0, microsecond=0)
-    if alt.get("lauf") == run and alt.get("version") == 59 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
+    if alt.get("lauf") == run and alt.get("version") == 60 and alt.get("bis") and dt.datetime.fromisoformat(alt["bis"]) >= h0 + dt.timedelta(hours=25):
         B.log("ICON-EU", run, "unverändert – Dateien aus dem Cache")
         return
     B.log("ICON-EU neuer Lauf", run)
@@ -441,7 +441,7 @@ def main():
     stunden = []
     kach_stunden = []
     fr_daten = {}            # je Stunde: Felder und Linien für die zweite Frontenrunde (verfolgte Punkte)
-    sk_felder = {}           # je Stunde: verkleinerte Felder für den Fronten-Sandkasten (demo/felder_alle.npz)
+    sk_felder = {}           # je Stunde: verkleinerte Felder für den Fronten-Sandkasten (eu/felder_alle.npz)
     SIG = 1.2
     cache = {}
 
@@ -853,8 +853,8 @@ def main():
                         z[f"{k}_{n}"] = open(x).read()
             z["meta"] = json.dumps({"lauf": run, "stunden": sorted(sk_felder),
                                     "hinweis": "t8 in °C, pm als hPa-1000, jedes 8. Gitterfeld des EU-Gitters"})
-            os.makedirs(os.path.join(B.OUT, "demo"), exist_ok=True)
-            np.savez_compressed(os.path.join(B.OUT, "demo", "felder_alle.npz"), **z)
+            # im eu-Ordner: der bleibt zwischen den Läufen erhalten (Strato: Ordner, GitHub: Cache)
+            np.savez_compressed(os.path.join(OUT, "felder_alle.npz"), **z)
             B.log("Sandkasten-Felder gespeichert:", len(sk_felder), "Stunden")
     except Exception as e:  # noqa: BLE001
         B.log("Sandkasten-Felder speichern fehlgeschlagen:", repr(e))
@@ -873,7 +873,7 @@ def main():
             os.remove(os.path.join(OUT, "roh", fn))
     json.dump({n: {"temp": o["temp"], "zustand": o["zustand"]} for n, o in orte.items()},
               open(os.path.join(OUT, "orte.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump({"lauf": run, "version": 59, "stunden": stunden, "kacheln": kach_stunden,
+    json.dump({"lauf": run, "version": 60, "stunden": stunden, "kacheln": kach_stunden,
                "bis": (h0 + dt.timedelta(hours=STUNDEN - 1)).isoformat(),
                "bounds": [[LON0, LAT1], [LON1, LAT1], [LON1, LAT0], [LON0, LAT0]]},
               open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"))
