@@ -1072,6 +1072,26 @@ def main():
         except Exception as e:  # noqa: BLE001
             log("Zelltracking fehlgeschlagen:", repr(e))
 
+    _T850 = {}
+    def t850_gitter(valid):
+        """Temperatur 850 hPa (°C) auf dem Kartengitter aus eu/felder_alle.npz (nächste volle Stunde), sonst None."""
+        try:
+            zf = np.load(os.path.join(OUT, "eu", "felder_alle.npz"))
+            st_ = json.loads(str(zf["meta"]))["stunden"]
+            kk = min(st_, key=lambda s_: abs((dt.datetime.strptime(s_, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc) - valid).total_seconds()))
+            if kk not in _T850:
+                from scipy.interpolate import RegularGridInterpolator as _RGI
+                import eu as _EU
+                _lo, _la = _EU.gitter(); lo1, la1 = _lo[0, ::8], _la[::8, 0]
+                a = np.nan_to_num(np.asarray(zf[kk + "_t8"], np.float32), nan=0.0)
+                if la1[0] > la1[-1]:
+                    a, la1 = a[::-1], la1[::-1]
+                f = _RGI((la1, lo1), a, bounds_error=False, fill_value=None)
+                _T850.clear(); _T850[kk] = f(np.stack([GLAT, GLON], -1)).astype(np.float32)
+            return _T850[kk]
+        except Exception:  # noqa: BLE001
+            return None
+
     schritte = []
     # Zeitschritte: jetzt, +15 … +120 min (Radar-Nowcast), danach volle Stunden
     h0 = now.replace(minute=0)
@@ -1137,6 +1157,7 @@ def main():
         EU = eu_felder(eu_key)
 
         # Intensität: Radar (Messung bzw. Nowcast bis +120 min), sonst Modell
+        zell_feld, zell_mus = None, None
         quelle = "Modell"
         m_nc = int(round(off / 5.0)) * 5 + alter          # Nowcast-Glied ab der Radarzeit
         R = radar.rate(m_nc) if (radar and m_nc <= 120) else None
@@ -1170,8 +1191,9 @@ def main():
                     import niederschlag_nach as NN
                     la_z, lo_z = NN.muster_koordinaten(GLAT, GLON, valid)
                     sd = NN.MUSTER_SEED                    # gleiches Muster wie sonst (Zwischenspeicher), 2. Probe versetzt
-                    lr = NZ.zelle_einsetzen(lr, lm, konv, px_km, RT.muster_geo(la_z, lo_z, sd),
-                                            RT.muster_geo(la_z + 0.37, lo_z + 0.53, sd))
+                    zell_mus = RT.muster_geo(la_z, lo_z, sd)
+                    lr, zell_feld = NZ.zelle_einsetzen(lr, lm, konv, px_km, zell_mus,
+                                                       RT.muster_geo(la_z + 0.37, lo_z + 0.53, sd), NN.zug(GLAT, GLON))
                 except Exception as e:  # noqa: BLE001
                     log("Zellen in Radaroptik fehlgeschlagen:", repr(e))
                     konv_s = gaussian_filter(konv.astype("float32"), 1.5) > 0.3
@@ -1275,6 +1297,11 @@ def main():
             hk = hymec  # Klassen auf dem Zielgitter
             for klassen, name in (((2, 3), "rain"), ((4, 5), "freezing"), ((6,), "sleet"), ((7,), "snow"), ((8, 9, 10), "hail")):
                 typ[np.isin(hk, klassen)] = TYPEN.index(name)
+        if zell_feld is not None:                   # Kernart der eingesetzten Zellen nach 850 hPa (Z1.T)
+            try:
+                typ = NZ.kern_art(typ, zell_feld, t850_gitter(valid), zell_mus, STUFEN, TYPEN)
+            except Exception as e:  # noqa: BLE001
+                log("Kernart fehlgeschlagen:", repr(e))
         if EU is not None:
             typ = np.where(inside, typ, EU["typ"]).astype(np.int8)
         anteil = np.stack([gaussian_filter((typ == ti).astype("float32"), SIG * 2) for ti in range(len(TYPEN))])

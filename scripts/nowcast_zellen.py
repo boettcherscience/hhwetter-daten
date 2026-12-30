@@ -140,35 +140,71 @@ def verschiebung_phase(vorher, jetzt, box=None):
     return float(dx), float(dy), float(resp)
 
 
-# ---------------- Modellzellen in Radaroptik einsetzen ----------------
-def zelle_einsetzen(lr, lm, konv, px_km, mus, mus2):
-    """Kräftige Schauer/Gewitter aus dem Modell (Maske konv) ins Nowcast-Feld einsetzen, aber in Radaroptik:
-    unregelmäßiger, verwirbelter Umriss statt Kreisscheibe, innen Struktur, außen ein abgestufter Hof, der fließend
-    in den umgebenden Niederschlag übergeht (lineare Addition des Überschusses, nirgends eine Kante).
-    lr, lm: log(Rate+0.01) Nowcast bzw. Modell; mus, mus2: ortsfeste Muster (mit der Zugbahn), Mittel 0, Std 1."""
+# ---------------- Modellzellen in Radaroptik einsetzen (Verfahren Z1.3) ----------------
+Z_L0, Z_BETA, Z_ANISO, Z_GLATT_KM = 2.5, 0.7, 1.7, 1.0
+
+
+def zelle_einsetzen(lr, lm, konv, px_km, mus, mus2, zug=None):
+    """Kräftige Schauer/Gewitter aus dem Modell (Maske konv) ins Nowcast-Feld einsetzen, in Radaroptik (Z1.3):
+    je Zelle fällt die Intensität vom Kern nach außen exponentiell ab; die Abfalllänge wächst mit ln(Kern), so dass
+    jede schwächere Stufe eine Fläche umschließt, die mit der Kernstärke logarithmisch zunimmt. Umriss verwirbelt,
+    in Zugrichtung gestreckt (1,7 : 1), Ränder ~1 km geglättet, fließend (nur der Überschuss über dem vorhandenen
+    Niederschlag kommt dazu). Rückgabe (lr_neu, zellfeld mm/h) – zellfeld für die Niederschlagsart im Kern.
+    zug: (dlo, dla) Verlagerung je 30 min auf dem Gitter (für die Streckung), sonst ohne Richtung."""
     import numpy as np
-    from scipy.ndimage import gaussian_filter, map_coordinates
-    kf = gaussian_filter(konv.astype(np.float32), 1.5)
-    if float(kf.max()) < 0.05:
-        return lr
+    from scipy.ndimage import gaussian_filter, label, find_objects
+    kf = gaussian_filter(konv.astype(np.float32), 1.5) > 0.3
+    if not kf.any():
+        return lr, None
     h, w = lr.shape
-    # 1) Umriss verwirbeln: Koordinaten um bis zu ~4 km verschieben (glatte Muster -> zerfranste, längliche Form)
-    amp = 6.0 / max(px_km, 0.3)
-    wx = gaussian_filter(mus, 2.0) * amp; wy = gaussian_filter(mus2, 2.0) * amp
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    ys = np.clip(yy + wy, 0, h - 1); xs = np.clip(xx + wx, 0, w - 1)
-    kf_w = map_coordinates(kf, [ys, xs], order=1, mode="nearest")
-    lm_w = map_coordinates(lm, [ys, xs], order=1, mode="nearest")
-    del yy, xx, ys, xs
-    # 2) Kern: Modellintensität mit Radarstruktur (Zellenkerne und Lücken), weicher Umriss
-    kern = np.clip((kf_w - 0.12) / 0.45, 0, 1); kern = kern * kern * (3 - 2 * kern)
-    c = (np.exp(lm_w + 0.35 * mus) - 0.01).clip(0) * kern
-    # 3) Hof: abgestufte Umgebung (wie leichter Regen um Schauerzellen), ebenfalls zerfranst
-    s1, s2, s3 = (k / max(px_km, 0.3) for k in (4.0, 10.0, 20.0))
-    hof = np.maximum.reduce([0.8 * gaussian_filter(c, s1), 1.6 * gaussian_filter(c, s2), 2.4 * gaussian_filter(c, s3)])
-    hof *= np.exp(0.5 * mus2)
-    zell = np.maximum(c, hof)
-    # 4) fließend einarbeiten: nur der Überschuss über dem vorhandenen Niederschlag kommt dazu
+    rm = np.exp(lm) - 0.01
+    lab, n = label(kf)
+    zell = np.zeros((h, w), np.float32)
+    for k, sl in enumerate(find_objects(lab), 1):
+        if sl is None:
+            continue
+        sub = np.where(lab[sl] == k, rm[sl], -1)
+        jj, ii = np.unravel_index(int(np.argmax(sub)), sub.shape)
+        cy, cx = jj + sl[0].start, ii + sl[1].start
+        P_ = float(max(rm[cy, cx], 0.5))
+        L = Z_L0 * (1 + Z_BETA * np.log(P_ / 0.4)) / max(px_km, 0.2)          # Abfalllänge in Pixeln
+        R_ = int(min(7 * L, 400))
+        j0, j1, i0, i1 = max(0, cy - R_), min(h, cy + R_ + 1), max(0, cx - R_), min(w, cx + R_ + 1)
+        yy, xx = np.mgrid[j0:j1, i0:i1].astype(np.float32)
+        amp = 0.35 * L
+        yy = yy + amp * mus2[j0:j1, i0:i1]; xx = xx + amp * mus[j0:j1, i0:i1]
+        dx, dy = xx - cx, yy - cy
+        a = 0.0
+        if zug is not None:
+            dlo, dla = float(zug[0][cy, cx]), float(zug[1][cy, cx])
+            if abs(dlo) + abs(dla) > 1e-6:
+                a = float(np.arctan2(-dla / max(np.cos(np.radians(54)), 0.3), dlo))
+        u = dx * np.cos(a) + dy * np.sin(a); v = -dx * np.sin(a) + dy * np.cos(a)
+        d = np.hypot(u / Z_ANISO, v)
+        f = P_ * np.exp(-d / L) * np.exp(0.25 * mus[j0:j1, i0:i1] * np.exp(-d / (2 * L)))
+        zell[j0:j1, i0:i1] = np.maximum(zell[j0:j1, i0:i1], f)
+    zell = gaussian_filter(zell, Z_GLATT_KM / max(px_km, 0.2))
     r0 = np.exp(lr) - 0.01
     neu = r0 + np.clip(zell - r0, 0, None)
-    return np.log(np.clip(neu, 0, None) + 0.01).astype(np.float32)
+    return np.log(np.clip(neu, 0, None) + 0.01).astype(np.float32), zell
+
+
+def kern_art(typ, zell, t850, mus, stufen, TYPEN):
+    """Niederschlagsart in den eingesetzten Zellen nach 850 hPa (Wunsch Z1.T):
+    unter −6 °C Kern Schnee mit Schneeregen-Übergang (mäßige Stufe, teils auch starke Randteile),
+    −6 … −4 °C Schneeregen (mäßige Stufe teilweise), −4 … 0 °C Graupel, darüber Hagel (Graupel/Hagel: gelbe Palette)."""
+    import numpy as np
+    if zell is None or t850 is None:
+        return typ
+    stark = zell >= stufen[3]; maessig = (zell >= stufen[2]) & ~stark
+    rand = stark & (zell < 2.0 * stufen[3]) & (mus > 0.3)                # Teile der starken Randzone
+    teile = maessig & (mus > -0.2)                                       # Teile der mäßigen Zone
+    S, SL, H = TYPEN.index("snow"), TYPEN.index("sleet"), TYPEN.index("hail")
+    t = np.asarray(t850)
+    typ = typ.copy()
+    sc = t < -6
+    typ[stark & sc] = S; typ[rand & sc] = SL; typ[maessig & sc] = SL
+    sl = (t >= -6) & (t <= -4)
+    typ[stark & sl] = SL; typ[teile & sl] = SL
+    typ[stark & (t > -4)] = H
+    return typ
