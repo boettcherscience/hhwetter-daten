@@ -1495,18 +1495,18 @@ function echoZeigen(i) {
   }
   if (map.getLayer('echo-vec')) map.setLayoutProperty('echo-vec', 'visibility', an && url ? 'visible' : 'none');
 }
-function flockeWeiss() {
-  const n = 24, c = document.createElement('canvas'); c.width = c.height = n;
-  const x = c.getContext('2d'); x.lineCap = 'round'; x.translate(n / 2, n / 2);
-  // kräftiger: weiße Striche 2,8 px mit dunklem Rand, damit die Flocke auf jeder Fläche klar zu sehen ist
-  for (const [farbe, br] of [['rgba(25,20,60,0.85)', 5.4], ['#ffffff', 2.8]]) {
+function sternZeichnen(x, cx, cy, R, weiss) {
+  // Schnee (Entwurf S.2): schlichter Stern mit 6 Strahlen, dicke weiße Linien, dünne schwarze Outline
+  x.save(); x.translate(cx, cy); x.lineCap = 'round';
+  for (const [farbe, br] of [['#0f0f14', weiss + 1.6], ['#ffffff', weiss]]) {
     x.strokeStyle = farbe; x.lineWidth = br;
-    for (let k = 0; k < 6; k++) {
-      x.beginPath(); x.moveTo(0, 0); x.lineTo(0, -9.5);
-      x.moveTo(0, -6); x.lineTo(-3, -8.6); x.moveTo(0, -6); x.lineTo(3, -8.6);
-      x.stroke(); x.rotate(Math.PI / 3);
-    }
+    for (let k = 0; k < 3; k++) { x.beginPath(); const a = k * Math.PI / 3; x.moveTo(-R * Math.sin(a), R * Math.cos(a)); x.lineTo(R * Math.sin(a), -R * Math.cos(a)); x.stroke(); }
   }
+  x.restore();
+}
+function flockeWeiss() {
+  const n = 26, c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'); sternZeichnen(x, n / 2, n / 2, 9.2, 4.2);
   return x.getImageData(0, 0, n, n);
 }
 function tropfenZeichnen(x, cx, cy, r) {
@@ -1516,19 +1516,18 @@ function tropfenZeichnen(x, cx, cy, r) {
   x.bezierCurveTo(cx - r, cy - 0.4 * r, cx - 0.4 * r, cy - 1.2 * r, cx, cy - 2.2 * r); x.closePath();
 }
 function schneeregenBild() {
-  // Schneeflocke + Regentropfen nebeneinander
-  const fl = flockeWeiss(), n = 24, c = document.createElement('canvas'); c.width = 40; c.height = n;
-  const x = c.getContext('2d'); const t = document.createElement('canvas'); t.width = t.height = n; t.getContext('2d').putImageData(fl, 0, 0);
-  x.drawImage(t, 0, 0);
-  tropfenZeichnen(x, 31, 14, 4.2); x.fillStyle = '#1e6fd9'; x.strokeStyle = 'rgba(25,20,60,0.85)'; x.lineWidth = 1.8; x.fill(); x.stroke();
-  return x.getImageData(0, 0, 40, n);
+  // Schneeregen (Entwurf SR.4, abgewandelt): Stern und blauer Tropfen auf gleicher Höhe, dünne schwarze Outline
+  const W = 40, H = 26, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  sternZeichnen(x, 12, H / 2, 8.6, 4.0);
+  tropfenZeichnen(x, 30, H / 2 + 2.6, 4.6); x.fillStyle = '#1e6fd9'; x.strokeStyle = '#0f0f14'; x.lineWidth = 1.3; x.fill(); x.stroke();
+  return x.getImageData(0, 0, W, H);
 }
 function kugelnBild() {
-  // Hagel/Graupel: kleine weiße Kugeln
-  const n = 24, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
-  for (const [cx, cy, r] of [[7, 8, 3.6], [16, 7, 3.0], [12, 16, 3.8], [19.5, 16.5, 2.8]]) {
+  // Graupel (Entwurf G.1): vier weiße Kugeln, flach, dünne schwarze Outline
+  const n = 26, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
+  for (const [cx, cy, r] of [[7.5, 8.5, 4.0], [17, 7.5, 3.4], [12.5, 17.5, 4.2], [20.5, 17.5, 3.2]]) {
     x.beginPath(); x.arc(cx, cy, r, 0, 2 * Math.PI); x.fillStyle = '#ffffff'; x.fill();
-    x.lineWidth = 1.4; x.strokeStyle = 'rgba(60,40,10,0.6)'; x.stroke();
+    x.lineWidth = 1.1; x.strokeStyle = '#0f0f14'; x.stroke();
   }
   return x.getImageData(0, 0, n, n);
 }
