@@ -516,12 +516,18 @@ function kreisBild() {   // blauer Kreis für Wassertemperaturen
 // Zelltracking: Gewitter-/Schauerzellen mit bisheriger Bahn, Zugbahn für 2 h (Marken alle 15 min) und Unsicherheitskegel
 const ZFARBE = ['match', ['get', 'kat'], 'extrem', '#982281', 'stark', '#ff3d2e', '#f29f43'];
 const Z_EBENEN = ['z-kegel', 'z-bahn', 'z-prognose', 'z-marke', 'z-marke-txt', 'z-zelle', 'z-zelle-txt'];
+// sichtbar, wenn eingeschaltet und der Zeitschritt vor +2 h liegt (danach passt die Zugbahn nicht mehr zur Karte)
+function zellenSichtbar() {
+  const s = meta && meta.schritte ? meta.schritte[idx] : null;
+  const an = document.getElementById('e-zellen').checked && !(s && (s.min || 0) >= 120);
+  for (const l of Z_EBENEN) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', an ? 'visible' : 'none');
+}
 async function zellenLaden() {
   let d;
   try { d = await (await fetch('zellen.json?v=' + ver, { cache: 'no-store' })).json(); } catch (e) { d = { type: 'FeatureCollection', features: [] }; }
   if (map.getSource('zellen')) { map.getSource('zellen').setData(d); return; }
   map.addSource('zellen', { type: 'geojson', data: d });
-  const vis = document.getElementById('e-zellen').checked ? 'visible' : 'none', f = n => ['==', ['get', 'f'], n];
+  const vis = 'none', f = n => ['==', ['get', 'f'], n];
   map.addLayer({ id: 'z-kegel', type: 'fill', source: 'zellen', filter: f('kegel'), layout: { visibility: vis },
     paint: { 'fill-color': ZFARBE, 'fill-opacity': 0.16, 'fill-outline-color': ZFARBE } });
   map.addLayer({ id: 'z-bahn', type: 'line', source: 'zellen', filter: f('bahn'), layout: { visibility: vis, 'line-cap': 'round' },
@@ -559,6 +565,7 @@ async function zellenLaden() {
   });
   map.on('mouseenter', 'z-zelle', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'z-zelle', () => { map.getCanvas().style.cursor = ''; });
+  zellenSichtbar();
 }
 // abwechselnd Küste, Seen und Flüsse, bekanntere zuerst, mit Mindestabstand
 let WASSER = [];
@@ -1272,6 +1279,7 @@ function zeigen(i) {
   document.querySelectorAll('#spur .p').forEach((b, j) => { b.classList.toggle('an', j <= i); b.classList.toggle('akt', j === i); b.setAttribute('aria-pressed', j === i); });
   const s = meta.schritte[i];
   jetztUhr();
+  zellenSichtbar();
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const e of EBENEN) {
     const ext = e === 'clouds' ? '.webp' : '.png';      // Wolken als WebP (ca. 1/10 der PNG-Größe)
@@ -1983,9 +1991,7 @@ document.getElementById('e-iso').addEventListener('change', ev => {
 });
 document.getElementById('e-schnee').addEventListener('change', () => schneeEbene());
 document.getElementById('e-schneegitter').addEventListener('change', () => schneeGitter());
-document.getElementById('e-zellen').addEventListener('change', ev => {
-  for (const l of Z_EBENEN) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
-});
+document.getElementById('e-zellen').addEventListener('change', zellenSichtbar);
 document.getElementById('e-wasser').addEventListener('change', ev => {
   for (const l of ['wasser', 'wasser-name']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', ev.target.checked ? 'visible' : 'none');
 });
