@@ -3,7 +3,7 @@
 cd /srv/hhwetter/code || exit 1
 PY=/srv/hhwetter/venv/bin/python
 schritt() { local name=$1 zeit=$2; shift 2; local t0=$SECONDS; timeout "$zeit" "$@"; local rc=$?; echo "[$name] Ende rc=$rc nach $((SECONDS - t0)) s"; return $rc; }
-schritt ICON-EU 2400 $PY scripts/eu.py || true
+# ICON-EU läuft als eigener Dienst (hhw-eu, server/lauf_eu.sh), damit das Radar nicht wartet
 schritt DWD 4800 $PY scripts/build.py || { echo "DWD-Schritt fehlgeschlagen – alter Stand bleibt online"; exit 1; }
 schritt Stationen 360 $PY scripts/stationen.py || true
 schritt Fronten-Demo 300 $PY scripts/fronten_demo.py || true

@@ -37,52 +37,8 @@ if swapon --show | grep -q .; then ok "Swap schon vorhanden"; else
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   ok "4 GB Swap angelegt"; fi
 
-echo "== 5/6 Dienste hhw-karte und hhw-sat"
-SCHUTZ="NoNewPrivileges=yes
-ProtectSystem=strict
-ReadWritePaths=$B
-ProtectHome=yes
-PrivateTmp=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictSUIDSGID=yes
-UMask=0022
-Nice=10
-IOSchedulingClass=idle
-CPUQuota=300%
-MemoryHigh=5G
-MemoryMax=6500M
-Environment=HOME=$B PYTHONUNBUFFERED=1 HHW_SERVER=1"
-for n in karte sat; do
-  if [ $n = karte ]; then T=100min; D="Wetterkarte: Modelle, Radar, Stationen rechnen und veröffentlichen"; else T=25min; D="Wetterkarte: Satellitenbilder"; fi
-  cat > /etc/systemd/system/hhw-$n.service <<U
-[Unit]
-Description=$D
-After=network-online.target
-Wants=network-online.target
-[Service]
-Type=oneshot
-User=hhw
-Group=hhw
-WorkingDirectory=$B/code
-ExecStart=/bin/bash $B/code/server/lauf_$n.sh
-TimeoutStartSec=$T
-$SCHUTZ
-U
-  cat > /etc/systemd/system/hhw-$n.timer <<U
-[Unit]
-Description=Wetterkarte ($n) alle 5 Minuten
-[Timer]
-OnBootSec=3min
-OnCalendar=*:0/5
-AccuracySec=20s
-[Install]
-WantedBy=timers.target
-U
-done
-systemctl daemon-reload
-systemctl enable --now hhw-karte.timer hhw-sat.timer >/dev/null 2>&1
+echo "== 5/6 Dienste hhw-karte, hhw-eu und hhw-sat"
+bash "$B/code/server/dienste.sh"
 ok "Dienste aktiv (erster Lauf in wenigen Minuten; der allererste dauert 30–60 min)"
 
 echo "== 6/6 Webadresse https://$DOMAIN (Caddy)"

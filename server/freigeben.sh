@@ -18,4 +18,5 @@ if [ "$r_alt" != "$(sha1sum < "$C/requirements.txt")" ]; then
   runuser -u hhw -- env HOME=/srv/hhwetter UV_NO_CONFIG=1 UV_CACHE_DIR=/srv/hhwetter/.cache/uv UV_PYTHON_INSTALL_DIR=/srv/hhwetter/python /srv/hhwetter/uvenv/bin/uv pip install -q --python /srv/hhwetter/venv/bin/python -r "$C/requirements.txt"
   echo "Python-Pakete aktualisiert."
 fi
+bash "$C/server/dienste.sh"
 echo "Übernommen: ${neu:0:7}. Der nächste Lauf (innerhalb von 5 min) rechnet damit."
