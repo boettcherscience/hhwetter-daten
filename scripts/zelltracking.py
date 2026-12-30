@@ -69,6 +69,27 @@ def zug_nowcast(R0, R15, z, px_km):
     return dx * px_km * 4.0, -dy * px_km * 4.0            # Pixel je 15 min -> km/h; Zeilen laufen nach Süden
 
 
+_GAZ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "orte")
+_GAZ_C = {}
+
+
+def orte_im_gebiet(lo0, lo1, la0, la1, min_ew=3000):
+    """Orte (GeoNames ≥ 3000 Einwohner, aus web/orte) im Rechteck: [{name, lat, lon, ew}]."""
+    def lies(p):
+        if p not in _GAZ_C:
+            try:
+                _GAZ_C[p] = json.load(open(p, encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                _GAZ_C[p] = []
+        return _GAZ_C[p]
+    rows = list(lies(os.path.join(_GAZ, "l0.json")))
+    for la in range(int(math.floor(la0 / 2) * 2), int(math.floor(la1 / 2) * 2) + 1, 2):
+        for lo in range(int(math.floor(lo0 / 2) * 2), int(math.floor(lo1 / 2) * 2) + 1, 2):
+            rows += lies(os.path.join(_GAZ, "l1", f"{la}_{lo}.json"))
+    return [dict(name=r[0], lat=r[1], lon=r[2], ew=r[3]) for r in rows
+            if lo0 <= r[2] <= lo1 and la0 <= r[1] <= la1 and r[3] >= min_ew]
+
+
 def _art(t850):
     if t850 is None:
         return None
@@ -146,13 +167,15 @@ def verfolgen(R0, R15, zeit, glat, glon, px_km, orte, t850=None, log=print):
         # Orte auf der Bahn (im Kegel)
         auf_bahn = []
         if mitte:
-            for o in orte:
+            xs_ = [c[0] for c in mitte]; ys_ = [c[1] for c in mitte]
+            kandidaten = orte_im_gebiet(min(xs_) - 0.5, max(xs_) + 0.5, min(ys_) - 0.3, max(ys_) + 0.3) or orte
+            for o in kandidaten:
                 q = (o["lon"], o["lat"])
                 ds = [_km(q, c) for c in mitte]
                 k = int(np.argmin(ds)); bw = 2.5 + math.tan(math.radians(12)) * tempo * k * 5 / 60 + 2
                 if ds[k] <= bw and 0 < k < len(mitte) - 1:
-                    auf_bahn.append((k * 5, o.get("prio", 3), o["name"]))
-            auf_bahn.sort(key=lambda x: (x[0], x[1]))
+                    auf_bahn.append((k * 5, -o.get("ew", 10000 / o.get("prio", 3)), o["name"]))
+            auf_bahn = sorted(sorted(auf_bahn, key=lambda x: x[1])[:8])      # die 8 größten Orte, nach Ankunftszeit
             gesehen, liste = set(), []
             for m_, _, n_ in auf_bahn:
                 if n_ not in gesehen:
