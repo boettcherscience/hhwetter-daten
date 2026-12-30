@@ -1157,7 +1157,7 @@ def main():
         EU = eu_felder(eu_key)
 
         # Intensität: Radar (Messung bzw. Nowcast bis +120 min), sonst Modell
-        zell_feld, zell_mus = None, None
+        zell_feld, zell_mus, zell_mus2 = None, None, None
         quelle = "Modell"
         m_nc = int(round(off / 5.0)) * 5 + alter          # Nowcast-Glied ab der Radarzeit
         R = radar.rate(m_nc) if (radar and m_nc <= 120) else None
@@ -1192,8 +1192,8 @@ def main():
                     la_z, lo_z = NN.muster_koordinaten(GLAT, GLON, valid)
                     sd = NN.MUSTER_SEED                    # gleiches Muster wie sonst (Zwischenspeicher), 2. Probe versetzt
                     zell_mus = RT.muster_geo(la_z, lo_z, sd)
-                    lr, zell_feld = NZ.zelle_einsetzen(lr, lm, konv, px_km, zell_mus,
-                                                       RT.muster_geo(la_z + 0.37, lo_z + 0.53, sd), NN.zug(GLAT, GLON))
+                    zell_mus2 = RT.muster_geo(la_z + 0.37, lo_z + 0.53, sd)
+                    lr, zell_feld = NZ.zelle_einsetzen(lr, lm, konv, px_km, zell_mus, zell_mus2, NN.zug(GLAT, GLON))
                 except Exception as e:  # noqa: BLE001
                     log("Zellen in Radaroptik fehlgeschlagen:", repr(e))
                     konv_s = gaussian_filter(konv.astype("float32"), 1.5) > 0.3
@@ -1299,7 +1299,7 @@ def main():
                 typ[np.isin(hk, klassen)] = TYPEN.index(name)
         if zell_feld is not None:                   # Kernart der eingesetzten Zellen nach 850 hPa (Z1.T)
             try:
-                typ = NZ.kern_art(typ, zell_feld, t850_gitter(valid), zell_mus, STUFEN, TYPEN)
+                typ = NZ.kern_art(typ, zell_feld, t850_gitter(valid), zell_mus, STUFEN, TYPEN, zell_mus2)
             except Exception as e:  # noqa: BLE001
                 log("Kernart fehlgeschlagen:", repr(e))
         if EU is not None:

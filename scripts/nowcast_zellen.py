@@ -189,22 +189,34 @@ def zelle_einsetzen(lr, lm, konv, px_km, mus, mus2, zug=None):
     return np.log(np.clip(neu, 0, None) + 0.01).astype(np.float32), zell
 
 
-def kern_art(typ, zell, t850, mus, stufen, TYPEN):
-    """Niederschlagsart in den eingesetzten Zellen nach 850 hPa (Wunsch Z1.T):
-    unter −6 °C Kern Schnee mit Schneeregen-Übergang (mäßige Stufe, teils auch starke Randteile),
-    −6 … −4 °C Schneeregen (mäßige Stufe teilweise), −4 … 0 °C Graupel, darüber Hagel (Graupel/Hagel: gelbe Palette)."""
+def kern_art(typ, zell, t850, mus, stufen, TYPEN, mus2=None):
+    """Niederschlagsart in den eingesetzten Zellen nach 850 hPa (Verfahren Z4, Basis Z2.3, fließende Grenzen):
+    effektive Temperatur = T850 + örtlich ±1 K (fleckig, Muster zieht mit) − bis 1,5 K in kräftigen Kernen
+    (Schmelz-/Verdunstungskühlung). Danach: unter −6 °C Kern Schnee mit Schneeregen-Übergang bis in die leichte
+    Stufe; −6 … −4 °C Schneeregen; −4 … +1 °C Graupel, der sich mit steigender Temperatur auf den Kern zurückzieht;
+    darüber Regen (kein Hagel)."""
     import numpy as np
+    from scipy.ndimage import gaussian_filter
     if zell is None or t850 is None:
         return typ
-    stark = zell >= stufen[3]; maessig = (zell >= stufen[2]) & ~stark
-    rand = stark & (zell < 2.0 * stufen[3]) & (mus > 0.3)                # Teile der starken Randzone
-    teile = maessig & (mus > -0.2)                                       # Teile der mäßigen Zone
-    S, SL, H = TYPEN.index("snow"), TYPEN.index("sleet"), TYPEN.index("hail")
-    t = np.asarray(t850)
+    n2 = mus2 if mus2 is not None else mus
+    n2 = gaussian_filter(n2, 4); n2 = n2 / max(float(n2.std()), 1e-6)
+    kern = np.clip(np.log(np.maximum(zell, 1e-3) / stufen[3]), 0, 2)
+    te = np.asarray(t850, np.float32) + 1.0 * n2 - 0.75 * kern
+    stark = zell >= stufen[3]; maessig = (zell >= stufen[2]) & ~stark; leicht = (zell >= stufen[1]) & (zell < stufen[2])
+    m = mus > (0.3 - 1.2 * 0.8)
+    S, SL, H, R = TYPEN.index("snow"), TYPEN.index("sleet"), TYPEN.index("hail"), TYPEN.index("rain")
     typ = typ.copy()
-    sc = t < -6
-    typ[stark & sc] = S; typ[rand & sc] = SL; typ[maessig & sc] = SL
-    sl = (t >= -6) & (t <= -4)
-    typ[stark & sl] = SL; typ[teile & sl] = SL
-    typ[stark & (t > -4)] = H
+    sc = te < -6; sl = (te >= -6) & (te <= -4); gr = te > -4
+    typ[stark & sc] = S; typ[maessig & sc] = SL
+    typ[stark & sc & (zell < 2 * stufen[3]) & m] = SL; typ[maessig & sc & (zell >= 0.6 * stufen[3])] = S; typ[leicht & sc & m] = SL
+    typ[stark & sl] = SL; typ[maessig & sl & m] = SL; typ[leicht & sl & m & (mus > 0.6)] = SL
+    # Graupel: von −4 °C bis +1 °C immer enger auf den Kern, darüber Regen
+    f = np.clip((te + 4.0) / 5.0, 0, 1)
+    pmax = float(zell.max()) * 1.02; s0 = 0.6 * stufen[3]
+    schwelle = s0 * np.exp(f * np.log(max(pmax, s0 * 1.01) / s0))
+    gz = gr & (te <= 1.0) & (zell >= schwelle)
+    zone = (zell >= stufen[2]) & gr
+    typ[zone & (typ == H)] = R                       # Modell-Hagel in der Zelle zunächst Regen …
+    typ[gz & stark] = H; typ[gz & maessig & m] = H   # … Graupel nur, wo die Regel es erlaubt (gelbe Palette)
     return typ
