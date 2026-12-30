@@ -1,0 +1,78 @@
+<!-- Ticker-Fenster für die DKG-Wetterseite (ClubDesk-Block „Aktuelles Wetter“, unter dem Karten-Block einfügen).
+     Fährt beim Überfahren einer Tickermeldung ein Fenster mit Meldung, Quelle, Teilen und Link zum Liveticker aus. -->
+<style>
+#dkg-tf{position:fixed;z-index:50;left:12px;max-width:min(520px,calc(100vw - 24px));background:#fff;color:#0F304E;border-radius:10px;box-shadow:0 8px 28px rgba(15,48,78,.28);font:14px/1.45 Roboto,sans-serif;padding:14px 16px 12px;opacity:0;transform:translateY(-6px);transition:opacity .15s,transform .15s;pointer-events:none}
+#dkg-tf.auf{opacity:1;transform:none;pointer-events:auto}
+#dkg-tf .kopf{font-size:12px;color:#4a6a86;margin-bottom:4px}
+#dkg-tf h3{font-size:16px;line-height:1.3;margin:0 0 6px;color:#0F304E}
+#dkg-tf p{margin:0 0 10px}
+#dkg-tf .knoepfe{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#dkg-tf .knoepfe a,#dkg-tf .knoepfe button{font:600 13px Roboto,sans-serif;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;text-decoration:none;background:#B7D3EF;color:#0F304E}
+#dkg-tf .knoepfe a.lt{background:#90C034}
+#dkg-tf .teilen{display:none;flex-basis:100%;gap:8px;flex-wrap:wrap;margin-top:4px}
+#dkg-tf .teilen.auf{display:flex}
+#dkg-tf .teilen a,#dkg-tf .teilen button{background:#eef4fa}
+</style>
+<div id="dkg-tf" role="dialog" aria-label="Meldung"></div>
+<script>
+(function () {
+  var FEED = 'https://feed.boettcher.science', LT = '/netzwerk/news';
+  var box = document.getElementById('dkg-tf'), daten = {}, zu = null, aktiv = null;
+  function el(t, p, k) { var e = document.createElement(t); for (var n in p || {}) n === 'text' ? e.textContent = p[n] : e.setAttribute(n, p[n]); (k || []).forEach(function (x) { if (x) e.append(x); }); return e; }
+  function zeit(t) { var d = new Date(t * 1000); return d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'Europe/Berlin' }) + ', ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }) + ' Uhr'; }
+  function laden() {
+    var plz = window.dkgMitglied ? window.dkgMitglied.then(function (m) { return m.plz || ''; }) : Promise.resolve('');
+    plz.then(function (p) {
+      return fetch(FEED + '/api/feed', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ plz: p, letzte: 30 }) });
+    }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      (d && d.meldungen || []).forEach(function (m) { daten[m.id] = m; });
+    }).catch(function () { });
+  }
+  function teilen(m) {
+    var url = m.link || (location.origin + LT + '#m' + m.id), txt = m.titel;
+    if (navigator.share) { navigator.share({ title: m.titel, text: txt, url: url }).catch(function () { }); return null; }
+    var e = encodeURIComponent;
+    var kopieren = el('button', { type: 'button', text: 'Link kopieren' });
+    kopieren.onclick = function () { (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { kopieren.textContent = 'Kopiert ✓'; }).catch(function () { prompt('Link kopieren:', url); }); };
+    return [el('a', { href: 'https://wa.me/?text=' + e(txt + ' ' + url), target: '_blank', rel: 'noopener', text: 'WhatsApp' }),
+            el('a', { href: 'mailto:?subject=' + e(m.titel) + '&body=' + e(txt + '\n\n' + url), text: 'E-Mail' }),
+            el('a', { href: 'https://www.linkedin.com/sharing/share-offsite/?url=' + e(url), target: '_blank', rel: 'noopener', text: 'LinkedIn' }),
+            kopieren];
+  }
+  function zeigen(a) {
+    var id = +((a.getAttribute('href') || '').split('#m')[1] || 0), m = daten[id];
+    if (!m) { m = { id: id, titel: a.textContent.replace(/^\s*\S+\s*/, ''), text: '', quelle: '', link: '', zeit: 0 }; }
+    var kopf = [m.zeit ? zeit(m.zeit) : '', m.stichwort || m.kz || '', m.quelle || ''].filter(Boolean).join(' · ');
+    var leiste = el('div', { class: 'teilen' });
+    var knopf = el('button', { type: 'button', text: 'Teilen' });
+    knopf.onclick = function () { var l = teilen(m); if (l) { leiste.replaceChildren.apply(leiste, l); leiste.classList.toggle('auf'); } };
+    box.replaceChildren(
+      el('div', { class: 'kopf', text: kopf }),
+      el('h3', { text: m.titel }),
+      m.text ? el('p', { text: m.text }) : null,
+      el('div', { class: 'knoepfe' }, [
+        m.link ? el('a', { href: m.link, target: '_blank', rel: 'noopener', text: 'Zur Quelle ↗' }) : null,
+        knopf,
+        el('a', { class: 'lt', href: LT + '#m' + m.id, text: 'Newsticker' }),
+        leiste]));
+    var t = document.getElementById('dkg-ticker').getBoundingClientRect();
+    box.style.top = Math.round(t.bottom + 6) + 'px';
+    box.classList.add('auf'); aktiv = a;
+  }
+  function schliessen() { clearTimeout(zu); zu = setTimeout(function () { box.classList.remove('auf'); aktiv = null; }, 350); }
+  function einrichten() {
+    var tk = document.getElementById('dkg-ticker');
+    if (!tk) return setTimeout(einrichten, 500);
+    var alle = tk.querySelector('a.alle'); if (alle) alle.textContent = 'Liveticker';
+    new MutationObserver(function () { var a2 = tk.querySelector('a.alle'); if (a2 && a2.textContent !== 'Liveticker') a2.textContent = 'Liveticker'; }).observe(tk, { childList: true });
+    tk.addEventListener('mouseover', function (e) { var a = e.target.closest && e.target.closest('.lauf a'); if (!a) return; clearTimeout(zu); if (a !== aktiv) zeigen(a); });
+    tk.addEventListener('mouseout', function (e) { if (e.target.closest && e.target.closest('.lauf a')) schliessen(); });
+    tk.addEventListener('focusin', function (e) { var a = e.target.closest && e.target.closest('.lauf a'); if (a) zeigen(a); });
+    box.addEventListener('mouseenter', function () { clearTimeout(zu); var r = tk.querySelector('.rollt'); if (r) r.style.animationPlayState = 'paused'; });
+    box.addEventListener('mouseleave', function () { var r = tk.querySelector('.rollt'); if (r) r.style.animationPlayState = ''; schliessen(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { box.classList.remove('auf'); aktiv = null; } });
+  }
+  laden(); setInterval(function () { if (!document.hidden) laden(); }, 300000);
+  einrichten();
+})();
+</script>
