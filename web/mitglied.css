@@ -79,6 +79,7 @@ body.dkg #spur .p:last-child i{align-self:flex-end;margin-right:3px}
 #mnav{position:absolute;z-index:3;left:10px;top:calc(var(--kopfhoehe,0px) + 10px);display:flex;gap:4px}
 #mnav button{width:38px;height:38px;border:0;border-radius:7px;background:var(--dkg);color:var(--creme);font:inherit;font-size:22px;line-height:1;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.35);padding:0}
 #mnav button#home{font-size:19px}
+#mnav button#euzoom{font-size:14px;font-weight:700;letter-spacing:.5px}
 #mnav button:hover{background:#1d4a73}
 body.dkg #zoom{display:none}
 #mkarten{top:calc(var(--kopfhoehe,0px) + 58px);max-height:calc(100% - var(--kopfhoehe,0px) - var(--fusshoehe,70px) - 68px)}

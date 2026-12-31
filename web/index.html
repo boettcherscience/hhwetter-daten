@@ -72,7 +72,8 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #zoom{border-left:0;border-top:0;border-bottom:1px solid #c9d1d8;padding:0 0 6px;align-items:stretch}#zoom .k{justify-content:center;gap:4px}#zeit #zoom .k button{flex:1;min-width:0;height:28px}
 #suche{margin:4px 0 0;display:flex;flex-direction:column}#suchfeld{width:100%;box-sizing:border-box;font:inherit;font-size:11.5px;padding:3px 5px;border:1px solid #b9c3cc;border-radius:4px;background:#fff}#suchinfo{font-size:9.5px;color:#8a2b2b;min-height:0}
 #kopf{display:flex;align-items:center;gap:4px;border-bottom:1px solid #c9d1d8;padding:0 0 5px}#kopf #jetzt{border:0;padding:0;flex:1}
-#zeit #home{min-width:30px;width:30px;height:30px;font-size:18px;line-height:1;padding:0}
+#zeit #home,#zeit #euzoom{min-width:30px;width:30px;height:30px;font-size:18px;line-height:1;padding:0}
+#zeit #euzoom{font-size:12px;font-weight:700;margin-left:4px}
 #zstufen{flex-wrap:wrap;justify-content:center;row-gap:2px}#zstufen b{width:100%;text-align:center;margin:0 0 1px}
 #zstufen{flex-wrap:wrap;justify-content:center;row-gap:2px}
 #legende{top:var(--oben)}
@@ -110,7 +111,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 </div>
 <div id="legtafel" class="box" hidden><div class="inhalt"></div></div>
 <div id="zeit" class="box">
-  <div id="kopf"><div id="jetzt"><span>Jetzt</span><b>--:--</b></div><button id="home" aria-label="Zurück zu jetzt und Hamburg" title="Jetzt · Hamburg · Startansicht">⌂</button></div>
+  <div id="kopf"><div id="jetzt"><span>Jetzt</span><b>--:--</b></div><button id="home" aria-label="Zurück zu jetzt und Hamburg" title="Jetzt · Hamburg · Startansicht">⌂</button><button id="euzoom" aria-label="Ganz Europa zeigen" title="Ganz Europa">EU</button></div>
   <div id="zoom"><div class="k"><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div><form id="suche" role="search" autocomplete="off"><input id="suchfeld" type="search" placeholder="Ort suchen …" aria-label="Ort suchen"><small id="suchinfo"></small></form></div>
   <div class="kn"><button id="zurueck" aria-label="früher">‹</button><button id="play" aria-label="abspielen">▶</button><button id="vor" aria-label="später">›</button></div>
   <div id="spur" role="group" aria-label="Zeitschritte"></div>
@@ -190,7 +191,7 @@ const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
 const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
 if (DKG) {
   document.body.classList.add('dkg');
-  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=7">');
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=8">');
   for (const id of ['e-strname', 'e-iso']) document.getElementById(id).checked = false;   // Straßen und Sonne/Mond bleiben an
 }
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
@@ -2056,6 +2057,10 @@ document.getElementById('suche').onsubmit = async ev => {
     else info.textContent = 'Ort nicht gefunden';
   } catch (e) { info.textContent = 'Suche gerade nicht möglich'; }
 };
+document.getElementById('euzoom').onclick = () => {
+  const b = (meta && meta.eu && meta.eu.bounds) || [[-23.5, 70.5], [45, 70.5], [45, 29.5], [-23.5, 29.5]];
+  map.fitBounds([[-12, 35], [35, 65]], { padding: 20, duration: 800, maxZoom: 5 });
+};
 document.getElementById('home').onclick = () => {
   if (spiel) { clearInterval(spiel); spiel = null; document.getElementById('play').textContent = '▶'; }
   if (meta) zeigen(0);
@@ -2124,7 +2129,7 @@ if (DKG) {
     for (const w of WASSER) { if (w.t == null) continue; const d = 111 * Math.hypot(w.la - lat, (w.lo - lon) * c); if (d < d0) { d0 = d; best = { n: w.n, t: w.t, km: Math.round(d) }; } } return best; };
   window.HHW = { map, wert: kartenWert, ortspunkt, farbe: tfarbe, wasser: wasserNah, stand: () => STAND_TXT, warnZeit: t => { WARN_ZEIT = t; standZeigen(); }, bereit: () => !!(meta && (WX.d2 || WX.eu)),
     zeit: () => idx === 0 || !meta ? null : meta.schritte[idx].zeit, uhr };
-  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=9'; document.body.appendChild(sk);
+  const sk = document.createElement('script'); sk.src = 'mitglied.js?v=10'; document.body.appendChild(sk);
 }
 }
 </script>

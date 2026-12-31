@@ -18,9 +18,9 @@
   const karten = el('div', { id: 'mkarten' }), meld = el('div', { id: 'mmeld', role: 'status', hidden: '' });
   const warnz = el('div', { id: 'mwarn', hidden: '', role: 'status', 'aria-live': 'polite' });
   document.body.prepend(h1, kopf, warnz, karten, meld);
-  // Zoom und Startknopf oben links über den Orten: + ⌂ −
+  // Zoom, Startknopf und Europa oben links über den Orten: + ⌂ EU −
   const nav = el('div', { id: 'mnav', role: 'group', 'aria-label': 'Kartenausschnitt' });
-  for (const id of ['zplus', 'home', 'zminus']) { const b = document.getElementById(id); if (b) nav.append(b); }
+  for (const id of ['zplus', 'home', 'euzoom', 'zminus']) { const b = document.getElementById(id); if (b) nav.append(b); }
   document.body.append(nav);
   kopf.hidden = EXTERN;
   document.body.append(el('div', { id: 'mquelle' }));

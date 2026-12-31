@@ -1143,7 +1143,7 @@ def main():
                             shutil.copyfile(q_, os.path.join(OUT, muster.format(n=n)))
                     for o, (tt_, zz_, ss_) in zip(orte, sj["orte"]):
                         o["temp"].append(tt_); o["zustand"].append(zz_); o["schnee"].append(ss_)
-                    st_ = sj["schritt"]; st_.update({"n": n, "min": off})
+                    st_ = sj["schritt"]; st_.update({"n": n, "min": int(round((valid - basis5).total_seconds() / 60))})
                     schritte.append(st_)
                     cache_treffer += 1
                     continue
@@ -1535,7 +1535,8 @@ def main():
             save_png(wx, f"wx_{n}.png")
         except Exception as e:  # noqa: BLE001
             log("Wetterraster fehlgeschlagen:", repr(e))
-        schritte.append({"hh": hh_ok, "n": n, "min": off, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
+        min_anz = int(round((valid - basis5).total_seconds() / 60))       # Anzeige: 0, 15, 30 … ab dem Jetzt-Bild
+        schritte.append({"hh": hh_ok, "n": n, "min": min_anz, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))
         if cachebar:
             try:
