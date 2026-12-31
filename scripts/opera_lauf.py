@@ -158,6 +158,19 @@ def main():
             if dt.datetime.now().timestamp() - os.path.getmtime(os.path.join(okd, d)) > 900:
                 shutil.rmtree(os.path.join(okd, d), ignore_errors=True)
     aus_liste = []
+    # D2-Gewicht (vom DWD-Lauf): dort, wo das D2-Bild deckt, spart OPERA aus (1 - g)
+    g_eu = None
+    try:
+        z = np.load(os.path.join(os.path.dirname(ORDNER), "d2_gewicht.npz"))
+        gd, bx = z["g"].astype(np.float32), z["box"]
+        from scipy.ndimage import map_coordinates
+        hh_, ww_ = gd.shape
+        xi = (glon - bx[0]) / (bx[2] - bx[0]) * ww_ - 0.5
+        mer = lambda la: np.log(np.tan(np.pi / 4 + np.radians(la) / 2))  # noqa: E731
+        yi = (mer(bx[3]) - mer(glat)) / (mer(bx[3]) - mer(bx[1])) * hh_ - 0.5
+        g_eu = map_coordinates(gd, [yi, xi], order=1, mode="constant", cval=0.0).astype(np.float32)
+    except Exception as e:  # noqa: BLE001
+        B.log("OPERA: D2-Gewicht nicht verfügbar, Rechteck wird ausgespart:", repr(e))
     dwd = None
     try:
         dwd = json.load(open(os.path.join(OUT, "meta.json"), encoding="utf-8"))["bounds"]
@@ -208,11 +221,14 @@ def main():
         typ = tm
         aus = (~sichtbar) & (glon >= dwd[0][0]) & (glon <= dwd[1][0]) & \
               (glat >= dwd[2][1]) & (glat <= dwd[0][1])                              # DWD-Gebiet ausgespart
+        if g_eu is not None:
+            aus = g_eu > 0.999                                             # dort deckt das D2-Bild vollständig
         rate = np.where(aus, 0, rate)
         grob = FEIN > 1 and m > FEIN_BIS                                  # später: in Modellgröße rechnen (schneller)
         if grob:
             rate, typ, aus = rate[::FEIN, ::FEIN], typ[::FEIN, ::FEIN], aus[::FEIN, ::FEIN]
-        img = B.niederschlag_rgba(rate, typ, np.ones_like(rate), up=1.0, formtreu=True)
+        gw = np.ones_like(rate) if g_eu is None else (1.0 - (g_eu[::FEIN, ::FEIN] if grob else g_eu))
+        img = B.niederschlag_rgba(rate, typ, gw, up=1.0, formtreu=True)
         img[aus] = 0
         # fein als Kartenkacheln (nur der Ausschnitt wird geladen), dazu ein Bild in Modellgröße (Symbole, Rückfall)
         kd_rel = f"ok/{lauf}_{s['k']}"

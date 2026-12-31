@@ -1072,6 +1072,26 @@ def main():
         except Exception as e:  # noqa: BLE001
             log("Zelltracking fehlgeschlagen:", repr(e))
 
+    # Übergabe an das Europa-Radar (OPERA): außerhalb der DWD-Abdeckung, wo OPERA misst, wird das D2-Bild
+    # durchsichtig (dort zeigt die Europa-Ebene das OPERA-Radar); umgekehrt spart OPERA die DWD-Abdeckung aus.
+    G_D2 = None
+    if R00 is not None:
+        try:
+            import opera as OP
+            od = os.path.join(HERE, "..", "radar_verlauf", "opera")
+            fs = sorted(f for f in os.listdir(od) if f.endswith(".h5")) if os.path.isdir(od) else []
+            if fs:
+                o_ = OP.lesen(os.path.join(od, fs[-1]))
+                _, gop = OP.auf_gitter(o_, GLON, GLAT)
+                wop = sstep(np.clip(_gf(np.clip(rand(gop) * px_km / 50.0, 0, 1), 4), 0, 1))
+                wdw = sstep(np.clip(_gf(np.clip(rand(np.isfinite(R00)) * px_km / 50.0, 0, 1), 4), 0, 1))
+                G_D2 = (inside.astype("float32") * (1 - wop * (1 - wdw))).astype("float32")
+                np.savez_compressed(os.path.join(HERE, "..", "radar_verlauf", "d2_gewicht.npz"),
+                                    g=G_D2[::4, ::4].astype(np.float16), box=np.array([LON0, LAT0, LON1, LAT1]))
+                log(f"OPERA-Übergabe: D2-Bild außerhalb der DWD-Abdeckung durchsichtig ({float((G_D2 < 0.5).mean()):.0%} des Rechtecks)")
+        except Exception as e:  # noqa: BLE001
+            log("OPERA-Übergabe fehlgeschlagen:", repr(e)); G_D2 = None
+
     _T850 = {}
     def t850_gitter(valid):
         """Temperatur 850 hPa (°C) auf dem Kartengitter aus eu/felder_alle.npz (nächste volle Stunde), sonst None."""
@@ -1316,7 +1336,8 @@ def main():
         anteil[TYPEN.index("hail")] *= 2.0
         typ = np.argmax(anteil, axis=0).astype(np.int8)
 
-        rgba = niederschlag_rgba(rate, typ, (inside if EU is not None else w_d2).astype("float32"), up=1.5,
+        g_bild = (G_D2 if (G_D2 is not None and off <= 125) else (inside if EU is not None else w_d2)).astype("float32")
+        rgba = niederschlag_rgba(rate, typ, g_bild, up=1.5,
                                  formtreu=jetzt_formtreu)
         # Hamburg-Ausschnitt fein: dort im groben Bild aussparen, damit nichts doppelt liegt
         try:

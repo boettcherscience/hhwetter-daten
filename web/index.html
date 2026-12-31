@@ -787,6 +787,8 @@ function ebenenOrdnen() {
   for (const id of isos) map.moveLayer(id, orte);           // Isobaren (mit Beschriftung) zuunterst dieser Gruppe
   for (const id of FRONT_EBENEN) if (map.getLayer(id)) map.moveLayer(id, orte);
   if (map.getLayer('druck')) map.moveLayer('druck', orte);
+  // Niederschlagssymbole immer über allen Niederschlagsebenen (neu angelegte Ebenen landen sonst darüber)
+  if (map.getLayer('schnee-sym')) map.moveLayer('schnee-sym', map.getLayer('b6') ? 'b6' : orte);
 }
 // Feine Isobaren auf den höchsten Zoomstufen (Stufe 12: 0,5 hPa, Stufe 13: 0,2 hPa) aus dem Luftdruckraster
 // (eu/<Stunde>_p.png, (hPa − 900) · 100 in Rot/Grün), in der Karte für den sichtbaren Ausschnitt berechnet
@@ -1590,7 +1592,10 @@ async function schneeSymbole() {
     const src = map.getSource(id);
     if (!src || !map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
     // Kacheln (ICON-EU, erste Stunden): für die Symbole das halb so große Gesamtbild lesen
-    const url = src.url || (id === 'eu-precip' && meta && meta.eu ? 'eu/' + meta.schritte[idx].eu + '_precip.png?v=' + encodeURIComponent(meta.eu.lauf || '') : null);
+    // Europa-Ebene: beim OPERA-Radar dessen Bild (nicht das Modell) – sonst Symbole ohne Radarecho
+    const opS = id === 'eu-precip' && meta ? operaFuer(meta.schritte[idx]) : null;
+    const url = opS ? opS.bild + '?v=' + ver
+      : (src.url || (id === 'eu-precip' && meta && meta.eu ? 'eu/' + meta.schritte[idx].eu + '_precip.png?v=' + encodeURIComponent(meta.eu.lauf || '') : null));
     if (!url) continue;
     const bild = await nBild(url);
     if (bild) quellen.push([bild, src.coordinates || meta.eu.bounds]);
@@ -1622,7 +1627,10 @@ async function schneeSymbole() {
   if (!map.hasImage('flocke-w')) map.addImage('flocke-w', flockeWeiss(), { pixelRatio: 2 });
   if (!map.hasImage('sym-schneeregen')) map.addImage('sym-schneeregen', schneeregenBild(), { pixelRatio: 2 });
   if (!map.hasImage('sym-kugeln')) map.addImage('sym-kugeln', kugelnBild(), { pixelRatio: 2 });
-  if (map.getSource('schnee-sym')) map.getSource('schnee-sym').setData(daten);
+  if (map.getSource('schnee-sym')) {
+    map.getSource('schnee-sym').setData(daten);
+    if (map.getLayer('schnee-sym')) map.moveLayer('schnee-sym', map.getLayer('b6') ? 'b6' : undefined);
+  }
   else {
     map.addSource('schnee-sym', { type: 'geojson', data: daten });
     map.addLayer({ id: 'schnee-sym', type: 'symbol', source: 'schnee-sym',
