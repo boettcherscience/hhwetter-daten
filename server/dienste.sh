@@ -27,7 +27,7 @@ S
 for n in karte eu sat; do
   case $n in
     karte) T=100min; D="Wetterkarte: Radar, Modell D2, Stationen rechnen und veröffentlichen"; S=$(schutz 5 300% 4G 5500M) ;;
-    eu)    T=45min;  D="Wetterkarte: ICON-EU (Europa, Fronten)"; S=$(schutz 15 200% 3500M 4500M) ;;
+    eu)    T=120min; D="Wetterkarte: ICON-EU (Europa, Fronten)"; S=$(schutz 15 250% 4000M 5000M) ;;
     sat)   T=25min;  D="Wetterkarte: Satellitenbilder"; S=$(schutz 10 200% 3G 4G) ;;
   esac
   cat > /etc/systemd/system/hhw-$n.service <<U
