@@ -3,6 +3,7 @@
 # Wird bei der Einrichtung nach /usr/local/sbin/hhw-update-ausfuehren kopiert (root gehört die Datei, nicht hhw).
 # Aufruf auch direkt möglich:  hhw-update-ausfuehren <commit> <freigabe|zurueck>
 set -uo pipefail
+export TZ=Europe/Berlin                     # Zeiten im Verlauf in deutscher Ortszeit
 B=/srv/hhwetter; C=$B/code; U=$B/update
 A=$U/auftrag.json; LOG=$U/letztes.log; VERL=$U/verlauf.jsonl
 mkdir -p "$U"; chown hhw:hhw "$U"

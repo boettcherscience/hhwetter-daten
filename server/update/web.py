@@ -53,7 +53,10 @@ def lies(p, n=4000):
 def karte_stand():
     try:
         m = json.load(open(B + '/www/aktuell/meta.json'))
-        return f"Karte berechnet {m.get('erstellt', '?')[:16].replace('T', ' ')} UTC · Radar {m.get('radarzeit', '?')[11:16]} UTC"
+        import datetime as _dt
+        from zoneinfo import ZoneInfo
+        o = lambda s: _dt.datetime.fromisoformat(s).astimezone(ZoneInfo('Europe/Berlin')).strftime('%d.%m. %H:%M')  # noqa: E731
+        return f"Karte berechnet {o(m['erstellt'])} Uhr · Radar {o(m['radarzeit'])[-5:]} Uhr"
     except Exception:  # noqa: BLE001
         return 'Kartenstand nicht lesbar'
 
