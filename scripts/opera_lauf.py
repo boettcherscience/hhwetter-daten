@@ -1,7 +1,7 @@
 """Europäisches Radar (EUMETNET OPERA CIRRUS, max. Reflektivität) in die Europa-Ebene der Karte einbauen.
 
 Läuft nach build.py (alle 5 min). Für die Radarschritte der Karte (jetzt … +120 min) entsteht je ein Bild
-site/opera_<n>.png im Gitter der Europa-Bilder (eu/<Stunde>_precip.png):
+site/opera_<n>.png im Gitter der Europa-Bilder, bis +60 min zusätzlich in ca. 1 km als Kacheln site/ok/<n>/z/x/y.png:
   * in der OPERA-Abdeckung das Radar (dBZ -> mm/h nach Marshall-Palmer), außerhalb das ICON-EU-Modell,
     am Abdeckungsrand weich überblendet (25 km)
   * jetzt: auf die Anzeigezeit vorausgerechnet; +15 … +120 min mit der Zugbahn aus den letzten Radarbildern
@@ -26,6 +26,9 @@ OUT = B.OUT
 ORDNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar_verlauf", "opera")
 LON0, LON1, LAT0, LAT1 = -23.5, 45.0, 29.5, 70.5            # wie eu.py
 RAND_KM = 25.0
+FEIN = 2                     # Faktor auf das Gitter der Europa-Modellbilder: 2 = ca. 1 km (Radar in voller Auflösung)
+ZMAX = 7                     # höchste Kachel-Zoomstufe (Kachelpixel ≈ 0,7 km – reicht für 1-km-Radar)
+FEIN_BIS = 60                # 1-km-Kacheln bis +60 min; danach (Übergang ins Modell) Bild in Modellgröße
 MITTE = np.array([0.15, 0.9, 4.0, 17.0, 70.0, 200.0], np.float32)   # mm/h je Stufe (Rückrechnung aus dem Modellbild)
 
 
@@ -114,12 +117,13 @@ def main():
                   if os.path.exists(os.path.join(OUT, "eu", f"{s.get('eu')}_precip.png"))), None)
     if probe is None:
         B.log("OPERA: kein Europa-Modellbild gefunden – übersprungen"); return
-    w, h = Image.open(probe).size
+    w0, h0 = Image.open(probe).size
+    w, h = w0 * FEIN, h0 * FEIN
     glon, glat = gitter(w, h)
     px_km = (LON1 - LON0) / w * 111.2 * np.cos(np.radians(50))
     dbz, gue = OP.auf_gitter(o, glon, glat)
     R0 = OP.rate(dbz)
-    fl = zug(o_alt, o, glon, glat) if o_alt is not None else None
+    fl = zug(o_alt, o, glon, glat, f=4 * FEIN) if o_alt is not None else None
     B.log(f"OPERA: Komposit {o['zeit']:%H:%M} UTC, Abdeckung {gue.mean():.0%}, Echos {float((R0 > 0).mean()):.1%}, "
           f"Zugbahn {'aus ' + format(o_alt['zeit'], '%H:%M') if o_alt is not None else 'nicht verfügbar'}")
     from scipy.ndimage import distance_transform_edt, gaussian_filter
@@ -134,6 +138,9 @@ def main():
         if not os.path.exists(pfad):
             continue
         rm, tm, sichtbar = modell_aus_bild(pfad)
+        if FEIN > 1:                                                     # Modell (grob) auf das feine Gitter
+            rp = lambda a: np.repeat(np.repeat(a, FEIN, 0), FEIN, 1)  # noqa: E731
+            rm, tm, sichtbar = rp(rm), rp(tm), rp(sichtbar)
         if rm.shape != R0.shape:
             continue
         vor = alter + m
@@ -153,11 +160,23 @@ def main():
         aus = (~sichtbar) & (glon >= meta["bounds"][0][0]) & (glon <= meta["bounds"][1][0]) & \
               (glat >= meta["bounds"][2][1]) & (glat <= meta["bounds"][0][1])      # DWD-Gebiet ausgespart
         rate = np.where(aus, 0, rate)
+        grob = FEIN > 1 and m > FEIN_BIS                                  # später: in Modellgröße rechnen (schneller)
+        if grob:
+            rate, typ, aus = rate[::FEIN, ::FEIN], typ[::FEIN, ::FEIN], aus[::FEIN, ::FEIN]
         img = B.niederschlag_rgba(rate, typ, np.ones_like(rate), up=1.0, formtreu=True)
         img[aus] = 0
+        # fein als Kartenkacheln (nur der Ausschnitt wird geladen), dazu ein Bild in Modellgröße (Symbole, Rückfall)
+        import shutil
+        kd = os.path.join(OUT, "ok", str(s["n"]))
+        shutil.rmtree(kd, ignore_errors=True)
+        n_k = B.kacheln_pal(img, (LON0, LAT0, LON1, LAT1), kd, 3, ZMAX) if (FEIN > 1 and not grob) else 0
         name = f"opera_{s['n']}.png"
-        B.save_png_pal(img, name)
+        B.save_png_pal(img[::FEIN, ::FEIN] if (FEIN > 1 and not grob) else img, name)
         s["opera"] = name; neu_schritte += 1
+        if n_k:
+            s["opera_k"] = f"ok/{s['n']}"
+        else:
+            s.pop("opera_k", None)
     meta["opera"] = {"zeit": o["zeit"].isoformat(), "voraus_min": round(alter),
                      "quelle": "EUMETNET OPERA (CIRRUS, maximale Reflektivität), CC BY 4.0"}
     tmp = meta_p + ".tmp"

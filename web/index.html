@@ -1298,11 +1298,12 @@ function zeigen(i) {
       const opBild = id === 'eu-precip' && s.opera && meta.eu && meta.eu.bounds;
       if (opBild) { url = s.opera + '?v=' + ver; ok = true; }
       // ICON-EU-Niederschlag der ersten Stunden: hoch aufgelöst als Kacheln (nur der Ausschnitt wird geladen)
-      const kach = !opBild && id === 'eu-precip' && ok && meta.eu.kacheln && meta.eu.kacheln.includes(s.eu);
+      const opK = opBild && s.opera_k;                    // Europa-Radar in 1 km als Kacheln (jetzt … +60 min)
+      const kach = opK || (!opBild && id === 'eu-precip' && ok && meta.eu.kacheln && meta.eu.kacheln.includes(s.eu));
       const istK = map.getSource(id) && map.getSource(id).type === 'raster';
       if (map.getSource(id) && kach !== istK) { if (map.getLayer(id)) map.removeLayer(id); map.removeSource(id); }
       if (kach) {
-        const tiles = ['eu/k/' + s.eu + '/{z}/{x}/{y}.png?v=' + encodeURIComponent(meta.eu.lauf || '')];
+        const tiles = [opK ? s.opera_k + '/{z}/{x}/{y}.png?v=' + ver : 'eu/k/' + s.eu + '/{z}/{x}/{y}.png?v=' + encodeURIComponent(meta.eu.lauf || '')];
         if (map.getSource(id)) { try { map.getSource(id).setTiles(tiles); } catch (e) { /* abgebrochenes Laden: harmlos */ } }
         else {
           map.addSource(id, { type: 'raster', tiles, tileSize: 256, minzoom: 3, maxzoom: 7,
