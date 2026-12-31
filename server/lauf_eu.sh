@@ -3,5 +3,6 @@
 # Die Ergebnisse (site/eu) veröffentlicht der nächste Lauf von hhw-karte.
 cd /srv/hhwetter/code || exit 1
 t0=$SECONDS
-timeout 6600 /srv/hhwetter/venv/bin/python scripts/eu.py   # bis 110 min (ein Lauf alle 3 h); rc=$?
+# bis 110 min (ein Lauf alle 3 h)
+timeout 6600 /srv/hhwetter/venv/bin/python scripts/eu.py; rc=$?
 echo "[ICON-EU] Ende rc=$rc nach $((SECONDS - t0)) s"
