@@ -66,15 +66,17 @@ cp "$CF" "$CF.vor-update"; [ -f "$ZIEL" ] && cp "$ZIEL" "$ZIEL.alt"
 cat > "$ZIEL" <<K
 # Update-Seite (Wetterkarte, Klimafeed)
 $DOMAIN {
-	basic_auth {
+	basicauth {
 		$NUTZER $HASH
 	}
 	header X-Robots-Tag "noindex, nofollow"
 	reverse_proxy 127.0.0.1:8790
 }
 K
-if caddy validate --config "$CF" --adapter caddyfile >/dev/null 2>&1; then systemctl reload caddy; ok "Caddy neu geladen"
+PRUEF=$(caddy validate --config "$CF" --adapter caddyfile 2>&1)
+if [ $? -eq 0 ]; then systemctl reload caddy; ok "Caddy neu geladen"
 else cp "$CF.vor-update" "$CF"; rm -f "$ZIEL"; [ -f "$ZIEL.alt" ] && mv "$ZIEL.alt" "$ZIEL"
-  echo "  HINWEIS Caddy-Prüfung fehlgeschlagen – alter Stand wiederhergestellt (Karte und Feed laufen unverändert)"; exit 1; fi
+  echo "  HINWEIS Caddy-Prüfung fehlgeschlagen – alter Stand wiederhergestellt (Karte und Feed laufen unverändert)"
+  echo "  Caddy $(caddy version 2>/dev/null | cut -d' ' -f1) meldet:"; echo "$PRUEF" | grep -iv '^{"level":"info"' | tail -6 | sed 's/^/    /'; exit 1; fi
 echo
 echo "FERTIG. Öffne https://$DOMAIN und melde dich als $NUTZER an."
