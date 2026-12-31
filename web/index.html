@@ -519,6 +519,15 @@ function kreisBild() {   // blauer Kreis für Wassertemperaturen
   return x.getImageData(0, 0, 64, 64);
 }
 // Wassertemperaturen: viele Punkte in ganz Europa; im Ausschnitt werden 10 gezeigt –
+// Europa-Radar (EUMETNET OPERA): eigener Dienst, Ergebnis opera.json (je Schrittzeit Bild und 1-km-Kacheln)
+let OPERA = null;
+function operaFuer(s) {
+  if (!OPERA || !s || (s.min || 0) > 125) return null;
+  const t = Date.parse(s.zeit);
+  let best = null, bd = 8 * 60000;                     // höchstens 7 min daneben
+  for (const x of OPERA.schritte) { const d = Math.abs(Date.parse(x.zeit) - t); if (d < bd) { bd = d; best = x; } }
+  return best;
+}
 // Zelltracking: Gewitter-/Schauerzellen mit bisheriger Bahn, Zugbahn für 2 h (Marken alle 15 min) und Unsicherheitskegel
 const ZFARBE = ['match', ['get', 'kat'], 'extrem', '#982281', 'stark', '#ff3d2e', '#f29f43'];
 const Z_EBENEN = ['z-kegel', 'z-bahn', 'z-prognose', 'z-marke', 'z-marke-txt', 'z-zelle', 'z-zelle-txt'];
@@ -1295,15 +1304,16 @@ function zeigen(i) {
                                          [e, e + '_' + s.n + ext + '?v=' + ver, meta.bounds, true]]) {
       if (!coords) continue;
       // Europa-Radar (OPERA) für jetzt … +120 min: eigenes Bild statt des Modells
-      const opBild = id === 'eu-precip' && s.opera && meta.eu && meta.eu.bounds;
-      if (opBild) { url = s.opera + '?v=' + ver; ok = true; }
+      const op = id === 'eu-precip' ? operaFuer(s) : null;
+      const opBild = !!(op && meta.eu && meta.eu.bounds);
+      if (opBild) { url = op.bild + '?v=' + ver; ok = true; }
       // ICON-EU-Niederschlag der ersten Stunden: hoch aufgelöst als Kacheln (nur der Ausschnitt wird geladen)
-      const opK = opBild && s.opera_k;                    // Europa-Radar in 1 km als Kacheln (jetzt … +60 min)
+      const opK = opBild && op.kacheln;                   // Europa-Radar in 1 km als Kacheln (jetzt … +60 min)
       const kach = opK || (!opBild && id === 'eu-precip' && ok && meta.eu.kacheln && meta.eu.kacheln.includes(s.eu));
       const istK = map.getSource(id) && map.getSource(id).type === 'raster';
       if (map.getSource(id) && kach !== istK) { if (map.getLayer(id)) map.removeLayer(id); map.removeSource(id); }
       if (kach) {
-        const tiles = [opK ? s.opera_k + '/{z}/{x}/{y}.png?v=' + ver : 'eu/k/' + s.eu + '/{z}/{x}/{y}.png?v=' + encodeURIComponent(meta.eu.lauf || '')];
+        const tiles = [opK ? op.kacheln + '/{z}/{x}/{y}.png' : 'eu/k/' + s.eu + '/{z}/{x}/{y}.png?v=' + encodeURIComponent(meta.eu.lauf || '')];
         if (map.getSource(id)) { try { map.getSource(id).setTiles(tiles); } catch (e) { /* abgebrochenes Laden: harmlos */ } }
         else {
           map.addSource(id, { type: 'raster', tiles, tileSize: 256, minzoom: 3, maxzoom: 7,
@@ -1832,11 +1842,12 @@ async function laden(ausSpeicher, erzwingen) {
   if (ausSpeicher) { try { T = JSON.parse(localStorage.getItem(SPEICHER) || 'null'); } catch (e) { T = null; } if (!T || !T.meta) return false; }
   else {
     const holen = async u => { try { const r = await fetch(u + '?v=' + Date.now(), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch (e) { return null; } };
-    const [m, o, sa, sd, ka] = await Promise.all(['meta.json', 'orte.json', 'sat/meta.json', 'sat/d2_meta.json', 'sat/kacheln.json'].map(holen));
+    const [m, o, sa, sd, ka, op] = await Promise.all(['meta.json', 'orte.json', 'sat/meta.json', 'sat/d2_meta.json', 'sat/kacheln.json', 'opera.json'].map(holen));
     if (!m || !o) { if (!meta) document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return false; }
-    T = { meta: m, orte: o, sat: sa, satd2: sd, kach: ka };
+    T = { meta: m, orte: o, sat: sa, satd2: sd, kach: ka, opera: op };
   }
-  const h = textHash(T.meta + '|' + (T.sat || '') + '|' + (T.kach || '') + '|' + T.orte.length);
+  try { const d = T.opera ? JSON.parse(T.opera) : null; OPERA = d && d.schritte ? d : null; } catch (e) { OPERA = null; }
+  const h = textHash(T.meta + '|' + (T.sat || '') + '|' + (T.kach || '') + '|' + (T.opera || '') + '|' + T.orte.length);
   if (h === LADE_HASH && !erzwingen) { standZeigen(); return true; }           // nichts Neues: nichts neu laden
   try { datenSetzen(T); } catch (e) { return false; }
   LADE_HASH = h; ver = h;
@@ -1921,7 +1932,7 @@ function standZeigen() {
   const zt = iso => { if (!iso) return '–'; const d = new Date(String(iso).length <= 16 && !/Z|\+/.test(iso) ? iso + 'Z' : iso); if (isNaN(d)) return '–';
     const t = d.toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' }); return (t !== heute ? d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Berlin' }) + ' ' : '') + uhr(d) + ' Uhr'; };
   const teile = [['Radar (DWD)', meta.radarzeit]];
-  if (meta.opera && meta.opera.zeit) teile.push(['Radar Europa (EUMETNET OPERA)', meta.opera.zeit]);
+  if (OPERA && OPERA.zeit) teile.push(['Radar Europa (EUMETNET OPERA)', OPERA.zeit]);
   if (SAT) teile.push(['Satellitenbild (Meteosat)', SAT.zeit]);
   if (ECHO && ECHO.zeit) teile.push(['Messungen der Stationen' + (ECHO.meldungen ? ' (' + ECHO.meldungen + ')' : ''), ECHO.zeit]);
   teile.push(['Modell ICON-D2-RUC, Lauf', meta.modelllauf]);
@@ -1932,7 +1943,7 @@ function standZeigen() {
   STAND_TXT = teile.map(([n, t]) => n + ' ' + zt(t)).join(' · ');
   document.getElementById('stand').innerHTML = 'Stand ' + zt(meta.radarzeit || meta.erstellt) + '<small>' + esc(STAND_TXT) + '</small>' +
     (SAT ? '<small>Enthält veränderte EUMETSAT-Meteosat-Daten ' + new Date(SAT.zeit).getUTCFullYear() + '</small>' : '') +
-    (meta.opera ? '<small>Radar Europa: EUMETNET OPERA (CIRRUS, maximale Reflektivität), CC BY 4.0 · Umprojektion und Farbgebung: boettcher.science. ' +
+    (OPERA ? '<small>Radar Europa: EUMETNET OPERA (CIRRUS, maximale Reflektivität), CC BY 4.0 · Umprojektion und Farbgebung: boettcher.science. ' +
       'Die maximale Reflektivität beschreibt Echos in der Luftsäule, keine direkte Niederschlagsrate am Boden; Auflösung und Abdeckung unterscheiden sich vom DWD-Radar.</small>' : '');
   dispatchEvent(new Event('hhw-stand'));
 }

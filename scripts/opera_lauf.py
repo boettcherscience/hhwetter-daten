@@ -1,6 +1,6 @@
 """Europäisches Radar (EUMETNET OPERA CIRRUS, max. Reflektivität) in die Europa-Ebene der Karte einbauen.
 
-Läuft nach build.py (alle 5 min). Für die Radarschritte der Karte (jetzt … +120 min) entsteht je ein Bild
+Eigener Dienst (alle 5 min), parallel zum DWD-Lauf. Für die Radarschritte der Karte (jetzt … +120 min) entsteht je ein Bild
 site/opera_<n>.png im Gitter der Europa-Bilder, bis +60 min zusätzlich in ca. 1 km als Kacheln site/ok/<n>/z/x/y.png:
   * in der OPERA-Abdeckung das Radar (dBZ -> mm/h nach Marshall-Palmer), außerhalb das ICON-EU-Modell,
     am Abdeckungsrand weich überblendet (25 km)
@@ -8,7 +8,7 @@ site/opera_<n>.png im Gitter der Europa-Bilder, bis +60 min zusätzlich in ca. 1
     weitergeschoben (optischer Fluss), ab +60 min fließend ins Modell
   * Niederschlagsart aus dem Modell (nächstgelegene Modellart für Radarechos ohne Modellniederschlag)
   * das DWD-Gebiet bleibt wie im Modellbild ausgespart (dort liegt das DWD-Radar darüber)
-meta.json bekommt "opera" (Zeit, Quelle) und je Schritt "opera": Dateiname.
+Ergebnis: site/opera.json (Zeit, Quelle, je Schrittzeit Bild und Kacheln) – eigener Dienst hhw-opera, unabhängig vom DWD-Lauf.
 Quelle: EUMETNET OPERA / Open Radar Data, CC BY 4.0. Max. Reflektivität = Echos in der Luftsäule, keine Bodenrate.
 """
 import datetime as dt
@@ -93,11 +93,20 @@ def main():
     global RT, NN
     import radar_textur as RT
     import niederschlag_nach as NN
-    meta_p = os.path.join(OUT, "meta.json")
-    meta = json.load(open(meta_p, encoding="utf-8"))
-    eu = meta.get("eu") or {}
+    try:
+        eu = json.load(open(os.path.join(OUT, "eu", "meta.json"), encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        eu = {}
     if not eu.get("stunden"):
         B.log("OPERA: keine Europa-Stunden – übersprungen"); return
+    # Schritte wie die Zeitleiste der Karte: jetzt = nächste volle 5 Minuten, dann +15 … +120 min
+    jetzt0 = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
+    basis5 = jetzt0 + dt.timedelta(minutes=(-jetzt0.minute) % 5)
+    schritte = []
+    for k, mm in enumerate(range(0, 121, 15)):
+        v = basis5 + dt.timedelta(minutes=mm)
+        schritte.append({"k": k, "min": mm, "zeit": v.isoformat(),
+                         "eu": (v + dt.timedelta(minutes=30)).replace(minute=0).strftime("%Y%m%d%H")})
     # neuestes Komposit + eines von 15 min davor (aus dem Zwischenspeicher oder neu geladen)
     os.makedirs(ORDNER, exist_ok=True)
     t0, daten = OP.neueste(lambda u: B._get(u, 2))
@@ -126,7 +135,7 @@ def main():
     alter = max(0.0, min(60.0, ((jetzt - o["zeit"]).total_seconds() / 60.0) + 5))
     # Zielgitter = Gitter der Europa-Modellbilder
     from PIL import Image
-    probe = next((os.path.join(OUT, "eu", f"{s['eu']}_precip.png") for s in meta["schritte"]
+    probe = next((os.path.join(OUT, "eu", f"{s['eu']}_precip.png") for s in schritte
                   if os.path.exists(os.path.join(OUT, "eu", f"{s.get('eu')}_precip.png"))), None)
     if probe is None:
         B.log("OPERA: kein Europa-Modellbild gefunden – übersprungen"); return
@@ -141,10 +150,23 @@ def main():
           f"Zugbahn {'aus ' + format(o_alt['zeit'], '%H:%M') if o_alt is not None else 'nicht verfügbar'}")
     from scipy.ndimage import distance_transform_edt, gaussian_filter
     neu_schritte = 0
-    for s in meta["schritte"]:
-        m = int(s.get("min", 0))
-        if m > 120 or s.get("eu") not in eu["stunden"]:
-            s.pop("opera", None); continue
+    lauf = f"{o['zeit']:%H%M}"
+    import shutil
+    okd = os.path.join(OUT, "ok")
+    if os.path.isdir(okd):
+        for d in os.listdir(okd):                                       # Kacheln älter als 15 min entfernen
+            if dt.datetime.now().timestamp() - os.path.getmtime(os.path.join(okd, d)) > 900:
+                shutil.rmtree(os.path.join(okd, d), ignore_errors=True)
+    aus_liste = []
+    dwd = None
+    try:
+        dwd = json.load(open(os.path.join(OUT, "meta.json"), encoding="utf-8"))["bounds"]
+    except Exception:  # noqa: BLE001
+        dwd = [[-3.9, 58.0], [20.3, 58.0], [20.3, 43.3], [-3.9, 43.3]]
+    for s in schritte:
+        m = int(s["min"])
+        if s["eu"] not in eu["stunden"]:
+            continue
         pfad = os.path.join(OUT, "eu", f"{s['eu']}_precip.png")
         if not os.path.exists(pfad):
             continue
@@ -184,8 +206,8 @@ def main():
         rate = np.exp(wr * np.log(Rs + 0.01) + (1 - wr) * np.log(np.maximum(T, 0) + 0.01)) - 0.01
         rate[rate < 0.005] = 0.0
         typ = tm
-        aus = (~sichtbar) & (glon >= meta["bounds"][0][0]) & (glon <= meta["bounds"][1][0]) & \
-              (glat >= meta["bounds"][2][1]) & (glat <= meta["bounds"][0][1])      # DWD-Gebiet ausgespart
+        aus = (~sichtbar) & (glon >= dwd[0][0]) & (glon <= dwd[1][0]) & \
+              (glat >= dwd[2][1]) & (glat <= dwd[0][1])                              # DWD-Gebiet ausgespart
         rate = np.where(aus, 0, rate)
         grob = FEIN > 1 and m > FEIN_BIS                                  # später: in Modellgröße rechnen (schneller)
         if grob:
@@ -193,22 +215,24 @@ def main():
         img = B.niederschlag_rgba(rate, typ, np.ones_like(rate), up=1.0, formtreu=True)
         img[aus] = 0
         # fein als Kartenkacheln (nur der Ausschnitt wird geladen), dazu ein Bild in Modellgröße (Symbole, Rückfall)
-        import shutil
-        kd = os.path.join(OUT, "ok", str(s["n"]))
-        shutil.rmtree(kd, ignore_errors=True)
-        n_k = B.kacheln_pal(img, (LON0, LAT0, LON1, LAT1), kd, 3, ZMAX) if (FEIN > 1 and not grob) else 0
-        name = f"opera_{s['n']}.png"
+        kd_rel = f"ok/{lauf}_{s['k']}"
+        n_k = B.kacheln_pal(img, (LON0, LAT0, LON1, LAT1), os.path.join(OUT, kd_rel), 3, ZMAX) if (FEIN > 1 and not grob) else 0
+        name = f"opera_{lauf}_{s['k']}.png"
         B.save_png_pal(img[::FEIN, ::FEIN] if (FEIN > 1 and not grob) else img, name)
-        s["opera"] = name; neu_schritte += 1
-        if n_k:
-            s["opera_k"] = f"ok/{s['n']}"
-        else:
-            s.pop("opera_k", None)
-    meta["opera"] = {"zeit": o["zeit"].isoformat(), "voraus_min": round(alter),
-                     "quelle": "EUMETNET OPERA (CIRRUS, maximale Reflektivität), CC BY 4.0"}
-    tmp = meta_p + ".tmp"
-    json.dump(meta, open(tmp, "w", encoding="utf-8"), ensure_ascii=False)
-    os.replace(tmp, meta_p)
+        aus_liste.append({"zeit": s["zeit"], "bild": name, "kacheln": kd_rel if n_k else None})
+        neu_schritte += 1
+    for f_ in os.listdir(OUT):                                             # alte Einzelbilder entfernen
+        if f_.startswith("opera_") and f_.endswith(".png") and not f_.startswith(f"opera_{lauf}_"):
+            try:
+                if (dt.datetime.now().timestamp() - os.path.getmtime(os.path.join(OUT, f_))) > 900:
+                    os.remove(os.path.join(OUT, f_))
+            except OSError:
+                pass
+    erg = {"zeit": o["zeit"].isoformat(), "erstellt": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+           "quelle": "EUMETNET OPERA (CIRRUS, maximale Reflektivität), CC BY 4.0", "schritte": aus_liste}
+    tmp = os.path.join(OUT, "opera.json.tmp")
+    json.dump(erg, open(tmp, "w", encoding="utf-8"), ensure_ascii=False)
+    os.replace(tmp, os.path.join(OUT, "opera.json"))
     B.log(f"OPERA: {neu_schritte} Bilder geschrieben")
 
 
