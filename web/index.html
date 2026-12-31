@@ -1291,11 +1291,14 @@ function zeigen(i) {
   const euOk = meta.eu && meta.eu.stunden && meta.eu.stunden.includes(s.eu);
   for (const e of EBENEN) {
     const ext = e === 'clouds' ? '.webp' : '.png';      // Wolken als WebP (ca. 1/10 der PNG-Größe)
-    for (const [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + ext + '?v=' + encodeURIComponent((meta.eu && meta.eu.lauf) || ''), meta.eu && meta.eu.bounds, euOk],
+    for (let [id, url, coords, ok] of [['eu-' + e, 'eu/' + s.eu + '_' + e + ext + '?v=' + encodeURIComponent((meta.eu && meta.eu.lauf) || ''), meta.eu && meta.eu.bounds, euOk],
                                          [e, e + '_' + s.n + ext + '?v=' + ver, meta.bounds, true]]) {
       if (!coords) continue;
+      // Europa-Radar (OPERA) für jetzt … +120 min: eigenes Bild statt des Modells
+      const opBild = id === 'eu-precip' && s.opera && meta.eu && meta.eu.bounds;
+      if (opBild) { url = s.opera + '?v=' + ver; ok = true; }
       // ICON-EU-Niederschlag der ersten Stunden: hoch aufgelöst als Kacheln (nur der Ausschnitt wird geladen)
-      const kach = id === 'eu-precip' && ok && meta.eu.kacheln && meta.eu.kacheln.includes(s.eu);
+      const kach = !opBild && id === 'eu-precip' && ok && meta.eu.kacheln && meta.eu.kacheln.includes(s.eu);
       const istK = map.getSource(id) && map.getSource(id).type === 'raster';
       if (map.getSource(id) && kach !== istK) { if (map.getLayer(id)) map.removeLayer(id); map.removeSource(id); }
       if (kach) {
@@ -1917,6 +1920,7 @@ function standZeigen() {
   const zt = iso => { if (!iso) return '–'; const d = new Date(String(iso).length <= 16 && !/Z|\+/.test(iso) ? iso + 'Z' : iso); if (isNaN(d)) return '–';
     const t = d.toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' }); return (t !== heute ? d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Berlin' }) + ' ' : '') + uhr(d) + ' Uhr'; };
   const teile = [['Radar (DWD)', meta.radarzeit]];
+  if (meta.opera && meta.opera.zeit) teile.push(['Radar Europa (EUMETNET OPERA)', meta.opera.zeit]);
   if (SAT) teile.push(['Satellitenbild (Meteosat)', SAT.zeit]);
   if (ECHO && ECHO.zeit) teile.push(['Messungen der Stationen' + (ECHO.meldungen ? ' (' + ECHO.meldungen + ')' : ''), ECHO.zeit]);
   teile.push(['Modell ICON-D2-RUC, Lauf', meta.modelllauf]);
@@ -1926,7 +1930,9 @@ function standZeigen() {
   teile.push(['Karte berechnet', meta.erstellt]);
   STAND_TXT = teile.map(([n, t]) => n + ' ' + zt(t)).join(' · ');
   document.getElementById('stand').innerHTML = 'Stand ' + zt(meta.radarzeit || meta.erstellt) + '<small>' + esc(STAND_TXT) + '</small>' +
-    (SAT ? '<small>Enthält veränderte EUMETSAT-Meteosat-Daten ' + new Date(SAT.zeit).getUTCFullYear() + '</small>' : '');
+    (SAT ? '<small>Enthält veränderte EUMETSAT-Meteosat-Daten ' + new Date(SAT.zeit).getUTCFullYear() + '</small>' : '') +
+    (meta.opera ? '<small>Radar Europa: EUMETNET OPERA (CIRRUS, maximale Reflektivität), CC BY 4.0 · Umprojektion und Farbgebung: boettcher.science. ' +
+      'Die maximale Reflektivität beschreibt Echos in der Luftsäule, keine direkte Niederschlagsrate am Boden; Auflösung und Abdeckung unterscheiden sich vom DWD-Radar.</small>' : '');
   dispatchEvent(new Event('hhw-stand'));
 }
 function quellen() {
