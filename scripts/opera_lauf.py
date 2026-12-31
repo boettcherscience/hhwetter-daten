@@ -79,7 +79,20 @@ def schieben(feld, fl, minuten):
                      borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
 
+def sstep(x):
+    return x * x * (3 - 2 * x)
+
+
+def rand_abstand(maske):
+    from scipy.ndimage import distance_transform_edt
+    mm = maske.copy(); mm[0, :] = mm[-1, :] = mm[:, 0] = mm[:, -1] = False
+    return distance_transform_edt(mm)
+
+
 def main():
+    global RT, NN
+    import radar_textur as RT
+    import niederschlag_nach as NN
     meta_p = os.path.join(OUT, "meta.json")
     meta = json.load(open(meta_p, encoding="utf-8"))
     eu = meta.get("eu") or {}
@@ -127,8 +140,6 @@ def main():
     B.log(f"OPERA: Komposit {o['zeit']:%H:%M} UTC, Abdeckung {gue.mean():.0%}, Echos {float((R0 > 0).mean()):.1%}, "
           f"Zugbahn {'aus ' + format(o_alt['zeit'], '%H:%M') if o_alt is not None else 'nicht verfügbar'}")
     from scipy.ndimage import distance_transform_edt, gaussian_filter
-    w_rad = np.clip(distance_transform_edt(gue) * px_km / RAND_KM, 0, 1).astype(np.float32)   # weich zum Rand
-    w_rad = w_rad * w_rad * (3 - 2 * w_rad)
     neu_schritte = 0
     for s in meta["schritte"]:
         m = int(s.get("min", 0))
@@ -138,6 +149,11 @@ def main():
         if not os.path.exists(pfad):
             continue
         rm, tm, sichtbar = modell_aus_bild(pfad)
+        # Art: Modellart, für Radarechos ohne Modellniederschlag die nächstgelegene Modellart (in Modellauflösung)
+        if (tm >= 0).any():
+            ii = distance_transform_edt(tm < 0, return_distances=False, return_indices=True)
+            tm = tm[ii[0], ii[1]]
+        tm = np.where(tm < 0, 0, tm).astype(np.int8)
         if FEIN > 1:                                                     # Modell (grob) auf das feine Gitter
             rp = lambda a: np.repeat(np.repeat(a, FEIN, 0), FEIN, 1)  # noqa: E731
             rm, tm, sichtbar = rp(rm), rp(tm), rp(sichtbar)
@@ -145,18 +161,29 @@ def main():
             continue
         vor = max(0.0, (dt.datetime.fromisoformat(s["zeit"]) - o["zeit"]).total_seconds() / 60.0)   # bis zur Schrittzeit
         Rr = schieben(R0, fl, vor) if (fl is not None and vor > 0) else R0
-        wr = schieben(w_rad, fl, vor) if (fl is not None and vor > 0) else w_rad
-        wr = np.minimum(wr, w_rad)                                        # nur, wo das Radar auch hinsieht
+        cov = (schieben(gue.astype(np.float32), fl, vor) > 0.5) & gue if (fl is not None and vor > 0) else gue
+        # Übergang wie beim DWD-Radar: Intensität über 50 km weich (Log-Raum), die echte Radarstruktur läuft über
+        # 80 km in ein radarartiges Muster auf dem (geglätteten) Modell weiter – keine harte Kante am Abdeckungsrand
+        import cv2
+        rdc = rand_abstand(cov[::FEIN, ::FEIN]) * px_km * FEIN                    # Abstand in Modellauflösung
+        auf = lambda a: cv2.resize(a.astype(np.float32), (Rr.shape[1], Rr.shape[0]), interpolation=cv2.INTER_LINEAR)  # noqa: E731
+        wr = auf(sstep(np.clip(gaussian_filter(np.clip(rdc / 50.0, 0, 1), 4), 0, 1)))
+        w80 = auf(1.0 - sstep(np.clip(gaussian_filter(np.clip(rdc / 80.0, 0, 1), 4), 0, 1)))
         wr = wr * float(np.clip(1 - (m - 60) / 60.0, 0, 1))               # ab +60 min ins Modell
         Rs = np.exp(gaussian_filter(np.log(Rr + 0.01), 0.6)) - 0.01
-        rate = wr * Rs + (1 - wr) * rm
-        # Art: Modellart, für Radarechos ohne Modellniederschlag die nächstgelegene Modellart
-        if (tm >= 0).any():
-            ii = distance_transform_edt(tm < 0, return_distances=False, return_indices=True)
-            typ = tm[ii[0], ii[1]]
-        else:
-            typ = np.zeros_like(tm)
-        typ = np.where(typ < 0, 0, typ).astype(np.int8)
+        try:                                                              # Muster in Modellauflösung (schneller)
+            import cv2
+            g_ = slice(None, None, FEIN)
+            P = gaussian_filter(rm[g_, g_], max(4.0 / (px_km * FEIN), 1.0))   # Modell ohne seine eigene Bildtextur
+            la_s, lo_s = NN.muster_koordinaten(glat[g_, g_], glon[g_, g_], dt.datetime.fromisoformat(s["zeit"]))
+            Tc = RT.textur(P, np.where(cov[g_, g_], Rs[g_, g_], np.nan), w80[g_, g_], px_km * FEIN, NN.MUSTER_SEED,
+                           lat=la_s, lon=lo_s)
+            T = cv2.resize(Tc.astype(np.float32), (Rs.shape[1], Rs.shape[0]), interpolation=cv2.INTER_LINEAR)
+        except Exception as e:  # noqa: BLE001
+            B.log("OPERA: Radartextur am Rand fehlgeschlagen:", repr(e)); T = rm
+        rate = np.exp(wr * np.log(Rs + 0.01) + (1 - wr) * np.log(np.maximum(T, 0) + 0.01)) - 0.01
+        rate[rate < 0.005] = 0.0
+        typ = tm
         aus = (~sichtbar) & (glon >= meta["bounds"][0][0]) & (glon <= meta["bounds"][1][0]) & \
               (glat >= meta["bounds"][2][1]) & (glat <= meta["bounds"][0][1])      # DWD-Gebiet ausgespart
         rate = np.where(aus, 0, rate)
