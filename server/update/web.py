@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Update-Seite (update.boettcher.science): neue Versionen der Wetterkarte ansehen, freigeben oder zurückgehen.
+"""Update-Seite (update.boettcher.science): neue Versionen der Wetterkarte ansehen, freigeben oder zurückgehen,
+dazu die Updates von KlimaFeed und Mitglieder-App (das Admin-Passwort prüft der KlimaFeed selbst).
 Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS. Anmeldung über ein Formular auf der Seite
 (Passwort-Hash PBKDF2 in /srv/hhwetter/update/zugang.json, Sitzungs-Cookie 12 h, Sperre nach Fehlversuchen).
 Die Seite führt nichts selbst aus: sie legt nur einen Auftrag ab, den hhw-update-ausfuehren (root) prüft und erledigt."""
-import hashlib, hmac, html, json, os, secrets, subprocess, time, urllib.parse
+import hashlib, hmac, html, json, os, secrets, subprocess, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 B = '/srv/hhwetter'; C = B + '/code'; U = B + '/update'
-KLIMAFEED = 'https://feed.boettcher.science/admin/update'
+KLIMAFEED = 'https://feed.boettcher.science/admin/update?hier=1'          # Ersatzweg, falls der Feed hier nicht antwortet
+KLIMAFEED_INTERN = 'http://127.0.0.1:8090/intern/update'                  # nur auf diesem Server erreichbar
 PORT = 8790
 _fetch = [0.0]
 ZUGANG = U + '/zugang.json'
@@ -74,6 +76,44 @@ def lies(p, n=4000):
         return ''
 
 
+def klimafeed(felder=None):
+    """Stand der KlimaFeed-Updates; mit felder wird ein Auftrag weitergereicht. Das Admin-Passwort prüft der KlimaFeed selbst, hier wird es nicht gespeichert."""
+    daten = urllib.parse.urlencode(felder).encode() if felder else None
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(KLIMAFEED_INTERN, data=daten), timeout=20) as a:
+            d = json.loads(a.read(200_000))
+            return d if isinstance(d, dict) and 'version' in d else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def klimafeed_abschnitt():
+    e = html.escape; k = klimafeed()
+    t = ['<section id="klimafeed"><h2>KlimaFeed und Mitglieder-App</h2>']
+    if not k:
+        return t[0] + (f'<p>Der KlimaFeed antwortet hier gerade nicht. Beim Installieren ist das für etwa eine Minute normal.</p>'
+                       f'<p><a class="knopf grau" href="{KLIMAFEED}" target="_blank" rel="noopener">Update-Seite des KlimaFeed öffnen ↗</a></p></section>')
+    d, x = k.get('d'), k.get('e')
+    t.append(f'<p>Läuft mit <code>Version {e(str(k["version"]))}</code></p>')
+    if k.get('laeuft'):
+        t.append('<p><b>Das Update wird gerade installiert.</b> <span class="hinweis">Die Seite lädt sich von selbst neu.</span></p><meta http-equiv="refresh" content="10;url=/">')
+    elif d:
+        t.append(f'<p><b>Version {e(d["version"])} ist bereit, aber noch nicht installiert:</b></p><p style="white-space:pre-line">{e(d["neues"])}</p>'
+                 f'<form method="post" action="/klimafeed" class="kf"><input type="hidden" name="pruef" value="{e(d["pruef"])}">'
+                 '<label>Admin-Passwort des KlimaFeed<br><input type="password" name="passwort" autocomplete="off" required></label>'
+                 '<button class="knopf">Jetzt installieren</button></form>'
+                 '<form method="post" action="/klimafeed" style="margin-top:10px"><input type="hidden" name="weg" value="1"><button class="knopf grau">Nicht installieren</button></form>'
+                 '<p class="hinweis">Vorher wird die jetzige Version gesichert. Klappt etwas nicht, kommt sie von selbst zurück.</p>')
+    else:
+        if x:
+            zeit = time.strftime('%d.%m.%Y, %H:%M Uhr', time.localtime(x.get('zeit', 0)))
+            t.append(f'<p class="{"ok" if x.get("ok") else "fehler"}">{e(str(x.get("text", "")))}</p><p class="hinweis">{zeit}</p>')
+        t.append('<p>Kein Update bereit. Du musst hier nichts tun.</p>')
+        if k.get('weg'):
+            t.append('<form method="post" action="/klimafeed"><input type="hidden" name="zurueck" value="1"><button class="knopf grau">Beiseitegelegtes Update wieder anzeigen</button></form>')
+    return '\n'.join(t) + '</section>'
+
+
 def karte_stand():
     try:
         m = json.load(open(B + '/www/aktuell/meta.json'))
@@ -91,6 +131,7 @@ main{max-width:980px;margin:0 auto;padding:18px}section{background:#fff;border-r
 h2{margin:0 0 10px;font-size:17px}table{border-collapse:collapse;width:100%}td,th{padding:6px 8px;border-bottom:1px solid #e3eaf2;text-align:left;vertical-align:top;font-size:14px}
 code{background:#eef3f8;padding:1px 5px;border-radius:4px}.knopf{font:600 14px system-ui;border:0;border-radius:7px;padding:8px 14px;cursor:pointer;background:#90C034;color:#0F304E}
 .knopf.grau{background:#B7D3EF}.ok{color:#2e7d32;font-weight:600}.fehler{color:#c62828;font-weight:600}pre{background:#0F304E;color:#e8f0f8;padding:10px;border-radius:8px;white-space:pre-wrap;font-size:12.5px;max-height:260px;overflow:auto}
+.kf{display:grid;gap:10px;max-width:340px}.kf input[type=password]{font:16px system-ui;padding:9px;border:1px solid #8fa5b9;border-radius:7px;width:100%;box-sizing:border-box;margin-top:4px}
 .hinweis{color:#4a6a86;font-size:13px}a{color:#1f5fa8}.meldung{color:#2e7d32;font-weight:600}"""
 
 
@@ -111,6 +152,7 @@ def seite(meldung=''):
     if laeuft:
         t.append('<section class="meldung">Ein Auftrag wird gerade ausgeführt … <span class="hinweis">Die Seite lädt sich selbst neu.</span>'
                  '<meta http-equiv="refresh" content="15;url=/"></section>')
+    t.append(klimafeed_abschnitt())
     # Wetterkarte
     t.append(f'<section><h2>Wetterkarte (karte.boettcher.science)</h2><p>Läuft mit <code>{e(k_log)}</code><br>'
              f'<span class="hinweis">{e(karte_stand())}</span></p>')
@@ -150,11 +192,11 @@ def seite(meldung=''):
     if lg:
         t.append('<details><summary class="hinweis">Protokoll des letzten Auftrags</summary><pre>' + e(lg) + '</pre></details>')
     t.append('</section>')
-    t.append(f'<section><h2>Klimafeed (feed.boettcher.science)</h2><p>Die Updates des Klimafeeds werden auf seiner eigenen Seite '
-             f'freigegeben: <a class="knopf grau" href="{KLIMAFEED}" target="_blank" rel="noopener">Klimafeed-Updates öffnen ↗</a></p></section>')
     t.append('<p class="hinweis">Freigeben und Zurückgehen übernimmt der Server erst nach dem Klick; der nächste Lauf der Wetterkarte '
              '(innerhalb von 5 Minuten) rechnet dann mit dieser Version.</p></main>'
-             '<script>document.querySelectorAll(\'form[action="/auftrag"]\').forEach(f=>f.addEventListener("submit",()=>{'
+             '<script>document.querySelectorAll(\'form[action="/klimafeed"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>'
+             'document.querySelectorAll(\'form[action="/klimafeed"] button\').forEach(b=>{b.disabled=true}))));'
+             'document.querySelectorAll(\'form[action="/auftrag"]\').forEach(f=>f.addEventListener("submit",()=>{'
              'document.querySelectorAll(\'form[action="/auftrag"] button\').forEach(b=>{b.style.display="none"});'
              'const p=document.createElement("p");p.className="meldung";p.textContent="Auftrag wird gesendet …";f.after(p);}));</script></html>')
     return '\n'.join(t)
@@ -233,7 +275,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/anmelden':
             return self._anmelden()
-        if self.path != '/auftrag':
+        if self.path not in ('/auftrag', '/klimafeed'):
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
         if not self._angemeldet():
             return self._antwort(401, anmeldeseite('Bitte zuerst anmelden.'))
@@ -243,6 +285,9 @@ class H(BaseHTTPRequestHandler):
             return self._antwort(403, 'Anfrage nicht von der Update-Seite', 'text/plain; charset=utf-8')
         n = min(int(self.headers.get('Content-Length', 0) or 0), 2000)
         f = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'))
+        if self.path == '/klimafeed':
+            k = klimafeed({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg', 'zurueck') if f.get(n_)})
+            return self._redirect((k.get('meldung') or 'Erledigt.') if k else 'Der KlimaFeed antwortet gerade nicht. Bitte in einer Minute neu laden.')
         art = f.get('art', [''])[0]; commit = f.get('commit', [''])[0]
         if art not in ('freigabe', 'zurueck') or len(commit) != 40 or any(ch not in '0123456789abcdef' for ch in commit):
             return self._antwort(400, 'ungültiger Auftrag', 'text/plain; charset=utf-8')
