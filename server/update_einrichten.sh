@@ -53,15 +53,14 @@ systemctl restart hhw-update-web.service
 ok "hhw-update-web und hhw-update-auftrag aktiv"
 
 echo "== 3/4 Anmeldung für die Seite"
-read -r -p "  Benutzername für die Update-Seite [frank]: " NUTZER; NUTZER=${NUTZER:-frank}
-echo "  Jetzt zweimal das Passwort eingeben (es wird nicht angezeigt):"
-NUTZER="$NUTZER" python3 - <<'P'
+echo "  Jetzt zweimal das Passwort für die Update-Seite eingeben (es wird nicht angezeigt):"
+python3 - <<'P'
 import getpass, hashlib, json, os, secrets, sys
 p1 = getpass.getpass("  Passwort: "); p2 = getpass.getpass("  Passwort wiederholen: ")
 if p1 != p2 or len(p1) < 8:
     sys.exit("  FEHLER Passwörter ungleich oder kürzer als 8 Zeichen – nichts geändert.")
 salz = secrets.token_bytes(16); runden = 300000
-z = dict(nutzer=os.environ["NUTZER"], salz=salz.hex(), runden=runden, hash=hashlib.pbkdf2_hmac("sha256", p1.encode(), salz, runden).hex())
+z = dict(salz=salz.hex(), runden=runden, hash=hashlib.pbkdf2_hmac("sha256", p1.encode(), salz, runden).hex())
 f = "/srv/hhwetter/update/zugang.json"; tmp = f + ".neu"
 with open(tmp, "w") as h: json.dump(z, h)
 os.chmod(tmp, 0o640); os.replace(tmp, f)
@@ -88,4 +87,4 @@ else cp "$CF.vor-update" "$CF"; rm -f "$ZIEL"; [ -f "$ZIEL.alt" ] && mv "$ZIEL.a
   echo "  HINWEIS Caddy-Prüfung fehlgeschlagen – alter Stand wiederhergestellt (Karte und Feed laufen unverändert)"
   echo "  Caddy $(caddy version 2>/dev/null | cut -d' ' -f1) meldet:"; echo "$PRUEF" | grep -iv '^{"level":"info"' | tail -6 | sed 's/^/    /'; exit 1; fi
 echo
-echo "FERTIG. Öffne https://$DOMAIN und melde dich als $NUTZER an."
+echo "FERTIG. Öffne https://$DOMAIN und melde dich mit dem Passwort an."

@@ -16,13 +16,13 @@ _sitz = {}          # Token -> Ablaufzeit
 _fehl = {}          # IP -> [Zeitpunkte von Fehlversuchen]
 
 
-def pruefe_zugang(nutzer, pw):
+def pruefe_zugang(pw):
     try:
         z = json.load(open(ZUGANG))
     except Exception:  # noqa: BLE001
         return False
     h = hashlib.pbkdf2_hmac('sha256', pw.encode('utf-8'), bytes.fromhex(z['salz']), int(z['runden'])).hex()
-    return hmac.compare_digest(nutzer, z['nutzer']) & hmac.compare_digest(h, z['hash'])
+    return hmac.compare_digest(h, z['hash'])
 
 
 def git(*a):
@@ -136,8 +136,8 @@ def anmeldeseite(fehler=''):
             f'<title>Anmelden – Updates</title><style>{CSS}form{{display:grid;gap:10px;max-width:320px}}input{{font:15px system-ui;padding:8px;'
             f'border:1px solid #B7D3EF;border-radius:7px}}</style><header><h1>Updates freigeben</h1></header><main><section><h2>Anmelden</h2>'
             + (f'<p class="fehler">{e(fehler)}</p>' if fehler else '') +
-            '<form method="post" action="/anmelden"><label>Benutzername<br><input name="nutzer" autocomplete="username" required autofocus></label>'
-            '<label>Passwort<br><input name="passwort" type="password" autocomplete="current-password" required></label>'
+            '<form method="post" action="/anmelden">'
+            '<label>Passwort<br><input name="passwort" type="password" autocomplete="current-password" required autofocus></label>'
             '<button class="knopf">Anmelden</button></form></section></main></html>')
 
 
@@ -165,9 +165,9 @@ class H(BaseHTTPRequestHandler):
             return self._antwort(429, anmeldeseite('Zu viele Fehlversuche – bitte 15 Minuten warten.'))
         n = min(int(self.headers.get('Content-Length', 0) or 0), 2000)
         f = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'))
-        if not pruefe_zugang(f.get('nutzer', [''])[0], f.get('passwort', [''])[0]):
+        if not pruefe_zugang(f.get('passwort', [''])[0]):
             _fehl[ip].append(jetzt); time.sleep(1.0)
-            return self._antwort(401, anmeldeseite('Benutzername oder Passwort falsch.'))
+            return self._antwort(401, anmeldeseite('Passwort falsch.'))
         tok = secrets.token_urlsafe(32); _sitz[tok] = jetzt + SITZUNG_S
         for k in [k for k, v in _sitz.items() if v < jetzt]:
             _sitz.pop(k, None)
