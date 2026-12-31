@@ -10,4 +10,5 @@ schritt Fronten-Demo 300 $PY scripts/fronten_demo.py || true
 mkdir -p site && cp -r web/* site/
 schritt Mond 120 $PY scripts/mond.py site/mond.json || true
 schritt Wasser 360 $PY scripts/wasser.py site/wasser.json || true
+schritt Vergangenheit 60 $PY scripts/vergangen.py site || true
 bash server/veroeffentlichen.sh

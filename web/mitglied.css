@@ -28,18 +28,18 @@ body.dkg #map{position:relative;inset:auto;flex:1 1 auto;min-height:0}
 /* Zeitleiste waagerecht unter der Karte */
 body.dkg #zeit{position:static;width:auto;flex:0 0 auto;flex-direction:row;align-items:center;gap:14px;border-radius:0;box-shadow:none;background:#fff;border-top:1px solid #c9d6e2;padding:8px 14px}
 body.dkg #kopf{border:0;padding:0;gap:8px;flex:0 0 auto}
-body.dkg #zeit .kn{flex:0 0 auto}
+
 body.dkg #jetzt{color:#0F304E;min-width:112px}
 body.dkg #jetzt b{white-space:nowrap}
 body.dkg #zeit button{background:var(--dkg)}
-body.dkg #zeit .kn button{flex:0 0 36px}
-body.dkg #spur{flex:1 1 0;min-width:0;margin-left:10px;flex-direction:row;align-items:flex-start;min-height:32px;padding-top:2px}
-body.dkg #spur::before{left:0;right:0;top:9px;bottom:auto;width:auto;height:2px}
-body.dkg #zeit #spur .p{flex:1 1 0;flex-direction:column;align-items:center;gap:0;height:32px;background:none;color:inherit;min-width:0}
-body.dkg #spur .p span{margin-top:4px;font-size:11.5px}
-body.dkg #spur .p i{border-color:var(--dkg)}
-body.dkg #spur .p.an i{background:var(--dkg)}
-body.dkg #spur .p.akt i{background:var(--gold);border-color:var(--dkg)}
+
+
+
+
+
+
+
+
 /* Zoom links auf der Karte, Ebenen rechts eingeklappt */
 body.dkg #zoom{position:absolute;left:auto;right:10px;top:auto;bottom:calc(var(--fusshoehe,70px) + 12px);border:0;padding:0;z-index:2}
 body.dkg #zoom .k{flex-direction:column}
@@ -55,13 +55,13 @@ body.dkg #legende.mzu>*:not(#mebenen){display:none}
 #mquelle{flex:0 0 auto;font-size:11px;color:#40566b;padding:0 14px 6px;background:#fff}#mquelle a{color:inherit}
 .mpin{width:22px;height:30px}
 /* Erste und letzte Beschriftung bleiben innerhalb der Zeitleiste */
-body.dkg #spur .p:first-child span{align-self:flex-start}
-body.dkg #spur .p:first-child i{align-self:flex-start;margin-left:3px}
-body.dkg #spur .p:last-child span{align-self:flex-end}
-body.dkg #spur .p:last-child i{align-self:flex-end;margin-right:3px}
+
+
+
+
 @media(max-width:900px){
   body.dkg #zeit{flex-wrap:wrap;gap:6px 10px;padding:8px 12px}
-  body.dkg #kopf{flex:1 1 auto}body.dkg #spur{flex:1 1 100%;margin-left:0}
+  body.dkg #kopf{flex:1 1 auto}
 }
 @media(max-width:700px){
   #mkarten{width:150px;left:8px;top:calc(var(--kopfhoehe,0px) + 8px)}
@@ -84,7 +84,7 @@ body.dkg #spur .p:last-child i{align-self:flex-end;margin-right:3px}
 body.dkg #zoom{display:none}
 #mkarten{top:calc(var(--kopfhoehe,0px) + 58px);max-height:calc(100% - var(--kopfhoehe,0px) - var(--fusshoehe,70px) - 68px)}
 /* Zeitleiste mit Abstand zu den Knöpfen */
-body.dkg #spur{margin-left:26px}
+
 /* Zusatzzeile in den Ortskarten: Wasser und Schnee */
 #mkarten .x2{display:block;font-size:11px;line-height:1.25;color:#55697d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mkarten .warn{color:#c62828}
@@ -93,7 +93,7 @@ body.dkg #spur{margin-left:26px}
 .mpin,.mwahl{position:relative}
 .mwahl{width:20px;height:27px}
 .mpin span,.mwahl span{position:absolute;left:50%;bottom:31px;transform:translateX(-50%);white-space:nowrap;font-size:12.5px;font-weight:700;color:#0F304E;background:rgba(255,255,255,.92);border-radius:5px;padding:1px 6px;box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none}
-@media(max-width:700px){#mnav{left:8px;top:calc(var(--kopfhoehe,0px) + 8px)}#mnav button{width:34px;height:34px}#mkarten{top:calc(var(--kopfhoehe,0px) + 50px)}body.dkg #spur{margin-left:0}}
+@media(max-width:700px){#mnav{left:8px;top:calc(var(--kopfhoehe,0px) + 8px)}#mnav button{width:34px;height:34px}#mkarten{top:calc(var(--kopfhoehe,0px) + 50px)}}
 /* Ortskarten breiter, Texte umbrechen statt abschneiden */
 #mkarten{width:240px}
 #mkarten .n{white-space:normal;overflow:visible}
@@ -103,9 +103,8 @@ body.dkg #spur{margin-left:26px}
 #mkarten .t{margin-top:2px}
 @media(max-width:700px){#mkarten{width:180px}}
 /* Zeitleiste: Knöpfe immer oben, Leiste mit deutlichem Abstand rechts davon */
-body.dkg #zeit .kn{position:relative;z-index:2;background:#fff}
-body.dkg #spur{margin-left:48px;margin-right:6px;padding-left:4px}
-@media(max-width:900px){body.dkg #spur{margin-left:0}}
+
+
 #mstand{margin-top:1px}
 /* Nadel am eigenen Ort nicht zeigen; der eigene Ort steht in der Spalte links */
 body.dkg .mpin{display:none}
@@ -120,3 +119,11 @@ body.dkg.app #mkarten .an .cn{font-weight:600}
 body.dkg.app #mkarten .ck{font-weight:600;padding:4px 9px;border-left:1px solid #8fb2d3}
 body.dkg.app #mkarten .ch{font-size:13px;padding:6px}
 body.dkg.app #mnav{top:calc(var(--kopfhoehe,0px) + 8px)}
+/* Zeitleiste unten wie wetteronline (gleich wie auf karte.boettcher.science), die alte Zeile entfällt */
+body.dkg #zeit{display:none}
+body.dkg #zleiste{position:static;flex:0 0 auto;left:auto;right:auto;bottom:auto;border-radius:0;box-shadow:none;background:var(--dkg);height:48px}
+@media(max-width:640px){body.dkg #zleiste{height:auto}}
+body.dkg #luhr{display:flex;min-width:96px}
+body.dkg #reiter button.akt{background:#08203a}
+body.dkg #regler{background:linear-gradient(to right,#fff 0,#fff var(--j,0%),var(--gold) var(--j,0%),var(--gold) 100%)}
+@media(max-width:640px){body.dkg #luhr{min-width:0;padding:4px 10px}body.dkg #luhr b{font-size:13px}}

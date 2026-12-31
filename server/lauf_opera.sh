@@ -5,5 +5,5 @@ t0=$SECONDS
 mkdir -p site && [ -f site/index.html ] || cp -r web/* site/
 MALLOC_ARENA_MAX=2 timeout 420 /srv/hhwetter/venv/bin/python scripts/opera_lauf.py; rc=$?
 echo "[OPERA] Ende rc=$rc nach $((SECONDS - t0)) s"
-[ $rc -eq 0 ] && bash server/veroeffentlichen.sh
+[ $rc -eq 0 ] && { timeout 60 /srv/hhwetter/venv/bin/python scripts/vergangen.py site; bash server/veroeffentlichen.sh; }
 exit 0

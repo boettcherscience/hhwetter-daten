@@ -22,14 +22,6 @@ html,body{margin:0;height:100%;font:13px/1.35 "Noto Sans",Arial,sans-serif;color
 #legende i{display:inline-block;width:15px;height:11px}
 #legende .s{font-size:10.5px;color:#4b5a66;margin-left:95px;max-width:90px;line-height:1.2}
 #zeit{left:8px;right:8px;top:var(--oben);display:flex;align-items:center;gap:8px;padding:8px 10px}
-#spur{flex:1;min-width:0;display:flex;align-items:flex-start;position:relative;padding-top:2px}
-#spur::before{content:'';position:absolute;left:0;right:0;top:9px;height:2px;background:#c9d1d8}
-#spur .p{flex:1 1 0;min-width:0;position:relative;display:flex;flex-direction:column;align-items:center;background:none;border:0;padding:0;cursor:pointer}
-#spur .p i{display:block;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #1d3f73;box-sizing:border-box;position:relative;z-index:1;transition:background .15s,transform .15s}
-#spur .p.an i{background:#1d3f73}
-#spur .p.akt i{transform:scale(1.45);background:#2f6fd6;border-color:#2f6fd6}
-#spur .p:hover i{transform:scale(1.3)}
-#spur .p span{font-size:10.5px;color:#3d4a55;white-space:nowrap;margin-top:3px;line-height:1}
 #warnz{position:absolute;left:0;right:0;top:0;z-index:5;box-sizing:border-box;font-size:13px;line-height:1.35;padding:4px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid rgba(0,0,0,.25)}#warnz.offen{white-space:normal}#warnz .mehr{font:inherit;font-size:12px;border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;padding:0 0 0 4px}
 #leiste{position:absolute;left:0;right:0;top:0;height:70px;display:flex;gap:6px;padding:6px;background:#16202a;overflow-x:auto}
 #leiste .k{flex:1 0 120px;background:#22303d;border-radius:6px;color:#fff;padding:5px 9px;display:flex;flex-direction:column;justify-content:center}
@@ -63,12 +55,7 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 
 /* Zeitleiste senkrecht am linken Rand */
 #zeit{left:8px;right:auto;top:var(--oben);bottom:26px;width:118px;flex-direction:column;align-items:stretch;gap:6px;padding:8px}
-#zeit .kn{display:flex;gap:4px}#zeit .kn button{flex:1;min-width:0}
 #jetzt{border-right:0;border-bottom:1px solid #c9d1d8;padding:0 0 5px;min-width:0}
-#spur{flex:1 1 auto;min-height:0;flex-direction:column;align-items:stretch;padding:0}
-#spur::before{left:5px;right:auto;top:6px;bottom:6px;width:2px;height:auto}
-#spur .p{flex:1 1 0;min-height:0;height:auto;min-width:0;flex-direction:row;align-items:center;gap:7px;background:none;color:inherit}
-#spur .p span{margin-top:0;font-size:11px}
 #zoom{border-left:0;border-top:0;border-bottom:1px solid #c9d1d8;padding:0 0 6px;align-items:stretch}#zoom .k{justify-content:center;gap:4px}#zeit #zoom .k button{flex:1;min-width:0;height:28px}
 #suche{margin:4px 0 0;display:flex;flex-direction:column}#suchfeld{width:100%;box-sizing:border-box;font:inherit;font-size:11.5px;padding:3px 5px;border:1px solid #b9c3cc;border-radius:4px;background:#fff}#suchinfo{font-size:9.5px;color:#8a2b2b;min-height:0}
 #kopf{display:flex;align-items:center;gap:4px;border-bottom:1px solid #c9d1d8;padding:0 0 5px}#kopf #jetzt{border:0;padding:0;flex:1}
@@ -79,6 +66,34 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 #legende{top:var(--oben)}
 #legende{max-height:none;overflow:visible}
 #ebenen label{padding:0;line-height:1.25}#legende .lz{line-height:1.2}
+
+/* Zeitleiste unten wie wetteronline: dunkelblauer Balken, Reiter, Regler (Vergangenheit weiß, Vorhersage gelb) */
+#zeit{bottom:auto}
+#zleiste{position:absolute;left:8px;right:8px;bottom:8px;z-index:3;display:flex;align-items:stretch;height:46px;background:#1d3f73;color:#fff;border-radius:6px;box-shadow:0 1px 5px rgba(0,0,0,.35);overflow:hidden;font-size:13.5px}
+#luhr{display:none;flex-direction:column;justify-content:center;padding:0 12px;line-height:1.1;white-space:nowrap;border-right:1px solid rgba(255,255,255,.15)}
+#luhr span{font-size:10.5px;color:#cfdcec}#luhr b{font-size:15px}
+#reiter{display:flex;flex:0 0 auto}
+#reiter button{font:inherit;border:0;background:none;color:#fff;padding:0 13px;cursor:pointer;white-space:nowrap;border-right:1px solid rgba(255,255,255,.12)}
+#reiter button:hover{background:rgba(255,255,255,.08)}
+#reiter button.akt{background:#132c52;font-weight:700}
+#spur{flex:1 1 auto;min-width:80px;position:relative;display:flex;align-items:center;padding:0 16px}
+#regler{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:2px;margin:0;cursor:pointer;outline:none;
+  background:linear-gradient(to right,#fff 0,#fff var(--j,0%),#f5c400 var(--j,0%),#f5c400 100%)}
+#regler::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;border:5px solid #c7d3e2;box-sizing:border-box;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+#regler::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#fff;border:5px solid #c7d3e2;box-sizing:border-box}
+#regler:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px #f5c400}
+#blase{position:absolute;top:2px;transform:translateX(-50%);font-size:10.5px;line-height:1;color:#e8eef6;white-space:nowrap;pointer-events:none}
+#zleiste .kn{display:flex;flex:0 0 auto}
+#zleiste .kn button{font:inherit;font-size:22px;line-height:1;width:44px;border:0;border-left:1px solid rgba(255,255,255,.12);background:none;color:#fff;cursor:pointer;border-radius:0}
+#zleiste .kn button:hover{background:rgba(255,255,255,.1)}
+#zleiste .kn #play{font-size:17px}
+#luhr{display:flex;min-width:104px}
+#kopf #jetzt{display:none}
+@media(max-width:900px){#reiter button{padding:0 9px;font-size:12.5px}#zleiste .kn button{width:38px}#spur{padding:0 12px}}
+@media(max-width:640px){#zleiste{flex-wrap:wrap;height:auto}#luhr{min-width:0;padding:4px 10px;flex-direction:row;align-items:baseline;gap:6px;border-right:0}
+  #reiter{flex:1 1 auto}#reiter button{flex:1 1 0;padding:0 4px;height:30px}#reiter button.weg{display:none}
+  #spur{flex:1 1 0;order:5;height:42px;border-top:1px solid rgba(255,255,255,.12)}#zleiste .kn{order:6;border-top:1px solid rgba(255,255,255,.12)}
+  #luhr,#reiter{height:30px}}
 </style>
 </head>
 <body>
@@ -113,8 +128,12 @@ body.mitleiste{--oben:78px}body.mitleiste #map{top:70px}
 <div id="zeit" class="box">
   <div id="kopf"><div id="jetzt"><span>Jetzt</span><b>--:--</b></div><button id="home" aria-label="Zurück zu jetzt und Hamburg" title="Jetzt · Hamburg · Startansicht">⌂</button><button id="euzoom" aria-label="Ganz Europa zeigen" title="Ganz Europa">EU</button></div>
   <div id="zoom"><div class="k"><button id="zminus" aria-label="herauszoomen" title="Herauszoomen">−</button><button id="zplus" aria-label="hineinzoomen" title="Hineinzoomen">+</button></div><div id="zstufen" role="group" aria-label="Zoomstufe wählen"><b>ZOOM</b></div><form id="suche" role="search" autocomplete="off"><input id="suchfeld" type="search" placeholder="Ort suchen …" aria-label="Ort suchen"><small id="suchinfo"></small></form></div>
-  <div class="kn"><button id="zurueck" aria-label="früher">‹</button><button id="play" aria-label="abspielen">▶</button><button id="vor" aria-label="später">›</button></div>
-  <div id="spur" role="group" aria-label="Zeitschritte"></div>
+</div>
+<div id="zleiste">
+  <div id="luhr"><span>Jetzt</span><b>--:--</b></div>
+  <div id="reiter" role="group" aria-label="Zeitraum"></div>
+  <div id="spur"><output id="blase"></output><input id="regler" type="range" min="0" max="0" step="1" value="0" aria-label="Zeitpunkt"></div>
+  <div class="kn"><button id="zurueck" aria-label="früher" title="früher">‹</button><button id="vor" aria-label="später" title="später">›</button><button id="play" aria-label="abspielen" title="abspielen">▶</button></div>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="wolken.js?v=2"></script>
@@ -191,13 +210,14 @@ const LEISTE = +(new URLSearchParams(location.search).get('leiste') || 0);
 const DKG = new URLSearchParams(location.search).get('ansicht') === 'dkg';
 if (DKG) {
   document.body.classList.add('dkg');
-  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=8">');
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="mitglied.css?v=9">');
   for (const id of ['e-strname', 'e-iso']) document.getElementById(id).checked = false;   // Straßen und Sonne/Mond bleiben an
 }
 if (LEISTE) { document.body.classList.add('mitleiste'); document.getElementById('leiste').hidden = false; }
 const uhr = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 let meta = null, orte = [], idx = 0, ver = Date.now(), spiel = null, windStart = false;
+let VG = null, VERG = [];      // Vergangenheit (Radar der letzten 10 h): gezeigter Eintrag und Liste aus vergangen.json
 const EBENEN = ['clouds', 'fog', 'precip'];
 let SAT = null, SATD2 = null, KACH = null;                 // Satellitenwolken (sat/meta.json): Bild jetzt + mit der Zugbahn weitergeschoben
 
@@ -470,10 +490,14 @@ function orteDaten() {
 }
 
 function jetztUhr() {
-  const j = document.getElementById('jetzt'), vor = meta && idx > 0;
-  j.classList.toggle('vor', !!vor);
-  j.querySelector('span').textContent = vor ? 'Vorhersage' : 'Jetzt';
-  j.querySelector('b').textContent = (vor ? zeitTxt(meta.schritte[idx].zeit) : uhr(new Date())) + ' Uhr';
+  const vor = meta && idx > 0 && !VG;
+  const sp = VG ? 'Radar' : vor ? 'Vorhersage' : 'Jetzt';
+  const tx = (VG ? zeitTxt(VG.zeit) : vor ? zeitTxt(meta.schritte[idx].zeit) : uhr(new Date())) + ' Uhr';
+  for (const id of ['jetzt', 'luhr']) {
+    const j = document.getElementById(id); if (!j) continue;
+    j.classList.toggle('vor', !!vor); j.classList.toggle('verg', !!VG);
+    j.querySelector('span').textContent = sp; j.querySelector('b').textContent = tx;
+  }
 }
 // Sonne/Mond: gleichmäßiges Raster über den ganzen Europa-Ausschnitt. Der Abstand auf dem Bildschirm
 // ist auf jeder Zoomstufe gleich (wie bei Zoom 5); beim Verschieben bleiben die Punkte fest an ihrem Ort.
@@ -535,7 +559,7 @@ const Z_EBENEN = ['z-kegel', 'z-bahn', 'z-prognose', 'z-marke', 'z-marke-txt', '
 // sichtbar, wenn eingeschaltet und der Zeitschritt vor +2 h liegt (danach passt die Zugbahn nicht mehr zur Karte)
 function zellenSichtbar() {
   const s = meta && meta.schritte ? meta.schritte[idx] : null;
-  const an = document.getElementById('e-zellen').checked && !(s && (s.min || 0) >= 120);
+  const an = !VG && document.getElementById('e-zellen').checked && !(s && (s.min || 0) >= 120);
   for (const l of Z_EBENEN) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', an ? 'visible' : 'none');
 }
 async function zellenLaden() {
@@ -1293,10 +1317,10 @@ function wolkenStruktur(s) {
     raster(wstAn);
   });
 }
-function zeigen(i) {
-  idx = i;
+function zeigen(i, vg) {
+  idx = vg ? 0 : i; VG = vg || null; i = idx;
   if (KARTE_BEREIT) map.once('idle', precipGlatt);
-  document.querySelectorAll('#spur .p').forEach((b, j) => { b.classList.toggle('an', j <= i); b.classList.toggle('akt', j === i); b.setAttribute('aria-pressed', j === i); });
+  reglerSetzen();
   const s = meta.schritte[i];
   jetztUhr();
   zellenSichtbar();
@@ -1307,9 +1331,13 @@ function zeigen(i) {
                                          [e, e + '_' + s.n + ext + '?v=' + ver, meta.bounds, true]]) {
       if (!coords) continue;
       // Europa-Radar (OPERA) für jetzt … +120 min: eigenes Bild statt des Modells
-      const op = id === 'eu-precip' ? operaFuer(s) : null;
+      const op = id === 'eu-precip' ? (VG ? (VG.op ? { bild: 'vergangen/' + VG.op } : null) : operaFuer(s)) : null;
       const opBild = !!(op && meta.eu && meta.eu.bounds);
       if (opBild) { url = op.bild + '?v=' + ver; ok = true; }
+      if (VG && e === 'precip') {                          // Vergangenheit: aufgehobenes Radarbild
+        if (id === 'precip') url = 'vergangen/' + VG.d2 + '?v=' + ver;
+        else if (!opBild) ok = false;                     // ohne OPERA-Bild kein Modell zeigen
+      }
       // ICON-EU-Niederschlag der ersten Stunden: hoch aufgelöst als Kacheln (nur der Ausschnitt wird geladen)
       const opK = opBild && op.kacheln;                   // Europa-Radar in 1 km als Kacheln (jetzt … +60 min)
       const kach = opK || (!opBild && id === 'eu-precip' && ok && meta.eu.kacheln && meta.eu.kacheln.includes(s.eu));
@@ -1346,8 +1374,9 @@ function zeigen(i) {
   if (map.hasImage('sonne')) himmel();
   // feiner Niederschlag um Hamburg (liegt über dem groben Bild, das dort ausgespart ist)
   if (meta.hh_bounds) {
-    const id = 'precip-hh', url = 'precip_hh_' + s.n + '.png?v=' + ver, src = map.getSource(id);
-    if (s.hh) {
+    const id = 'precip-hh', hhOk = VG ? !!VG.hh : s.hh, src = map.getSource(id);
+    const url = VG ? 'vergangen/' + VG.hh + '?v=' + ver : 'precip_hh_' + s.n + '.png?v=' + ver;
+    if (hhOk) {
       if (src) src.updateImage({ url, coordinates: meta.hh_bounds });
       else {
         map.addSource(id, { type: 'image', url, coordinates: meta.hh_bounds });
@@ -1355,7 +1384,7 @@ function zeigen(i) {
           paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, 'b6');
       }
     }
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', s.hh && document.getElementById('e-precip').checked ? 'visible' : 'none');
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', hhOk && document.getElementById('e-precip').checked ? 'visible' : 'none');
   }
   windLaden(s);
   druckLaden(s);
@@ -1497,7 +1526,7 @@ function echoZeigen(i) {
   // Jetzt: Echo aus den Meldungen; Folgeschritte bis +2 h: mit der Zugbahn verschoben und ins Modell ausgeblendet
   const sn = meta.schritte[i] && meta.schritte[i].n;
   const folge = i > 0 && ECHO && (ECHO.schritte || []).includes(sn);
-  const an = (i === 0 || folge) && ECHO && document.getElementById('e-precip').checked;
+  const an = !VG && (i === 0 || folge) && ECHO && document.getElementById('e-precip').checked;
   // Darstellung als Vektorflächen (200-m-Ränder, Radarfarben); die Rasterbilder dienen nur noch den Ortstexten
   for (const n of ['eu', 'd2']) if (map.getLayer('echo-' + n)) map.setLayoutProperty('echo-' + n, 'visibility', 'none');
   const url = ECHO && ECHO.vec ? 'stationen/echo_vec' + (i === 0 ? '' : '_' + sn) + '.geojson?v=' + encodeURIComponent(ECHO.zeit || ver) : null;
@@ -1594,7 +1623,7 @@ async function schneeSymbole() {
     if (!src || !map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
     // Kacheln (ICON-EU, erste Stunden): für die Symbole das halb so große Gesamtbild lesen
     // Europa-Ebene: beim OPERA-Radar dessen Bild (nicht das Modell) – sonst Symbole ohne Radarecho
-    const opS = id === 'eu-precip' && meta ? operaFuer(meta.schritte[idx]) : null;
+    const opS = id === 'eu-precip' && meta ? (VG ? (VG.op ? { bild: 'vergangen/' + VG.op } : null) : operaFuer(meta.schritte[idx])) : null;
     const url = opS ? opS.bild + '?v=' + ver
       : (src.url || (id === 'eu-precip' && meta && meta.eu ? 'eu/' + meta.schritte[idx].eu + '_precip.png?v=' + encodeURIComponent(meta.eu.lauf || '') : null));
     if (!url) continue;
@@ -1687,28 +1716,47 @@ async function windLaden(s) {
       'visibility': an ? 'visible' : 'none' },
     paint: { 'text-color': '#333' } }, 'orte-3');
 }
+// Zeitleiste: Positionen = Vergangenheit (alle 15 min, bis 10 h zurück) + Jetzt + Vorhersage
+const PN = () => VERG.length + (meta ? meta.schritte.length : 0);
+const posAkt = () => VG ? Math.max(0, VERG.indexOf(VG)) : VERG.length + idx;
+function gehe(p) { if (!meta) return; p = Math.max(0, Math.min(PN() - 1, p)); if (p < VERG.length) zeigen(0, VERG[p]); else zeigen(p - VERG.length); }
+function posZeit(p) { return p < VERG.length ? VERG[p].zeit : meta.schritte[p - VERG.length].zeit; }
+function posBei(min) {          // Vorhersageschritt, der am nächsten an jetzt + min liegt
+  let best = 0, bd = 1e9;
+  meta.schritte.forEach((s, i) => { const d = Math.abs((s.min || 0) - min); if (d < bd) { bd = d; best = i; } });
+  return VERG.length + best;
+}
+const REITER = [['verg', '−10 Std', 'Radar der letzten 10 Stunden'], ['jetzt', 'Jetzt', 'Jetzt'], ['h2', '+2 Std', 'in 2 Stunden'],
+                ['h6', '+6 Std', 'in 6 Stunden'], ['h12', '+12 Std', 'in 12 Stunden'], ['h24', '+24 Std', 'in 24 Stunden']];
+function reiterZiel(k) {
+  if (k === 'verg') return 0;
+  if (k === 'jetzt') return VERG.length;
+  return posBei({ h2: 120, h6: 360, h12: 720, h24: 1440 }[k]);
+}
 function marken() {
-  const n = meta.schritte.length;
-  document.getElementById('spur').innerHTML = meta.schritte.map((s, i) => {
-    let t;
-    if (i === 0) t = 'jetzt';
-    else if (s.min < 60) t = '+' + s.min + "'";
-    else if (s.min <= 125) t = { 60: '+1 h', 75: '', 90: '+1½ h', 105: '', 120: '+2 h' }[s.min] ?? '';
-    else if (new Date(s.zeit).getUTCMinutes() !== 0) t = '';
-    else t = parseInt(new Date(s.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', timeZone: 'Europe/Berlin' }), 10) + ' Uhr';
-    const titel = i === 0 ? 'jetzt' : zeitTxt(s.zeit) + ' Uhr';
-    return '<button class="p' + (i <= idx ? ' an' : '') + (i === idx ? ' akt' : '') + '" data-i="' + i + '" title="' + esc(titel) + '" aria-label="' + esc(titel) + '"><i></i><span>' + esc(t) + '</span></button>';
-  }).join('');
-  // Beschriftungen ausdünnen, bis sie sich nicht mehr überlappen
-  const sp = [...document.querySelectorAll('#spur .p span')].filter(el => el.textContent);
-  let letzte = null;
-  sp.forEach((el, i) => {
-    const r = el.getBoundingClientRect();
-    if (letzte && (DKG ? r.left < letzte.r.right + 4 : r.top < letzte.r.bottom + 1)) {
-      if (i === sp.length - 1) { letzte.el.style.visibility = 'hidden'; letzte = { el, r }; }  // Ende der Leiste immer beschriften
-      else el.style.visibility = 'hidden';
-    } else letzte = { el, r };
-  });
+  if (!meta) return;
+  const maxMin = meta.schritte[meta.schritte.length - 1].min || 0;
+  document.getElementById('reiter').innerHTML = REITER.filter(([k]) => k === 'verg' ? VERG.length > 0 : k === 'jetzt' ||
+      ({ h2: 120, h6: 360, h12: 720, h24: 1440 }[k] <= maxMin + 60))
+    .map(([k, t, ti]) => '<button data-k="' + k + '"' + (['h6', 'h12'].includes(k) ? ' class="weg"' : '') + ' title="' + esc(ti) + '">' + esc(t) + '</button>').join('');
+  const r = document.getElementById('regler');
+  r.max = Math.max(0, PN() - 1);
+  r.style.setProperty('--j', (PN() > 1 ? VERG.length / (PN() - 1) * 100 : 0) + '%');
+  reglerSetzen();
+}
+function reglerSetzen() {
+  if (!meta) return;
+  const r = document.getElementById('regler'), p = posAkt();
+  r.value = p;
+  // Reiter: der Abschnitt, in dem die gewählte Zeit liegt
+  const min = VG ? -1 : (meta.schritte[idx].min || 0);
+  const k = VG ? 'verg' : min < 120 ? 'jetzt' : min < 360 ? 'h2' : min < 720 ? 'h6' : min < 1440 ? 'h12' : 'h24';
+  document.querySelectorAll('#reiter button').forEach(b => b.classList.toggle('akt', b.dataset.k === k));
+  // Blase über dem Griff: Uhrzeit (jetzt: „jetzt“)
+  const b = document.getElementById('blase'), n = Math.max(1, PN() - 1), w = r.clientWidth || 1;
+  b.textContent = !VG && idx === 0 ? 'jetzt' : uhr(new Date(posZeit(p)));
+  b.style.left = (r.offsetLeft + 9 + (w - 18) * p / n) + 'px';
+  jetztUhr();
 }
 function leiste() {
   if (!LEISTE) return;
@@ -1851,14 +1899,16 @@ async function laden(ausSpeicher, erzwingen) {
   if (ausSpeicher) { try { T = JSON.parse(localStorage.getItem(SPEICHER) || 'null'); } catch (e) { T = null; } if (!T || !T.meta) return false; }
   else {
     const holen = async u => { try { const r = await fetch(u + '?v=' + Date.now(), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch (e) { return null; } };
-    const [m, o, sa, sd, ka, op] = await Promise.all(['meta.json', 'orte.json', 'sat/meta.json', 'sat/d2_meta.json', 'sat/kacheln.json', 'opera.json'].map(holen));
+    const [m, o, sa, sd, ka, op, vg] = await Promise.all(['meta.json', 'orte.json', 'sat/meta.json', 'sat/d2_meta.json', 'sat/kacheln.json', 'opera.json', 'vergangen.json'].map(holen));
     if (!m || !o) { if (!meta) document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return false; }
-    T = { meta: m, orte: o, sat: sa, satd2: sd, kach: ka, opera: op };
+    T = { meta: m, orte: o, sat: sa, satd2: sd, kach: ka, opera: op, verg: vg };
   }
   try { const d = T.opera ? JSON.parse(T.opera) : null; OPERA = d && d.schritte ? d : null; } catch (e) { OPERA = null; }
-  const h = textHash(T.meta + '|' + (T.sat || '') + '|' + (T.kach || '') + '|' + (T.opera || '') + '|' + T.orte.length);
+  const h = textHash(T.meta + '|' + (T.sat || '') + '|' + (T.kach || '') + '|' + (T.opera || '') + '|' + (T.verg || '') + '|' + T.orte.length);
   if (h === LADE_HASH && !erzwingen) { standZeigen(); return true; }           // nichts Neues: nichts neu laden
+  const vgZeit = VG && VG.zeit;
   try { datenSetzen(T); } catch (e) { return false; }
+  vergSetzen(T.verg);
   LADE_HASH = h; ver = h;
   if (!ausSpeicher) { try { localStorage.setItem(SPEICHER, JSON.stringify(T)); } catch (e) { try { localStorage.removeItem(SPEICHER); } catch (e2) {} } }
   await Promise.all([echoLaden().then(echoJetztLaden), nebelJetztLaden()]); nebelOrte();
@@ -1919,18 +1969,34 @@ async function laden(ausSpeicher, erzwingen) {
       map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; pop.remove(); });
     }
   }
-  zeigen(Math.min(idx, meta.schritte.length - 1));
+  const vgNeu = vgZeit ? VERG.find(e => e.zeit === vgZeit) : null;
+  if (vgNeu) zeigen(0, vgNeu); else zeigen(Math.min(idx, meta.schritte.length - 1));
   return true;
 }
+// Vergangenheit: nur Marken vor dem Jetzt-Bild mit DWD-Bild; fehlt dort OPERA, das nächste OPERA-Bild (≤ 15 min)
+function vergSetzen(txt) {
+  let d = null; try { d = txt ? JSON.parse(txt) : null; } catch (e) { d = null; }
+  const t0 = meta && meta.schritte.length ? Date.parse(meta.schritte[0].zeit) : Date.now();
+  const alle = d && d.schritte ? d.schritte : [];
+  VERG = alle.filter(e => e.d2 && Date.parse(e.zeit) < t0 - 60000 && Date.parse(e.zeit) > t0 - 10.25 * 3600e3).map(e => {
+    if (e.op) return e;
+    let best = null, bd = 15 * 60000 + 1;
+    for (const x of alle) if (x.op) { const dd = Math.abs(Date.parse(x.zeit) - Date.parse(e.zeit)); if (dd < bd) { bd = dd; best = x.op; } }
+    return Object.assign({}, e, { op: best });
+  });
+  if (VG && !VERG.includes(VG)) VG = null;
+}
 
-document.getElementById('spur').addEventListener('click', ev => { const b = ev.target.closest('.p'); if (b) { if (spiel) document.getElementById('play').click(); zeigen(+b.dataset.i); } });
-document.getElementById('zurueck').onclick = () => meta && zeigen(Math.max(0, idx - 1));
-document.getElementById('vor').onclick = () => meta && zeigen(Math.min(meta.schritte.length - 1, idx + 1));
+const spielStop = () => { if (spiel) document.getElementById('play').click(); };
+document.getElementById('regler').addEventListener('input', ev => { spielStop(); gehe(+ev.target.value); });
+document.getElementById('reiter').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) { spielStop(); gehe(reiterZiel(b.dataset.k)); } });
+document.getElementById('zurueck').onclick = () => { spielStop(); gehe(posAkt() - 1); };
+document.getElementById('vor').onclick = () => { spielStop(); gehe(posAkt() + 1); };
 document.getElementById('play').onclick = ev => {
   if (spiel) { clearInterval(spiel); spiel = null; ev.target.textContent = '▶'; precipGlatt(); return; }
   ev.target.textContent = '❚❚';
   glattAus();
-  spiel = setInterval(() => zeigen((idx + 1) % meta.schritte.length), 1200);
+  spiel = setInterval(() => gehe((posAkt() + 1) % PN()), VERG.length ? 800 : 1200);
 };
 // Quellenangaben (statt der Kartenecke) unten im Legendekasten
 // Stand der zuletzt verwendeten Quellen (mit Datum, wenn nicht von heute)
