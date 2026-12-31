@@ -1095,7 +1095,10 @@ def main():
     schritte = []
     # Zeitschritte: jetzt, +15 … +120 min (Radar-Nowcast), danach volle Stunden
     h0 = now.replace(minute=0)
-    zeiten = [now + dt.timedelta(minutes=m) for m in NAH]
+    # Zeitachse auf 5-Minuten-Marken: jetzt = nächste volle 5 Minuten (Anzeigezeit), danach +15 … +120 min im
+    # 15-Minuten-Takt ab dort, später volle Stunden
+    basis5 = now + dt.timedelta(minutes=(-now.minute) % 5)
+    zeiten = [basis5 + dt.timedelta(minutes=m) for m in NAH]
     # danach Viertelstunden (ICON-D2-RUC) bis +6 h, dann volle Stunden
     v = (now + dt.timedelta(minutes=NAH[-1] + 5))
     v = v.replace(minute=(v.minute // 15) * 15) + dt.timedelta(minutes=15)
@@ -1159,7 +1162,8 @@ def main():
         # Intensität: Radar (Messung bzw. Nowcast bis +120 min), sonst Modell
         zell_feld, zell_mus, zell_mus2 = None, None, None
         quelle = "Modell"
-        m_nc = int(round(off / 5.0)) * 5 + alter          # Nowcast-Glied ab der Radarzeit
+        m_nc = (min(120, int(round((valid - radar.zeit).total_seconds() / 300.0)) * 5) if (radar is not None and radar.zeit is not None)
+                else int(round(off / 5.0)) * 5 + alter)  # Nowcast-Glied ab der Radarzeit (auf 5-min-Marken)
         R = radar.rate(m_nc) if (radar and m_nc <= 120) else None
         if R is not None and K_zelle is not None and m_nc > 0:
             try:                                           # Zellentrend auf die Lage des Nowcast-Glieds schieben

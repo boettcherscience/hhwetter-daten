@@ -143,7 +143,7 @@ def main():
             rm, tm, sichtbar = rp(rm), rp(tm), rp(sichtbar)
         if rm.shape != R0.shape:
             continue
-        vor = alter + m
+        vor = max(0.0, (dt.datetime.fromisoformat(s["zeit"]) - o["zeit"]).total_seconds() / 60.0)   # bis zur Schrittzeit
         Rr = schieben(R0, fl, vor) if (fl is not None and vor > 0) else R0
         wr = schieben(w_rad, fl, vor) if (fl is not None and vor > 0) else w_rad
         wr = np.minimum(wr, w_rad)                                        # nur, wo das Radar auch hinsieht
