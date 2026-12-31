@@ -12,7 +12,31 @@ PORT = 8790
 _fetch = [0.0]
 ZUGANG = U + '/zugang.json'
 SITZUNG_S = 12 * 3600
-_sitz = {}          # Token -> Ablaufzeit
+SITZ_DATEI = U + '/sitzungen.json'
+_sitz = {}          # SHA-256(Token) -> Ablaufzeit (auf Platte, damit ein Neustart nicht abmeldet)
+
+
+def _sitz_laden():
+    try:
+        d = json.load(open(SITZ_DATEI))
+        jetzt = time.time()
+        _sitz.update({k: v for k, v in d.items() if v > jetzt})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _sitz_speichern():
+    try:
+        tmp = SITZ_DATEI + '.neu'
+        with open(tmp, 'w') as f:
+            json.dump(_sitz, f)
+        os.chmod(tmp, 0o600); os.replace(tmp, SITZ_DATEI)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _h(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
 _fehl = {}          # IP -> [Zeitpunkte von Fehlversuchen]
 
 
@@ -67,7 +91,7 @@ main{max-width:980px;margin:0 auto;padding:18px}section{background:#fff;border-r
 h2{margin:0 0 10px;font-size:17px}table{border-collapse:collapse;width:100%}td,th{padding:6px 8px;border-bottom:1px solid #e3eaf2;text-align:left;vertical-align:top;font-size:14px}
 code{background:#eef3f8;padding:1px 5px;border-radius:4px}.knopf{font:600 14px system-ui;border:0;border-radius:7px;padding:8px 14px;cursor:pointer;background:#90C034;color:#0F304E}
 .knopf.grau{background:#B7D3EF}.ok{color:#2e7d32;font-weight:600}.fehler{color:#c62828;font-weight:600}pre{background:#0F304E;color:#e8f0f8;padding:10px;border-radius:8px;white-space:pre-wrap;font-size:12.5px;max-height:260px;overflow:auto}
-.hinweis{color:#4a6a86;font-size:13px}a{color:#1f5fa8}"""
+.hinweis{color:#4a6a86;font-size:13px}a{color:#1f5fa8}.meldung{color:#2e7d32;font-weight:600}"""
 
 
 def seite(meldung=''):
@@ -83,10 +107,10 @@ def seite(meldung=''):
          f'<title>Updates – boettcher.science</title><style>{CSS}</style>',
          '<header><h1>Updates freigeben <a href="/abmelden" style="float:right;color:#B7D3EF;font-size:13px;font-weight:400">abmelden</a></h1></header><main>']
     if meldung:
-        t.append(f'<section><b>{e(meldung)}</b></section>')
+        t.append(f'<section class="meldung">{e(meldung)}</section>')
     if laeuft:
-        t.append('<section><b>Ein Auftrag wird gerade ausgeführt …</b> <span class="hinweis">Seite in einer Minute neu laden.</span>'
-                 '<meta http-equiv="refresh" content="20"></section>')
+        t.append('<section class="meldung">Ein Auftrag wird gerade ausgeführt … <span class="hinweis">Die Seite lädt sich selbst neu.</span>'
+                 '<meta http-equiv="refresh" content="15;url=/"></section>')
     # Wetterkarte
     t.append(f'<section><h2>Wetterkarte (karte.boettcher.science)</h2><p>Läuft mit <code>{e(k_log)}</code><br>'
              f'<span class="hinweis">{e(karte_stand())}</span></p>')
@@ -97,7 +121,7 @@ def seite(meldung=''):
             t.append(f'<tr><td><code>{e(k_)}</code></td><td>{e(d_)}</td><td>{e(s_)}</td></tr>')
         t.append('</table><details><summary class="hinweis">Geänderte Dateien</summary><pre>' + e('\n'.join(stat)) + '</pre></details>')
         t.append(f'<form method="post" action="/auftrag" style="margin-top:10px"><input type="hidden" name="art" value="freigabe">'
-                 f'<input type="hidden" name="commit" value="{e(neu)}"><button class="knopf" {"disabled" if laeuft else ""}>'
+                 f'<input type="hidden" name="commit" value="{e(neu)}"><button class="knopf" {'style="display:none"' if laeuft else ""}>'
                  f'Neueste Version {e(neu[:7])} freigeben</button></form>')
     else:
         t.append('<p class="ok">Auf dem neuesten Stand – nichts freizugeben.</p>')
@@ -112,7 +136,7 @@ def seite(meldung=''):
             s_ = git('log', '-1', '--format=%h · %cd · %s', '--date=format:%d.%m. %H:%M', c_)
             t.append(f'<tr><td><code>{e(s_)}</code><br><span class="hinweis">lief bis {e(z_)}</span></td><td style="width:1%">'
                      f'<form method="post" action="/auftrag"><input type="hidden" name="art" value="zurueck">'
-                     f'<input type="hidden" name="commit" value="{e(c_)}"><button class="knopf grau" {"disabled" if laeuft else ""}>'
+                     f'<input type="hidden" name="commit" value="{e(c_)}"><button class="knopf grau" {'style="display:none"' if laeuft else ""}>'
                      f'Zurück zu {e(c_[:7])}</button></form></td></tr>')
         t.append('</table>')
     if v:
@@ -129,7 +153,10 @@ def seite(meldung=''):
     t.append(f'<section><h2>Klimafeed (feed.boettcher.science)</h2><p>Die Updates des Klimafeeds werden auf seiner eigenen Seite '
              f'freigegeben: <a class="knopf grau" href="{KLIMAFEED}" target="_blank" rel="noopener">Klimafeed-Updates öffnen ↗</a></p></section>')
     t.append('<p class="hinweis">Freigeben und Zurückgehen übernimmt der Server erst nach dem Klick; der nächste Lauf der Wetterkarte '
-             '(innerhalb von 5 Minuten) rechnet dann mit dieser Version.</p></main></html>')
+             '(innerhalb von 5 Minuten) rechnet dann mit dieser Version.</p></main>'
+             '<script>document.querySelectorAll(\'form[action="/auftrag"]\').forEach(f=>f.addEventListener("submit",()=>{'
+             'document.querySelectorAll(\'form[action="/auftrag"] button\').forEach(b=>{b.style.display="none"});'
+             'const p=document.createElement("p");p.className="meldung";p.textContent="Auftrag wird gesendet …";f.after(p);}));</script></html>')
     return '\n'.join(t)
 
 
@@ -151,7 +178,7 @@ class H(BaseHTTPRequestHandler):
     def _angemeldet(self):
         for teil in (self.headers.get('Cookie') or '').split(';'):
             k, _, v = teil.strip().partition('=')
-            if k == 'hhw_sitzung' and _sitz.get(v, 0) > time.time():
+            if k == 'hhw_sitzung' and _sitz.get(_h(v), 0) > time.time():
                 return True
         return False
 
@@ -171,9 +198,10 @@ class H(BaseHTTPRequestHandler):
         if not pruefe_zugang(f.get('passwort', [''])[0]):
             _fehl[ip].append(jetzt); time.sleep(1.0)
             return self._antwort(401, anmeldeseite('Passwort falsch.'))
-        tok = secrets.token_urlsafe(32); _sitz[tok] = jetzt + SITZUNG_S
+        tok = secrets.token_urlsafe(32); _sitz[_h(tok)] = jetzt + SITZUNG_S
         for k in [k for k, v in _sitz.items() if v < jetzt]:
             _sitz.pop(k, None)
+        _sitz_speichern()
         self.send_response(303)
         self.send_header('Set-Cookie', f'hhw_sitzung={tok}; Path=/; Max-Age={SITZUNG_S}; HttpOnly; Secure; SameSite=Strict')
         self.send_header('Location', '/'); self.end_headers()
@@ -189,6 +217,10 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         pfad = self.path.split('?')[0]
         if pfad == '/abmelden':
+            for teil in (self.headers.get('Cookie') or '').split(';'):
+                k, _, v = teil.strip().partition('=')
+                if k == 'hhw_sitzung':
+                    _sitz.pop(_h(v), None); _sitz_speichern()
             self.send_response(303); self.send_header('Set-Cookie', 'hhw_sitzung=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict')
             self.send_header('Location', '/'); self.end_headers(); return
         if pfad != '/':
@@ -230,4 +262,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    _sitz_laden()
     ThreadingHTTPServer(('127.0.0.1', PORT), H).serve_forever()

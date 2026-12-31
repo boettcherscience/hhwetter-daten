@@ -3,7 +3,7 @@
 cd /srv/hhwetter/code || exit 1
 t0=$SECONDS
 mkdir -p site && [ -f site/index.html ] || cp -r web/* site/
-timeout 280 /srv/hhwetter/venv/bin/python scripts/opera_lauf.py; rc=$?
+MALLOC_ARENA_MAX=2 timeout 420 /srv/hhwetter/venv/bin/python scripts/opera_lauf.py; rc=$?
 echo "[OPERA] Ende rc=$rc nach $((SECONDS - t0)) s"
 [ $rc -eq 0 ] && bash server/veroeffentlichen.sh
 exit 0

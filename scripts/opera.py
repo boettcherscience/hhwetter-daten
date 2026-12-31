@@ -34,20 +34,26 @@ def lesen(daten):
     return dict(dbz=dbz, gueltig=gueltig, zeit=zeit, projdef=pj, xscale=float(w["xscale"]), yscale=float(w["yscale"]))
 
 
-def auf_gitter(o, glon, glat):
-    """OPERA-Felder auf ein Zielgitter (lon/lat-Arrays): dBZ bilinear, Abdeckung nächster Nachbar."""
+def auf_gitter(o, glon, glat, block=400):
+    """OPERA-Felder auf ein Zielgitter (lon/lat-Arrays): dBZ bilinear, Abdeckung nächster Nachbar.
+    In Zeilenblöcken gerechnet, damit große Gitter (1 km Europa) wenig Speicher brauchen."""
     from pyproj import Transformer
     from scipy.ndimage import map_coordinates
     tr = Transformer.from_crs("EPSG:4326", o["projdef"], always_xy=True)
-    x, y = tr.transform(glon, glat)
-    i = x / o["xscale"] - 0.5                            # Spalte (Pixelmitte)
-    j = -y / o["yscale"] - 0.5                           # Zeile von oben (y nach Süden negativ)
     H, W = o["dbz"].shape
-    innen = (i >= 0) & (i <= W - 1) & (j >= 0) & (j <= H - 1)
-    g = map_coordinates(o["gueltig"].astype(np.float32), [j, i], order=0, mode="constant", cval=0) > 0.5
-    z = np.nan_to_num(o["dbz"], nan=-30.0)
-    dbz = map_coordinates(z, [j, i], order=1, mode="constant", cval=-30.0).astype(np.float32)
-    return dbz, g & innen
+    gq = o["gueltig"].astype(np.float32)
+    z = np.nan_to_num(o["dbz"], nan=-30.0).astype(np.float32)
+    dbz = np.empty(glon.shape, np.float32)
+    g = np.empty(glon.shape, bool)
+    for r0 in range(0, glon.shape[0], block):
+        sl = slice(r0, r0 + block)
+        x, y = tr.transform(np.asarray(glon[sl], np.float64), np.asarray(glat[sl], np.float64))
+        i = x / o["xscale"] - 0.5                        # Spalte (Pixelmitte)
+        j = -y / o["yscale"] - 0.5                       # Zeile von oben (y nach Süden negativ)
+        innen = (i >= 0) & (i <= W - 1) & (j >= 0) & (j <= H - 1)
+        g[sl] = (map_coordinates(gq, [j, i], order=0, mode="constant", cval=0) > 0.5) & innen
+        dbz[sl] = map_coordinates(z, [j, i], order=1, mode="constant", cval=-30.0)
+    return dbz, g
 
 
 def rate(dbz):

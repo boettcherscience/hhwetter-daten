@@ -28,7 +28,7 @@ LON0, LON1, LAT0, LAT1 = -23.5, 45.0, 29.5, 70.5            # wie eu.py
 RAND_KM = 25.0
 FEIN = 2                     # Faktor auf das Gitter der Europa-Modellbilder: 2 = ca. 1 km (Radar in voller Auflösung)
 ZMAX = 7                     # höchste Kachel-Zoomstufe (Kachelpixel ≈ 0,7 km – reicht für 1-km-Radar)
-FEIN_BIS = 60                # 1-km-Kacheln bis +60 min; danach (Übergang ins Modell) Bild in Modellgröße
+FEIN_BIS = 30                # 1-km-Kacheln bis +30 min (Speicher/Rechenzeit); danach Bild in Modellgröße
 MITTE = np.array([0.15, 0.9, 4.0, 17.0, 70.0, 200.0], np.float32)   # mm/h je Stufe (Rückrechnung aus dem Modellbild)
 
 
@@ -36,7 +36,8 @@ def gitter(w, h):
     lon = LON0 + (np.arange(w) + 0.5) / w * (LON1 - LON0)
     y0, y1 = B.merc(LAT0), B.merc(LAT1)
     ys = y1 - (np.arange(h) + 0.5) / h * (y1 - y0)
-    return np.meshgrid(lon, np.degrees(np.arctan(np.sinh(ys))))
+    lo2, la2 = np.meshgrid(lon.astype(np.float32), np.degrees(np.arctan(np.sinh(ys))).astype(np.float32))
+    return lo2, la2
 
 
 def modell_aus_bild(pfad):
@@ -144,7 +145,8 @@ def main():
     glon, glat = gitter(w, h)
     px_km = (LON1 - LON0) / w * 111.2 * np.cos(np.radians(50))
     dbz, gue = OP.auf_gitter(o, glon, glat)
-    R0 = OP.rate(dbz)
+    R0 = OP.rate(dbz).astype(np.float32); del dbz
+    import gc; gc.collect()
     fl = zug(o_alt, o, glon, glat, f=4 * FEIN) if o_alt is not None else None
     B.log(f"OPERA: Komposit {o['zeit']:%H:%M} UTC, Abdeckung {gue.mean():.0%}, Echos {float((R0 > 0).mean()):.1%}, "
           f"Zugbahn {'aus ' + format(o_alt['zeit'], '%H:%M') if o_alt is not None else 'nicht verfügbar'}")
@@ -176,6 +178,9 @@ def main():
         dwd = json.load(open(os.path.join(OUT, "meta.json"), encoding="utf-8"))["bounds"]
     except Exception:  # noqa: BLE001
         dwd = [[-3.9, 58.0], [20.3, 58.0], [20.3, 43.3], [-3.9, 43.3]]
+    RECHTECK = (glon >= dwd[0][0]) & (glon <= dwd[1][0]) & (glat >= dwd[2][1]) & (glat <= dwd[0][1])
+    glon, glat = glon[::FEIN, ::FEIN].copy(), glat[::FEIN, ::FEIN].copy()          # fein nicht mehr nötig (Speicher)
+    import gc; gc.collect()
     for s in schritte:
         m = int(s["min"])
         if s["eu"] not in eu["stunden"]:
@@ -184,6 +189,7 @@ def main():
         if not os.path.exists(pfad):
             continue
         rm, tm, sichtbar = modell_aus_bild(pfad)
+        rm = rm.astype(np.float32)
         # Art: Modellart, für Radarechos ohne Modellniederschlag die nächstgelegene Modellart (in Modellauflösung)
         if (tm >= 0).any():
             ii = distance_transform_edt(tm < 0, return_distances=False, return_indices=True)
@@ -210,7 +216,7 @@ def main():
             import cv2
             g_ = slice(None, None, FEIN)
             P = gaussian_filter(rm[g_, g_], max(4.0 / (px_km * FEIN), 1.0))   # Modell ohne seine eigene Bildtextur
-            la_s, lo_s = NN.muster_koordinaten(glat[g_, g_], glon[g_, g_], dt.datetime.fromisoformat(s["zeit"]))
+            la_s, lo_s = NN.muster_koordinaten(glat, glon, dt.datetime.fromisoformat(s["zeit"]))
             Tc = RT.textur(P, np.where(cov[g_, g_], Rs[g_, g_], np.nan), w80[g_, g_], px_km * FEIN, NN.MUSTER_SEED,
                            lat=la_s, lon=lo_s)
             T = cv2.resize(Tc.astype(np.float32), (Rs.shape[1], Rs.shape[0]), interpolation=cv2.INTER_LINEAR)
@@ -218,9 +224,9 @@ def main():
             B.log("OPERA: Radartextur am Rand fehlgeschlagen:", repr(e)); T = rm
         rate = np.exp(wr * np.log(Rs + 0.01) + (1 - wr) * np.log(np.maximum(T, 0) + 0.01)) - 0.01
         rate[rate < 0.005] = 0.0
+        del Rs, T, wr, w80, Rr, cov
         typ = tm
-        aus = (~sichtbar) & (glon >= dwd[0][0]) & (glon <= dwd[1][0]) & \
-              (glat >= dwd[2][1]) & (glat <= dwd[0][1])                              # DWD-Gebiet ausgespart
+        aus = (~sichtbar) & RECHTECK                                                   # DWD-Gebiet ausgespart
         if g_eu is not None:
             aus = g_eu > 0.999                                             # dort deckt das D2-Bild vollständig
         rate = np.where(aus, 0, rate)
