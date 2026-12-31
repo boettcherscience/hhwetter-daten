@@ -26,7 +26,7 @@ OUT = B.OUT
 ORDNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar_verlauf", "opera")
 LON0, LON1, LAT0, LAT1 = -23.5, 45.0, 29.5, 70.5            # wie eu.py
 RAND_KM = 25.0
-FEIN = 2                     # Faktor auf das Gitter der Europa-Modellbilder: 2 = ca. 1 km (Radar in voller Auflösung)
+FEIN = int(os.environ.get("HHW_OPERA_FEIN", "1"))   # 1 = Modellraster (~2 km, wenig Speicher); 2 = ~1 km (braucht ~3 GB)
 ZMAX = 7                     # höchste Kachel-Zoomstufe (Kachelpixel ≈ 0,7 km – reicht für 1-km-Radar)
 FEIN_BIS = 30                # 1-km-Kacheln bis +30 min (Speicher/Rechenzeit); danach Bild in Modellgröße
 MITTE = np.array([0.15, 0.9, 4.0, 17.0, 70.0, 200.0], np.float32)   # mm/h je Stufe (Rückrechnung aus dem Modellbild)

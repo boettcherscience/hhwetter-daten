@@ -30,7 +30,7 @@ for n in karte eu sat opera; do
     karte) T=100min; D="Wetterkarte: Radar, Modell D2, Stationen rechnen und veröffentlichen"; S=$(schutz 5 300% 4G 5500M) ;;
     eu)    T=120min; D="Wetterkarte: ICON-EU (Europa, Fronten)"; S=$(schutz 15 250% 4000M 5000M) ;;
     sat)   T=25min;  D="Wetterkarte: Satellitenbilder"; S=$(schutz 10 200% 3G 4G) ;;
-    opera) T=6min;   D="Wetterkarte: Europa-Radar (EUMETNET OPERA)"; S=$(schutz 8 200% 3500M 4500M) ;;
+    opera) T=6min;   D="Wetterkarte: Europa-Radar (EUMETNET OPERA)"; S=$(schutz 8 200% 2500M 3000M) ;;
   esac
   cat > /etc/systemd/system/hhw-$n.service <<U
 [Unit]
@@ -58,5 +58,10 @@ WantedBy=timers.target
 U
 done
 systemctl daemon-reload
-systemctl enable --now hhw-karte.timer hhw-eu.timer hhw-sat.timer hhw-opera.timer >/dev/null 2>&1
-echo "  ok      Dienste hhw-karte, hhw-eu, hhw-sat, hhw-opera aktiv"
+# ICON-EU vorerst angehalten: 8 GB Arbeitsspeicher reichen nicht für alle Dienste gleichzeitig (Kernel-OOM beendete
+# auch den Kartenlauf). Nach dem Server-Ausbau EU_AN=1 setzen.
+EU_AN=0
+systemctl enable --now hhw-karte.timer hhw-sat.timer hhw-opera.timer >/dev/null 2>&1
+if [ "$EU_AN" = 1 ]; then systemctl enable --now hhw-eu.timer >/dev/null 2>&1; echo "  ok      Dienste hhw-karte, hhw-eu, hhw-sat, hhw-opera aktiv"
+else systemctl disable --now hhw-eu.timer >/dev/null 2>&1 || true; systemctl stop hhw-eu.service >/dev/null 2>&1 || true
+     echo "  ok      Dienste hhw-karte, hhw-sat, hhw-opera aktiv – hhw-eu angehalten (Speicher)"; fi
