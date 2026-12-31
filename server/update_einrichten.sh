@@ -2,7 +2,7 @@
 # Update-Seite einrichten (einmalig, als root):  bash /srv/hhwetter/code/server/update_einrichten.sh
 # Voraussetzung: die Subdomain update.boettcher.science zeigt auf diesen Server.
 # Legt an: Dienst hhw-update-web (Seite, als hhw, nur lokal), hhw-update-auftrag (führt Freigaben aus, als root),
-# Caddy-Eintrag mit HTTPS und Anmeldung. Das Passwort tippst du hier selbst ein; gespeichert wird nur sein Hash.
+# Caddy-Eintrag mit HTTPS; Anmeldung über ein Formular der Seite. Das Passwort tippst du hier selbst ein; gespeichert wird nur sein Hash.
 set -euo pipefail
 DOMAIN="${1:-update.boettcher.science}"
 B=/srv/hhwetter; C=$B/code
@@ -55,8 +55,20 @@ ok "hhw-update-web und hhw-update-auftrag aktiv"
 echo "== 3/4 Anmeldung für die Seite"
 read -r -p "  Benutzername für die Update-Seite [frank]: " NUTZER; NUTZER=${NUTZER:-frank}
 echo "  Jetzt zweimal das Passwort eingeben (es wird nicht angezeigt):"
-HASH=$(caddy hash-password)
-ok "Passwort-Hash erzeugt"
+NUTZER="$NUTZER" python3 - <<'P'
+import getpass, hashlib, json, os, secrets, sys
+p1 = getpass.getpass("  Passwort: "); p2 = getpass.getpass("  Passwort wiederholen: ")
+if p1 != p2 or len(p1) < 8:
+    sys.exit("  FEHLER Passwörter ungleich oder kürzer als 8 Zeichen – nichts geändert.")
+salz = secrets.token_bytes(16); runden = 300000
+z = dict(nutzer=os.environ["NUTZER"], salz=salz.hex(), runden=runden, hash=hashlib.pbkdf2_hmac("sha256", p1.encode(), salz, runden).hex())
+f = "/srv/hhwetter/update/zugang.json"; tmp = f + ".neu"
+with open(tmp, "w") as h: json.dump(z, h)
+os.chmod(tmp, 0o640); os.replace(tmp, f)
+P
+chown root:hhw "$B/update/zugang.json"
+systemctl restart hhw-update-web.service
+ok "Zugang gespeichert (nur der Hash), Seite neu gestartet"
 
 echo "== 4/4 Caddy: https://$DOMAIN"
 CF=/etc/caddy/Caddyfile
@@ -66,9 +78,6 @@ cp "$CF" "$CF.vor-update"; [ -f "$ZIEL" ] && cp "$ZIEL" "$ZIEL.alt"
 cat > "$ZIEL" <<K
 # Update-Seite (Wetterkarte, Klimafeed)
 $DOMAIN {
-	basicauth {
-		$NUTZER $HASH
-	}
 	header X-Robots-Tag "noindex, nofollow"
 	reverse_proxy 127.0.0.1:8790
 }

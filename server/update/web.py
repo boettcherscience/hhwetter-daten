@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
 """Update-Seite (update.boettcher.science): neue Versionen der Wetterkarte ansehen, freigeben oder zurückgehen.
-Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS und Anmeldung.
+Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS. Anmeldung über ein Formular auf der Seite
+(Passwort-Hash PBKDF2 in /srv/hhwetter/update/zugang.json, Sitzungs-Cookie 12 h, Sperre nach Fehlversuchen).
 Die Seite führt nichts selbst aus: sie legt nur einen Auftrag ab, den hhw-update-ausfuehren (root) prüft und erledigt."""
-import html, json, os, subprocess, time, urllib.parse
+import hashlib, hmac, html, json, os, secrets, subprocess, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 B = '/srv/hhwetter'; C = B + '/code'; U = B + '/update'
 KLIMAFEED = 'https://feed.boettcher.science/admin/update'
 PORT = 8790
 _fetch = [0.0]
+ZUGANG = U + '/zugang.json'
+SITZUNG_S = 12 * 3600
+_sitz = {}          # Token -> Ablaufzeit
+_fehl = {}          # IP -> [Zeitpunkte von Fehlversuchen]
+
+
+def pruefe_zugang(nutzer, pw):
+    try:
+        z = json.load(open(ZUGANG))
+    except Exception:  # noqa: BLE001
+        return False
+    h = hashlib.pbkdf2_hmac('sha256', pw.encode('utf-8'), bytes.fromhex(z['salz']), int(z['runden'])).hex()
+    return hmac.compare_digest(nutzer, z['nutzer']) & hmac.compare_digest(h, z['hash'])
 
 
 def git(*a):
@@ -64,7 +78,7 @@ def seite(meldung=''):
     e = html.escape
     t = [f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
          f'<title>Updates – boettcher.science</title><style>{CSS}</style>',
-         '<header><h1>Updates freigeben</h1></header><main>']
+         '<header><h1>Updates freigeben <a href="/abmelden" style="float:right;color:#B7D3EF;font-size:13px;font-weight:400">abmelden</a></h1></header><main>']
     if meldung:
         t.append(f'<section><b>{e(meldung)}</b></section>')
     if laeuft:
@@ -116,7 +130,51 @@ def seite(meldung=''):
     return '\n'.join(t)
 
 
+def anmeldeseite(fehler=''):
+    e = html.escape
+    return (f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>Anmelden – Updates</title><style>{CSS}form{{display:grid;gap:10px;max-width:320px}}input{{font:15px system-ui;padding:8px;'
+            f'border:1px solid #B7D3EF;border-radius:7px}}</style><header><h1>Updates freigeben</h1></header><main><section><h2>Anmelden</h2>'
+            + (f'<p class="fehler">{e(fehler)}</p>' if fehler else '') +
+            '<form method="post" action="/anmelden"><label>Benutzername<br><input name="nutzer" autocomplete="username" required autofocus></label>'
+            '<label>Passwort<br><input name="passwort" type="password" autocomplete="current-password" required></label>'
+            '<button class="knopf">Anmelden</button></form></section></main></html>')
+
+
 class H(BaseHTTPRequestHandler):
+    def _ip(self):
+        return (self.headers.get('X-Forwarded-For') or self.client_address[0]).split(',')[0].strip()
+
+    def _angemeldet(self):
+        for teil in (self.headers.get('Cookie') or '').split(';'):
+            k, _, v = teil.strip().partition('=')
+            if k == 'hhw_sitzung' and _sitz.get(v, 0) > time.time():
+                return True
+        return False
+
+    def _eigene_herkunft(self):
+        herkunft = self.headers.get('Origin') or self.headers.get('Referer') or ''
+        return urllib.parse.urlparse(herkunft).netloc == self.headers.get('Host', '')
+
+    def _anmelden(self):
+        if not self._eigene_herkunft():
+            return self._antwort(403, 'Anfrage nicht von der Update-Seite', 'text/plain; charset=utf-8')
+        ip = self._ip(); jetzt = time.time()
+        _fehl[ip] = [t for t in _fehl.get(ip, []) if jetzt - t < 900]
+        if len(_fehl[ip]) >= 6:
+            return self._antwort(429, anmeldeseite('Zu viele Fehlversuche – bitte 15 Minuten warten.'))
+        n = min(int(self.headers.get('Content-Length', 0) or 0), 2000)
+        f = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'))
+        if not pruefe_zugang(f.get('nutzer', [''])[0], f.get('passwort', [''])[0]):
+            _fehl[ip].append(jetzt); time.sleep(1.0)
+            return self._antwort(401, anmeldeseite('Benutzername oder Passwort falsch.'))
+        tok = secrets.token_urlsafe(32); _sitz[tok] = jetzt + SITZUNG_S
+        for k in [k for k, v in _sitz.items() if v < jetzt]:
+            _sitz.pop(k, None)
+        self.send_response(303)
+        self.send_header('Set-Cookie', f'hhw_sitzung={tok}; Path=/; Max-Age={SITZUNG_S}; HttpOnly; Secure; SameSite=Strict')
+        self.send_header('Location', '/'); self.end_headers()
+
     def _antwort(self, code, body, typ='text/html; charset=utf-8', extra=None):
         b = body.encode('utf-8')
         self.send_response(code); self.send_header('Content-Type', typ); self.send_header('Content-Length', str(len(b)))
@@ -126,14 +184,24 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(b)
 
     def do_GET(self):
-        if self.path.split('?')[0] != '/':
+        pfad = self.path.split('?')[0]
+        if pfad == '/abmelden':
+            self.send_response(303); self.send_header('Set-Cookie', 'hhw_sitzung=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict')
+            self.send_header('Location', '/'); self.end_headers(); return
+        if pfad != '/':
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
+        if not self._angemeldet():
+            return self._antwort(200, anmeldeseite())
         m = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('m', [''])[0]
         self._antwort(200, seite(m[:200]))
 
     def do_POST(self):
+        if self.path == '/anmelden':
+            return self._anmelden()
         if self.path != '/auftrag':
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
+        if not self._angemeldet():
+            return self._antwort(401, anmeldeseite('Bitte zuerst anmelden.'))
         host = self.headers.get('Host', '')
         herkunft = self.headers.get('Origin') or self.headers.get('Referer') or ''
         if urllib.parse.urlparse(herkunft).netloc != host:          # nur Klicks von dieser Seite selbst
