@@ -46,4 +46,5 @@ P
 chown hhw:hhw "$VERL" "$LOG" 2>/dev/null
 # sich selbst auf den freigegebenen Stand bringen (Datei gehört root)
 [ "$ERG" = ok ] && install -o root -g root -m 755 "$C/server/update/ausfuehren.sh" /usr/local/sbin/hhw-update-ausfuehren
+[ "$ERG" = ok ] && systemctl restart hhw-update-web.service 2>/dev/null   # Update-Seite selbst mit neuem Stand
 echo "$(date '+%H:%M:%S')  Fertig: $ERG – Wetterkarte läuft jetzt mit ${ZIEL:0:7}. Der nächste Lauf (≤ 5 min) rechnet damit."
