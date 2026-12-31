@@ -56,6 +56,12 @@ def git(*a):
     return r.stdout.strip()
 
 
+def version(c):
+    """Versionsnummer x.y aus der Datei VERSION des Commits; ältere Commits ohne Datei: Kurz-Hash"""
+    v = git('show', f'{c}:VERSION').splitlines()
+    return ('Version ' + v[0].strip()) if v and v[0].strip() else c[:7]
+
+
 def holen():
     if time.time() - _fetch[0] > 60:
         subprocess.run(['git', '-C', C, 'fetch', '-q', 'origin', 'main'], capture_output=True, timeout=90)
@@ -154,17 +160,17 @@ def seite(meldung=''):
                  '<meta http-equiv="refresh" content="15;url=/"></section>')
     t.append(klimafeed_abschnitt())
     # Wetterkarte
-    t.append(f'<section><h2>Wetterkarte (karte.boettcher.science)</h2><p>Läuft mit <code>{e(k_log)}</code><br>'
+    t.append(f'<section><h2>Wetterkarte (karte.boettcher.science)</h2><p>Läuft mit <b>{e(version(kopf))}</b> <code>{e(k_log)}</code><br>'
              f'<span class="hinweis">{e(karte_stand())}</span></p>')
     if offen:
         t.append(f'<p><b>{len(offen)} neue Änderung(en) bereit:</b></p><table><tr><th>Version</th><th>Zeit</th><th>Änderung</th></tr>')
         for z in offen:
             h_, k_, d_, s_ = (z.split('\t') + ['', '', '', ''])[:4]
-            t.append(f'<tr><td><code>{e(k_)}</code></td><td>{e(d_)}</td><td>{e(s_)}</td></tr>')
+            t.append(f'<tr><td><b>{e(version(h_))}</b><br><code class="hinweis">{e(k_)}</code></td><td>{e(d_)}</td><td>{e(s_)}</td></tr>')
         t.append('</table><details><summary class="hinweis">Geänderte Dateien</summary><pre>' + e('\n'.join(stat)) + '</pre></details>')
         t.append(f'<form method="post" action="/auftrag" style="margin-top:10px"><input type="hidden" name="art" value="freigabe">'
                  f'<input type="hidden" name="commit" value="{e(neu)}"><button class="knopf" {'style="display:none"' if laeuft else ""}>'
-                 f'Neueste Version {e(neu[:7])} freigeben</button></form>')
+                 f'{e(version(neu))} freigeben</button></form>')
     else:
         t.append('<p class="ok">Auf dem neuesten Stand – nichts freizugeben.</p>')
     # zurück
@@ -179,14 +185,14 @@ def seite(meldung=''):
             t.append(f'<tr><td><code>{e(s_)}</code><br><span class="hinweis">lief bis {e(z_)}</span></td><td style="width:1%">'
                      f'<form method="post" action="/auftrag"><input type="hidden" name="art" value="zurueck">'
                      f'<input type="hidden" name="commit" value="{e(c_)}"><button class="knopf grau" {'style="display:none"' if laeuft else ""}>'
-                     f'Zurück zu {e(c_[:7])}</button></form></td></tr>')
+                     f'Zurück zu {e(version(c_))}</button></form></td></tr>')
         t.append('</table>')
     if v:
         t.append('<h2 style="margin-top:16px">Verlauf</h2><table><tr><th>Zeit</th><th>Art</th><th>Version</th><th>Ergebnis</th></tr>')
         for x in reversed(v[-12:]):
             k = 'ok' if x['ergebnis'] == 'ok' else 'fehler'
             t.append(f"<tr><td>{e(x['zeit'])}</td><td>{'Freigabe' if x['art'] == 'freigabe' else 'Zurück'}</td>"
-                     f"<td><code>{e(x['commit'][:7])}</code> {e(x.get('text', ''))}</td><td class='{k}'>{e(x['ergebnis'])}</td></tr>")
+                     f"<td><b>{e(version(x['commit']))}</b> {e(x.get('text', ''))}</td><td class='{k}'>{e(x['ergebnis'])}</td></tr>")
         t.append('</table>')
     lg = lies(U + '/letztes.log')
     if lg:
@@ -297,7 +303,7 @@ class H(BaseHTTPRequestHandler):
         tmp = U + '/.auftrag.tmp'
         json.dump(dict(art=art, commit=commit, zeit=time.time()), open(tmp, 'w'))
         os.replace(tmp, U + '/auftrag.json')
-        self._redirect(('Freigabe' if art == 'freigabe' else 'Zurück zu') + f' {commit[:7]} beauftragt – wird ausgeführt.')
+        self._redirect(('Freigabe von' if art == 'freigabe' else 'Zurück zu') + f' {version(commit)} beauftragt – wird ausgeführt.')
 
     def _redirect(self, m):
         self.send_response(303); self.send_header('Location', '/?m=' + urllib.parse.quote(m)); self.end_headers()
