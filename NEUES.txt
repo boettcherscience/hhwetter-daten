@@ -1,7 +1,5 @@
-Version 1.7 – Wetterkarte ohne GitHub
-• Updates kommen als ZIP über update.boettcher.science und werden mit einem eigenen Update-Passwort installiert.
-• Das Passwort prüft ein Programm von root, bevor etwas entpackt oder ausgeführt wird; das Anmeldepasswort der Seite reicht nicht.
-• Das Paket wird streng geprüft (Pfade, Symlinks, Größe); root führt nur Dateien aus dem geprüften Versionsordner aus.
-• Schlägt ein Update fehl, kommt die vorige Version von selbst zurück. Verlauf und „Zurück“ bleiben erhalten.
-• Wassertemperaturen: frühere Werte kommen von der eigenen Karte statt von GitHub.
-• Update-Seite: eigener Abschnitt für die Startseite admin.deutscheklimagesellschaft.de (aus einem anderen Chat übernommen).
+Version 1.8 – Übersicht auf der Update-Seite
+• Punkt vor jeder Überschrift: grün = aktuell, gelb = ein Update wartet oder wird installiert, grau = nicht erreichbar oder nicht eingerichtet.
+• Neu oben: „So läuft ein Update“ – der Ablauf Schritt für Schritt, auch für Emma.
+• In jedem Abschnitt die Klappmenüs „Update rückgängig machen“ und „Zu älteren Versionen“.
+  Bei der Wetterkarte mit Update-Passwort nutzbar; bei den anderen Projekten steht, dass ihr Zurück per Klick noch folgt.

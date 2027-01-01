@@ -334,13 +334,19 @@ def karte_abschnitt():
                  '<input type="file" accept=".zip,application/zip" required style="margin-top:4px"></label>'
                  '<button class="knopf">Hochladen und ansehen</button></form>')
     frueher = [v for v in s.get('versionen', []) if v.get('id') != s.get('aktuell')]
+
+    def zurueck_form(liste, knopf):
+        return ('<form method="post" action="/karte" class="kf"><input type="hidden" name="art" value="zurueck"><label>Version<br><select name="id">'
+                + ''.join(f'<option value="{e(v["id"])}">Version {e(str(v.get("version")))} (installiert {e(str(v.get("zeit", "")))})</option>' for v in liste)
+                + '</select></label><label>Update-Passwort der Wetterkarte<br><input type="password" name="passwort" autocomplete="off" required></label>'
+                f'<button class="knopf grau">{knopf}</button></form>')
     if frueher:
-        t.append('<h2 style="margin-top:16px">Zurück zu einer früheren Version</h2>'
-                 '<form method="post" action="/karte" class="kf"><input type="hidden" name="art" value="zurueck"><label>Version<br>'
-                 '<select name="id" style="font:15px system-ui;padding:8px;margin-top:4px;width:100%">'
-                 + ''.join(f'<option value="{e(v["id"])}">Version {e(str(v.get("version")))} (installiert {e(str(v.get("zeit", "")))})</option>' for v in frueher)
-                 + '</select></label><label>Update-Passwort der Wetterkarte<br><input type="password" name="passwort" autocomplete="off" required></label>'
-                 '<button class="knopf grau">Zu dieser Version zurück</button></form>')
+        t.append('<details class="klapp"><summary>Update rückgängig machen</summary><div>'
+                 f'<p>Zurück zur Version davor: <b>Version {e(str(frueher[0].get("version")))}</b>.</p>' + zurueck_form(frueher[:1], 'Update rückgängig machen')
+                 + '</div></details>')
+        t.append('<details class="klapp"><summary>Zu älteren Versionen</summary><div>' + zurueck_form(frueher, 'Zu dieser Version zurück') + '</div></details>')
+    else:
+        t.append('<details class="klapp"><summary>Update rückgängig machen</summary><div><p class="hinweis">Noch keine frühere Version vorhanden.</p></div></details>')
     v = karte_verlauf()
     if v:
         art = {'installieren': 'Installieren', 'zurueck': 'Zurück'}
@@ -377,7 +383,45 @@ h2{margin:0 0 10px;font-size:17px}table{border-collapse:collapse;width:100%}td,t
 code{background:#eef3f8;padding:1px 5px;border-radius:4px}.knopf{font:600 14px system-ui;border:0;border-radius:7px;padding:8px 14px;cursor:pointer;background:#90C034;color:#0F304E}
 .knopf.grau{background:#B7D3EF}.ok{color:#2e7d32;font-weight:600}.fehler{color:#c62828;font-weight:600}pre{background:#0F304E;color:#e8f0f8;padding:10px;border-radius:8px;white-space:pre-wrap;font-size:12.5px;max-height:260px;overflow:auto}
 .kf{display:grid;gap:10px;max-width:340px}.kf input[type=password]{font:16px system-ui;padding:9px;border:1px solid #8fa5b9;border-radius:7px;width:100%;box-sizing:border-box;margin-top:4px}
-.hinweis{color:#4a6a86;font-size:13px}a{color:#1f5fa8}.meldung{color:#2e7d32;font-weight:600}"""
+.hinweis{color:#4a6a86;font-size:13px}a{color:#1f5fa8}.meldung{color:#2e7d32;font-weight:600}
+.punkt{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:9px;vertical-align:-1px;box-shadow:0 0 0 2px rgba(15,48,78,.12)}
+.punkt.gruen{background:#2ea44f}.punkt.gelb{background:#f2c200}.punkt.grau{background:#aab6c2}
+details.klapp{margin-top:12px;border-top:1px solid #e3eaf2;padding-top:8px}details.klapp>summary{cursor:pointer;font-weight:600;font-size:14px}
+details.klapp>div{padding:8px 0 2px}.kf select{font:15px system-ui;padding:8px;margin-top:4px;width:100%}
+section.ablauf ol{margin:6px 0 4px 18px;padding:0}section.ablauf li{margin:4px 0}"""
+
+
+ABLAUF = """<section class="ablauf"><details><summary><b>So läuft ein Update</b> <span class="hinweis">(für alle, die etwas ändern wollen)</span></summary>
+<ol><li><b>Änderung beauftragen:</b> im Chat mit Claude beschreiben, was sich ändern soll, und dazuschreiben, welches Projekt gemeint ist
+(Wetterkarte, KlimaFeed, Aufnahme-Agent, Kongressplattform oder Startseite).</li>
+<li><b>Paket bekommen:</b> Claude baut ein Update-Paket, zum Beispiel <code>Wetterkarte-Update-1.8.zip</code>. Herunterladen, nicht entpacken.</li>
+<li><b>Hier anmelden</b> und im Abschnitt des Projekts auf „Hochladen und ansehen“ gehen. Der Name der Datei sagt, wohin sie gehört.
+Eine Datei im falschen Abschnitt wird abgelehnt.</li>
+<li><b>Prüfen:</b> Version und Neuerungen ansehen. Passt etwas nicht: „verwerfen“.</li>
+<li><b>Installieren:</b> mit dem Update-Passwort des Projekts bestätigen (nicht das Anmeldepasswort dieser Seite). Der Server prüft das Passwort selbst.</li>
+<li><b>Fertig:</b> Der Punkt vor der Überschrift wird grün. Bei einem Fehler holt der Server die vorige Version von selbst zurück.</li>
+<li><b>Nicht zufrieden?</b> Unter „Update rückgängig machen“ zur Version davor, unter „Zu älteren Versionen“ weiter zurück.</li></ol>
+<p class="hinweis">Punkt vor der Überschrift: <span class="punkt gruen"></span>aktuell, nichts zu tun · <span class="punkt gelb"></span>ein Update wartet
+oder wird gerade installiert · <span class="punkt grau"></span>nicht erreichbar oder noch nicht eingerichtet.</p></details></section>"""
+
+
+def zustand(stand, wartet):
+    return 'gelb' if wartet else 'gruen' if stand else 'grau'
+
+
+def ohne_zurueck(titel):
+    e = html.escape
+    txt = (f'<p class="hinweis">Für „{e(titel)}“ gibt es das Zurück per Klick noch nicht. Scheitert ein Update, holt der Server die vorige '
+           'Version schon jetzt von selbst zurück.</p>')
+    return (f'<details class="klapp"><summary>Update rückgängig machen</summary><div>{txt}</div></details>'
+            f'<details class="klapp"><summary>Zu älteren Versionen</summary><div>{txt}</div></details>')
+
+
+def mit_punkt(abschnitt, farbe, anhang=''):
+    titel = {'gruen': 'aktuell', 'gelb': 'Update wartet', 'grau': 'nicht erreichbar oder nicht eingerichtet'}[farbe]
+    abschnitt = abschnitt.replace('<h2>', f'<h2><span class="punkt {farbe}" title="{titel}"></span>', 1)
+    i = abschnitt.rfind('</section>')
+    return abschnitt[:i] + anhang + abschnitt[i:] if anhang and i >= 0 else abschnitt
 
 
 def seite(meldung=''):
@@ -388,10 +432,15 @@ def seite(meldung=''):
          KOPF + '<a href="/abmelden">Abmelden</a></header><main>']
     if meldung:
         t.append(f'<section class="meldung">{e(meldung)}</section>')
-    t.append(klimafeed_abschnitt())
-    t.append(aufnahme_abschnitt())
-    t.extend(p.abschnitt() for p in projekte.ALLE.values())
-    t.append(karte_abschnitt())
+    t.append(ABLAUF)
+    kf = klimafeed_abschnitt()
+    t.append(mit_punkt(kf, 'gelb' if ('ist bereit' in kf or 'gerade installiert' in kf) else 'grau' if 'antwortet hier gerade nicht' in kf else 'gruen',
+                       ohne_zurueck('KlimaFeed und Mitglieder-App')))
+    t.append(mit_punkt(aufnahme_abschnitt(), zustand(aufnahme_json('stand.json'), aufnahme_bereit() or os.path.exists(AUF + '/auftrag.json')),
+                       ohne_zurueck('Aufnahme-Agent')))
+    for p_ in projekte.ALLE.values():
+        t.append(mit_punkt(p_.abschnitt(), zustand(p_._json('stand.json'), p_._bereit() or p_._laeuft()), ohne_zurueck(p_.titel)))
+    t.append(mit_punkt(karte_abschnitt(), zustand(karte_json('stand.json'), karte_bereit() or karte_laeuft())))
     t.append('<p class="hinweis">Updates der Wetterkarte installiert der Server erst nach Prüfung des Update-Passworts; der nächste Lauf '
              '(innerhalb von 5 Minuten) rechnet dann mit der neuen Version.</p></main>'
              '<script>const kh=document.getElementById("karte-hoch");if(kh)kh.addEventListener("submit",async v=>{v.preventDefault();const b=kh.querySelector("button");b.disabled=true;b.textContent="Wird hochgeladen …";'
