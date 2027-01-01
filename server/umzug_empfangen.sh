@@ -26,12 +26,16 @@ done < $M/group
 
 echo "== 2/4 Pakete wie auf dem alten Server (dauert einige Minuten)"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null
+A="apt-get -y -qq -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold"
+dpkg --configure -a >/dev/null 2>&1 || true            # falls eine frühere Installation unterbrochen wurde
+$A update >/dev/null 2>&1 || warn "apt-get update meldet Fehler"
 FEHLT=()
-xargs -a $M/pakete.txt -r apt-get install -y -qq -o Dpkg::Options::=--force-confold >/dev/null 2>&1 || {
+if ! xargs -a $M/pakete.txt -r $A install > $M/apt.log 2>&1; then
+  warn "Sammelinstallation fehlgeschlagen: $(grep -m1 -E '^E:' $M/apt.log)"
   while read -r p; do
-    apt-get install -y -qq -o Dpkg::Options::=--force-confold "$p" >/dev/null 2>&1 || FEHLT+=("$p")
-  done < $M/pakete.txt; }
+    $A install "$p" >> $M/apt.log 2>&1 || FEHLT+=("$p")
+  done < $M/pakete.txt
+fi
 [ ${#FEHLT[@]} -eq 0 ] && ok "alle Pakete installiert" || warn "nicht installierbar: ${FEHLT[*]}"
 command -v caddy >/dev/null && ok "Caddy $(caddy version | cut -d' ' -f1)" || warn "Caddy fehlt"
 
