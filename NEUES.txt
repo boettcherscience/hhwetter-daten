@@ -1,3 +1,10 @@
+Version 1.9 – schnellerer Kartenlauf
+• Die Zeitschritte der Karte werden auf dem großen Server gleichzeitig in 4 Prozessen gerechnet statt nacheinander.
+  Im Test (2 Prozesse) dauerten 23 Zeitschritte 6 Minuten; auf dem Server mit 4 Prozessen sollte der ganze Lauf deutlich unter 10 Minuten liegen.
+• Stationen und Fronten sowie Mond, Wasser und Vergangenheit laufen danach jeweils gleichzeitig.
+• Speichergrenze des Kartendienstes dafür auf 20 GB angehoben (Server hat 47 GB).
+• Die irreführende Meldung „Satellit: keine Daten, nur Modell“ entfällt: Sie bezog sich auf eine alte Datei, die Satellitenwolken kommen längst direkt vom Satellitendienst.
+
 Version 1.8 – Übersicht auf der Update-Seite
 • Punkt vor jeder Überschrift: grün = aktuell, gelb = ein Update wartet oder wird installiert, grau = nicht erreichbar oder nicht eingerichtet.
 • Neu oben: „So läuft ein Update“ – der Ablauf Schritt für Schritt, auch für Emma.

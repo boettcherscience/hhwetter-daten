@@ -25,13 +25,13 @@ IOSchedulingClass=idle
 CPUQuota=$2
 MemoryHigh=$3
 MemoryMax=$4
-Environment=HOME=$B PYTHONUNBUFFERED=1 HHW_SERVER=1 HHW_OPERA_FEIN=$((GROSS + 1))
+Environment=HOME=$B PYTHONUNBUFFERED=1 HHW_SERVER=1 HHW_OPERA_FEIN=$((GROSS + 1)) HHW_KARTE_PARALLEL=$((GROSS * 3 + 1))
 S
 }
 for n in karte eu sat opera; do
   case $n in
     karte) T=100min; D="Wetterkarte: Radar, Modell D2, Stationen rechnen und veröffentlichen"
-           [ $GROSS = 1 ] && S=$(schutz 5 800% 8G 10G) || S=$(schutz 5 300% 4G 5500M) ;;
+           [ $GROSS = 1 ] && S=$(schutz 5 1000% 16G 20G) || S=$(schutz 5 300% 4G 5500M) ;;   # groß: 4 Zeitschritte parallel (je ~2,5 GB)
     eu)    T=120min; D="Wetterkarte: ICON-EU (Europa, Fronten)"
            [ $GROSS = 1 ] && S=$(schutz 15 600% 8G 10G) || S=$(schutz 15 250% 4000M 5000M) ;;
     sat)   T=25min;  D="Wetterkarte: Satellitenbilder"

@@ -132,6 +132,13 @@ def log(*a):
 
 GRIBCACHE = os.path.join(HERE, "..", "gribcache")
 GRIB_NEU = [0]
+_PARALLEL = [None]
+
+
+def _parallel_schritt(n, valid):
+    """Läuft im geforkten Kindprozess: Ergebnis samt neuen Logzeilen an den Hauptprozess zurückgeben."""
+    a, g = len(LOG), GRIB_NEU[0]
+    return _PARALLEL[0](n, valid), LOG[a:], GRIB_NEU[0] - g
 
 
 def get(url, tries=5):
@@ -147,9 +154,10 @@ def get(url, tries=5):
         daten = _get(url, tries)
         try:
             os.makedirs(GRIBCACHE, exist_ok=True)
-            with open(pfad + ".tmp", "wb") as fh:
+            tmp = f"{pfad}.{os.getpid()}.tmp"           # eindeutig je Prozess (parallele Zeitschritte)
+            with open(tmp, "wb") as fh:
                 fh.write(daten)
-            os.replace(pfad + ".tmp", pfad)
+            os.replace(tmp, pfad)
             GRIB_NEU[0] += 1
         except OSError:
             pass
@@ -918,7 +926,7 @@ def main():
                "zeit": dt.datetime.fromisoformat(str(z["zeit"]))}
         log("Satellit (EUMETSAT GeoColour):", SAT["zeit"].isoformat())
     except FileNotFoundError:
-        log("Satellit: keine Daten, nur Modell")
+        pass                              # alte Wolkenmaske; die Satellitenwolken kommen heute direkt aus sat.py
     except Exception as e:  # noqa: BLE001
         log("Satellit: nicht verwendet:", repr(e))
 
@@ -1126,11 +1134,20 @@ def main():
         zeiten.append(v)
         v += dt.timedelta(minutes=15)
     zeiten += [z for z in (h0 + dt.timedelta(minutes=m) for m in SCHRITTE) if z > zeiten[-1] + dt.timedelta(minutes=5)]
+    aufgaben = []
     for n, valid in enumerate(zeiten):
+        if (valid - t0).total_seconds() / 60 > 27 * 60:
+            break
+        aufgaben.append((n, valid))
+
+    def _schritt(n, valid):
+        """Ein Zeitschritt. Unabhängig von den anderen Schritten, deshalb parallel rechenbar (eigener Prozess)."""
+        _erg = {"schritt": None, "treffer": 0, "neu": 0, "L": len(orte[0]["temp"]) if orte else 0}
+        import nowcast_zellen as NZ  # noqa: F811  (im Schritt auch lokal importiert; vor der ersten Nutzung bereitstellen)
         off = int(round((valid - now).total_seconds() / 60))
         lead = (valid - t0).total_seconds() / 60
         if lead > 27 * 60:
-            break
+            return None
         cachebar = off >= 180
         sdir = os.path.join(cdir, valid.strftime("%Y%m%d%H%M"))
         if cachebar and os.path.exists(os.path.join(sdir, "schritt.json")):
@@ -1144,9 +1161,9 @@ def main():
                     for o, (tt_, zz_, ss_) in zip(orte, sj["orte"]):
                         o["temp"].append(tt_); o["zustand"].append(zz_); o["schnee"].append(ss_)
                     st_ = sj["schritt"]; st_.update({"n": n, "min": int(round((valid - basis5).total_seconds() / 60))})
-                    schritte.append(st_)
-                    cache_treffer += 1
-                    continue
+                    _erg["schritt"] = st_
+                    _erg["treffer"] = 1
+                    return _fertig(_erg)
             except Exception as e:  # noqa: BLE001
                 log("Zwischenspeicher unbrauchbar:", valid.isoformat(), repr(e))
         q = int(round(lead / 15.0)) * 15
@@ -1154,7 +1171,7 @@ def main():
         ww, clct, t2m = field("WW", h), field("CLCT", h), field("T_2M", h)
         if ww is None or clct is None or t2m is None:
             log("Schritt", off, "übersprungen")
-            continue
+            return None
         # Wolken und Nebel liegen nur stündlich vor: zwischen den vollen Stunden linear interpolieren
         h1 = max(60, int(math.floor(lead / 60.0)) * 60)
         a = float(np.clip((lead - h1) / 60.0, 0.0, 1.0))
@@ -1536,7 +1553,7 @@ def main():
         except Exception as e:  # noqa: BLE001
             log("Wetterraster fehlgeschlagen:", repr(e))
         min_anz = int(round((valid - basis5).total_seconds() / 60))       # Anzeige: 0, 15, 30 … ab dem Jetzt-Bild
-        schritte.append({"hh": hh_ok, "n": n, "min": min_anz, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
+        _erg["schritt"] = ({"hh": hh_ok, "n": n, "min": min_anz, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key})
         log("Schritt +%d min fertig (%s, Modell +%d min)" % (off, quelle, h))
         if cachebar:
             try:
@@ -1548,9 +1565,47 @@ def main():
                 json.dump({"schritt": {"hh": hh_ok, "zeit": valid.isoformat(), "quelle": quelle, "eu": eu_key},
                            "orte": [[o["temp"][-1], o["zustand"][-1], o["schnee"][-1]] for o in orte]},
                           open(os.path.join(sdir, "schritt.json"), "w", encoding="utf-8"))
-                cache_neu += 1
+                _erg["neu"] = 1
             except Exception as e:  # noqa: BLE001
                 log("Zwischenspeicher schreiben fehlgeschlagen:", repr(e))
+        return _fertig(_erg)
+
+    def _fertig(erg):
+        # Ortswerte dieses Schritts herausnehmen; eingefügt wird danach in der Reihenfolge der Schritte
+        a = erg.pop("L")
+        erg["orte"] = [(o["temp"][a:], o["zustand"][a:], o["schnee"][a:]) for o in orte]
+        for o in orte:
+            del o["temp"][a:], o["zustand"][a:], o["schnee"][a:]
+        return erg
+
+    anzahl = max(1, min(int(os.environ.get("HHW_KARTE_PARALLEL", "1") or 1), len(aufgaben)))
+    t_par = time.time()
+    if anzahl > 1:
+        import multiprocessing as _mp
+        _PARALLEL[0] = _schritt
+        try:
+            with _mp.get_context("fork").Pool(anzahl, maxtasksperchild=1) as pool:
+                roh = pool.starmap(_parallel_schritt, aufgaben, chunksize=1)
+            for _e, zeilen, neu_grib in roh:
+                LOG.extend(zeilen)
+                GRIB_NEU[0] += neu_grib
+            ergebnisse = [_e for _e, _, _ in roh]
+        except Exception as e:  # noqa: BLE001
+            log("Parallelrechnung fehlgeschlagen, rechne nacheinander:", repr(e))
+            anzahl = 1
+    if anzahl == 1:
+        ergebnisse = [_schritt(n, valid) for n, valid in aufgaben]
+    for _e in ergebnisse:
+        if _e is None:
+            continue
+        for o, (tt_, zz_, ss_) in zip(orte, _e["orte"]):
+            o["temp"] += tt_
+            o["zustand"] += zz_
+            o["schnee"] += ss_
+        schritte.append(_e["schritt"])
+        cache_treffer += _e["treffer"]
+        cache_neu += _e["neu"]
+    log(f"Zeitschritte: {len(schritte)} in {time.time() - t_par:.0f} s mit {anzahl} Prozess(en)")
 
     log(f"Zwischenspeicher {ckey}: {cache_treffer} Schritte übernommen, {cache_neu} neu gerechnet")
     if cache_neu or GRIB_NEU[0] > 20:
