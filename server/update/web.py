@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Update-Seite (update.boettcher.science): neue Versionen der Wetterkarte ansehen, freigeben oder zurückgehen,
-dazu die Updates von KlimaFeed und Mitglieder-App (das Admin-Passwort prüft der KlimaFeed selbst).
+dazu die Updates von KlimaFeed und Mitglieder-App (das Admin-Passwort prüft der KlimaFeed selbst)
+und des Aufnahme-Agenten (das Update-Passwort prüft dessen Installierer als root).
 Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS. Anmeldung über ein Formular auf der Seite
 (Passwort-Hash PBKDF2 in /srv/hhwetter/update/zugang.json, Sitzungs-Cookie 12 h, Sperre nach Fehlversuchen).
 Die Seite führt nichts selbst aus: sie legt nur einen Auftrag ab, den hhw-update-ausfuehren (root) prüft und erledigt."""
-import hashlib, hmac, html, json, os, secrets, subprocess, time, urllib.parse, urllib.request
+import hashlib, hmac, html, io, json, os, re, secrets, subprocess, time, urllib.parse, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 B = '/srv/hhwetter'; C = B + '/code'; U = B + '/update'
@@ -120,6 +121,96 @@ def klimafeed_abschnitt():
     return '\n'.join(t) + '</section>'
 
 
+AUF = U + '/aufnahme'                        # hier legt die Seite Paket und Auftrag für den Aufnahme-Agenten ab
+AUF_STAND = '/var/lib/aufnahme-update'       # gehört root, hier nur lesbar
+AUF_DATEI = re.compile(r'aufnahme/(VERSION|NEUES\.txt|LIESMICH\.md|logo\.png|(?:kern|post|clubdesk|arbeiter|web)\.py)')
+AUF_MAX = 5_000_000
+
+
+def aufnahme_json(name):
+    try:
+        d = json.load(open(f'{AUF_STAND}/{name}', encoding='utf-8'))
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def aufnahme_paket(b):
+    """Version und Neuerungen eines Pakets; der Installierer prüft dieselben Regeln als root noch einmal."""
+    with zipfile.ZipFile(io.BytesIO(b)) as z:
+        i = [x for x in z.infolist() if not x.is_dir()]
+        if not i or any(not AUF_DATEI.fullmatch(x.filename) for x in i) or sum(x.file_size for x in i) > AUF_MAX:
+            raise ValueError
+        neu = z.read('aufnahme/NEUES.txt').decode() if 'aufnahme/NEUES.txt' in z.namelist() else ''
+        return dict(version=z.read('aufnahme/VERSION').decode().strip()[:40], neues=neu.strip()[:4000], pruef=hashlib.sha256(b).hexdigest())
+
+
+def aufnahme_bereit():
+    try:
+        with open(AUF + '/paket.zip', 'rb') as f:
+            return aufnahme_paket(f.read(AUF_MAX + 1))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def aufnahme_ablegen(name, b):
+    with open(f'{AUF}/.{name}', 'wb') as f:
+        f.write(b)
+    os.replace(f'{AUF}/.{name}', f'{AUF}/{name}')
+
+
+def aufnahme_tun(d):
+    """Paket hochladen, verwerfen oder mit dem Update-Passwort bestätigen. Ob das Passwort stimmt, entscheidet nur der Installierer (root)."""
+    if not os.path.isdir(AUF):
+        return 'Der Aufnahme-Agent ist auf diesem Server noch nicht für Updates eingerichtet.'
+    if os.path.exists(AUF + '/auftrag.json') or aufnahme_json('stand.json').get('laeuft'):
+        return 'Der Aufnahme-Agent wird gerade aktualisiert.'
+    if d.get('weg'):
+        try:
+            os.remove(AUF + '/paket.zip')
+        except FileNotFoundError:
+            pass
+        return 'Das Update ist verworfen.'
+    if isinstance(d.get('datei'), bytes):
+        try:
+            p = aufnahme_paket(d['datei'])
+        except Exception:  # noqa: BLE001
+            return 'Die Datei ist kein Update für den Aufnahme-Agenten. Gebraucht wird Aufnahme-Update.zip.'
+        aufnahme_ablegen('paket.zip', d['datei'])
+        return f"Version {p['version']} ist bereit. Bitte ansehen und bestätigen."
+    p, s = aufnahme_bereit(), aufnahme_json('salz.json')
+    if not p or p['pruef'] != d.get('pruef') or not s:
+        return 'Das Update hat sich geändert. Bitte noch einmal ansehen.'
+    k = hashlib.pbkdf2_hmac('sha256', str(d.get('passwort', '')).encode(), bytes.fromhex(s['salz']), int(s['runden']))
+    aufnahme_ablegen('auftrag.json', json.dumps(dict(mac=hmac.new(k, bytes.fromhex(p['pruef']), 'sha256').hexdigest())).encode())
+    return 'Das Passwort wird geprüft und das Update installiert.'
+
+
+def aufnahme_abschnitt():
+    e = html.escape; s = aufnahme_json('stand.json')
+    t = ['<section id="aufnahme"><h2>Aufnahme-Agent (aufnahme.boettcher.science)</h2>']
+    if not s or not os.path.isdir(AUF):
+        return t[0] + '<p class="hinweis">Auf diesem Server noch nicht für Updates eingerichtet.</p></section>'
+    t.append(f'<p>Läuft mit <b>Version {e(str(s.get("version")))}</b></p>')
+    if os.path.exists(AUF + '/auftrag.json') or s.get('laeuft'):
+        t.append('<p class="meldung">Das Update wird gerade geprüft und installiert … <span class="hinweis">Die Seite lädt sich selbst neu.</span></p><meta http-equiv="refresh" content="8;url=/">')
+        return '\n'.join(t) + '</section>'
+    if s.get('text') and not (s.get('ok') and aufnahme_bereit()):
+        t.append(f'<p class="{"ok" if s.get("ok") else "fehler"}">{e(str(s["text"]))} <span class="hinweis">{time.strftime("%d.%m.%Y, %H:%M Uhr", time.localtime(s.get("zeit", 0)))}</span></p>')
+    p = aufnahme_bereit()
+    if p:
+        t.append(f'<p><b>Version {e(p["version"])} ist bereit, aber noch nicht installiert:</b></p><p style="white-space:pre-line">{e(p["neues"])}</p>'
+                 f'<form method="post" action="/aufnahme" class="kf"><input type="hidden" name="pruef" value="{e(p["pruef"])}">'
+                 '<label>Update-Passwort des Aufnahme-Agenten<br><input type="password" name="passwort" autocomplete="off" required></label>'
+                 '<button class="knopf">Jetzt installieren</button></form>'
+                 '<form method="post" action="/aufnahme" style="margin-top:10px"><input type="hidden" name="weg" value="1"><button class="knopf grau">Nicht installieren</button></form>'
+                 '<p class="hinweis">Ein laufender Eintrag in ClubDesk wird abgewartet. Startet die neue Version nicht, kommt die jetzige von selbst zurück.</p>')
+    else:
+        t.append('<form id="auf-hoch" class="kf"><label>Update-Datei (Aufnahme-Update.zip)<br><input type="file" accept=".zip,application/zip" required style="margin-top:6px"></label>'
+                 '<button class="knopf">Hochladen und ansehen</button></form>')
+    return '\n'.join(t) + '</section>'
+
+
 def karte_stand():
     try:
         m = json.load(open(B + '/www/aktuell/meta.json'))
@@ -131,8 +222,10 @@ def karte_stand():
         return 'Kartenstand nicht lesbar'
 
 
-CSS = """body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f3f6fa;color:#0F304E}
-header{background:#0F304E;color:#fff;padding:14px 22px}header h1{margin:0;font-size:20px}
+KOPF = '<header><img src="/logo.png" alt="DKG Deutsche KlimaGesellschaft" width="908" height="151"><h1>Updateseite</h1>'
+CSS = """body{font:15px/1.5 system-ui,sans-serif;margin:0;min-height:100vh;background:#40C9C2;color:#0F304E}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;padding:20px 24px}header img{display:block;width:min(340px,100%);height:auto}header h1{margin:0;font-size:30px;line-height:1.2}header a{margin-left:auto;color:#0F304E;font-weight:600}
+main>.hinweis{color:#0F304E}@media(max-width:600px){header{padding:16px}header img{width:min(280px,100%)}header h1{font-size:25px}}
 main{max-width:980px;margin:0 auto;padding:18px}section{background:#fff;border-radius:10px;box-shadow:0 2px 10px rgba(15,48,78,.08);padding:16px 18px;margin-bottom:16px}
 h2{margin:0 0 10px;font-size:17px}table{border-collapse:collapse;width:100%}td,th{padding:6px 8px;border-bottom:1px solid #e3eaf2;text-align:left;vertical-align:top;font-size:14px}
 code{background:#eef3f8;padding:1px 5px;border-radius:4px}.knopf{font:600 14px system-ui;border:0;border-radius:7px;padding:8px 14px;cursor:pointer;background:#90C034;color:#0F304E}
@@ -151,14 +244,15 @@ def seite(meldung=''):
     v = verlauf()
     e = html.escape
     t = [f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-         f'<title>Updates – boettcher.science</title><style>{CSS}</style>',
-         '<header><h1>Updates freigeben <a href="/abmelden" style="float:right;color:#B7D3EF;font-size:13px;font-weight:400">abmelden</a></h1></header><main>']
+         f'<title>Updateseite</title><style>{CSS}</style>',
+         KOPF + '<a href="/abmelden">Abmelden</a></header><main>']
     if meldung:
         t.append(f'<section class="meldung">{e(meldung)}</section>')
     if laeuft:
         t.append('<section class="meldung">Ein Auftrag wird gerade ausgeführt … <span class="hinweis">Die Seite lädt sich selbst neu.</span>'
                  '<meta http-equiv="refresh" content="15;url=/"></section>')
     t.append(klimafeed_abschnitt())
+    t.append(aufnahme_abschnitt())
     # Wetterkarte
     t.append(f'<section><h2>Wetterkarte (karte.boettcher.science)</h2><p>Läuft mit <b>{e(version(kopf))}</b> <code>{e(k_log)}</code><br>'
              f'<span class="hinweis">{e(karte_stand())}</span></p>')
@@ -200,7 +294,10 @@ def seite(meldung=''):
     t.append('</section>')
     t.append('<p class="hinweis">Freigeben und Zurückgehen übernimmt der Server erst nach dem Klick; der nächste Lauf der Wetterkarte '
              '(innerhalb von 5 Minuten) rechnet dann mit dieser Version.</p></main>'
-             '<script>document.querySelectorAll(\'form[action="/klimafeed"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>'
+             '<script>const ah=document.getElementById("auf-hoch");if(ah)ah.addEventListener("submit",async v=>{v.preventDefault();const b=ah.querySelector("button");b.disabled=true;b.textContent="Wird hochgeladen …";'
+             'try{const r=await fetch("/aufnahme",{method:"POST",headers:{"Content-Type":"application/zip"},body:ah.querySelector("input").files[0]});location.href=r.url}catch{b.disabled=false;b.textContent="Nicht geklappt, noch einmal"}});'
+             'document.querySelectorAll(\'form[action="/aufnahme"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>document.querySelectorAll(\'form[action="/aufnahme"] button\').forEach(b=>{b.disabled=true}))));'
+             'document.querySelectorAll(\'form[action="/klimafeed"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>'
              'document.querySelectorAll(\'form[action="/klimafeed"] button\').forEach(b=>{b.disabled=true}))));'
              'document.querySelectorAll(\'form[action="/auftrag"]\').forEach(f=>f.addEventListener("submit",()=>{'
              'document.querySelectorAll(\'form[action="/auftrag"] button\').forEach(b=>{b.style.display="none"});'
@@ -211,8 +308,8 @@ def seite(meldung=''):
 def anmeldeseite(fehler=''):
     e = html.escape
     return (f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>Anmelden – Updates</title><style>{CSS}form{{display:grid;gap:10px;max-width:320px}}input{{font:15px system-ui;padding:8px;'
-            f'border:1px solid #B7D3EF;border-radius:7px}}</style><header><h1>Updates freigeben</h1></header><main><section><h2>Anmelden</h2>'
+            f'<title>Updateseite</title><style>{CSS}form{{display:grid;gap:10px;max-width:320px}}input{{font:15px system-ui;padding:8px;'
+            f'border:1px solid #B7D3EF;border-radius:7px}}</style>{KOPF}</header><main><section><h2>Anmelden</h2>'
             + (f'<p class="fehler">{e(fehler)}</p>' if fehler else '') +
             '<form method="post" action="/anmelden">'
             '<label>Passwort<br><input name="passwort" type="password" autocomplete="current-password" required autofocus></label>'
@@ -271,6 +368,13 @@ class H(BaseHTTPRequestHandler):
                     _sitz.pop(_h(v), None); _sitz_speichern()
             self.send_response(303); self.send_header('Set-Cookie', 'hhw_sitzung=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict')
             self.send_header('Location', '/'); self.end_headers(); return
+        if pfad == '/logo.png':
+            try:
+                b = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logo.png'), 'rb').read()
+            except OSError:
+                return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
+            self.send_response(200); self.send_header('Content-Type', 'image/png'); self.send_header('Content-Length', str(len(b)))
+            self.send_header('Cache-Control', 'max-age=86400'); self.end_headers(); self.wfile.write(b); return
         if pfad != '/':
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
         if not self._angemeldet():
@@ -281,7 +385,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/anmelden':
             return self._anmelden()
-        if self.path not in ('/auftrag', '/klimafeed'):
+        if self.path not in ('/auftrag', '/klimafeed', '/aufnahme'):
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
         if not self._angemeldet():
             return self._antwort(401, anmeldeseite('Bitte zuerst anmelden.'))
@@ -289,8 +393,16 @@ class H(BaseHTTPRequestHandler):
         herkunft = self.headers.get('Origin') or self.headers.get('Referer') or ''
         if urllib.parse.urlparse(herkunft).netloc != host:          # nur Klicks von dieser Seite selbst
             return self._antwort(403, 'Anfrage nicht von der Update-Seite', 'text/plain; charset=utf-8')
-        n = min(int(self.headers.get('Content-Length', 0) or 0), 2000)
+        n = int(self.headers.get('Content-Length', 0) or 0)
+        if self.path == '/aufnahme' and self.headers.get('Content-Type') == 'application/zip':
+            if not 0 < n <= AUF_MAX:
+                self.close_connection = True
+                return self._redirect('Die Datei ist leer oder zu groß.')
+            return self._redirect(aufnahme_tun(dict(datei=self.rfile.read(n))))
+        n = min(n, 2000)
         f = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'))
+        if self.path == '/aufnahme':
+            return self._redirect(aufnahme_tun({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg') if f.get(n_)}))
         if self.path == '/klimafeed':
             k = klimafeed({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg', 'zurueck') if f.get(n_)})
             return self._redirect((k.get('meldung') or 'Erledigt.') if k else 'Der KlimaFeed antwortet gerade nicht. Bitte in einer Minute neu laden.')
