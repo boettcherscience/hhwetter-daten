@@ -499,14 +499,17 @@ def main():
         typ[mp & (snow_f < 0.2)] = B.TYPEN.index("rain")
         typ[mp & (snow_f >= 0.2) & (snow_f < 0.8)] = B.TYPEN.index("sleet")
         typ[mp & (snow_f >= 0.8)] = B.TYPEN.index("snow")
-        typ[np.isin(w, [68, 69, 83, 84])] = B.TYPEN.index("sleet")
         typ[np.isin(w, [71, 73, 75, 77, 85, 86])] = B.TYPEN.index("snow")
         typ[np.isin(w, [56, 57, 66, 67])] = B.TYPEN.index("freezing")
-        typ[np.isin(w, [96, 99])] = B.TYPEN.index("hail")
+        regen = typ == B.TYPEN.index("rain")          # Feinregeln nur, wo bis hierher Regen herauskommt
+        typ[regen & np.isin(w, [68, 69, 83, 84])] = B.TYPEN.index("sleet")
+        typ[regen & np.isin(w, [96, 99])] = B.TYPEN.index("hail")
         anteil = np.stack([gaussian_filter((typ == ti).astype("float32"), SIG * 2) for ti in range(len(B.TYPEN))])
         anteil[B.TYPEN.index("freezing")] *= 2.0
         anteil[B.TYPEN.index("hail")] *= 2.0
+        vor = typ
         typ = np.argmax(anteil, axis=0).astype(np.int8)
+        typ[(vor == B.TYPEN.index("snow")) & np.isin(typ, [B.TYPEN.index("sleet"), B.TYPEN.index("hail")])] = B.TYPEN.index("snow")
         import niederschlag_nach as NN
         _kw = NN.modell_konv(w, rate, px_km)   # 0 stratiform … 1 Schauer/Gewitter (aus WW)
 

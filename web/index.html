@@ -201,7 +201,7 @@ const style = {
   ]
 };
 const map = new maplibregl.Map({ container: 'map', style, center: [10.0, 53.55], zoom: 9, minZoom: 0, maxZoom: 12.5,
-  maxBounds: [[-40, 25], [60, 75]], attributionControl: { compact: true } });
+  attributionControl: { compact: true } });
 window.karte = map;
 let KARTE_BEREIT = false; map.on('load', () => { KARTE_BEREIT = true; });
 
@@ -814,6 +814,10 @@ function ebenenOrdnen() {
   if (map.getLayer('druck')) map.moveLayer('druck', orte);
   // Niederschlagssymbole immer über allen Niederschlagsebenen (neu angelegte Ebenen landen sonst darüber)
   if (map.getLayer('schnee-sym')) map.moveLayer('schnee-sym', map.getLayer('b6') ? 'b6' : orte);
+  // Weltkarte immer unter den Europa-Ebenen
+  const wu = weltUnter();
+  if (map.getLayer('welt-n') && wu) map.moveLayer('welt-n', wu);
+  if (map.getLayer('welt-w')) map.moveLayer('welt-w', map.getLayer('welt-n') ? 'welt-n' : wu);
 }
 // Feine Isobaren auf den höchsten Zoomstufen (Stufe 12: 0,5 hPa, Stufe 13: 0,2 hPa) aus dem Luftdruckraster
 // (eu/<Stunde>_p.png, (hPa − 900) · 100 in Rot/Grün), in der Karte für den sichtbaren Ausschnitt berechnet
@@ -1367,6 +1371,7 @@ function zeigen(i, vg) {
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ok && document.getElementById('e-' + e).checked && !(e === 'clouds' && wstAn) ? 'visible' : 'none');
     }
   }
+  weltZeigen(s);
   satZeigen(s);
   echoZeigen(i);
   map.once('idle', ebenenOrdnen);
@@ -1398,6 +1403,39 @@ function zeigen(i, vg) {
   if (nx) for (const e of EBENEN) { const im = new Image(); im.src = e + '_' + nx.n + (e === 'clouds' ? '.webp' : '.png') + '?v=' + ver; }
   if (nx && meta.eu && meta.eu.stunden && meta.eu.stunden.includes(nx.eu)) { const im = new Image(); im.src = 'eu/' + nx.eu + '_clouds.webp?v=' + encodeURIComponent(meta.eu.lauf || ''); }
   if (nx && nx.hh) { const im = new Image(); im.src = 'precip_hh_' + nx.n + '.png?v=' + ver; }
+}
+
+// Weltkarte außerhalb Europas (welt.py): Wolken (Satellit NOAA GMGSI, gleitend in ICON global) und Niederschlag (ICON global)
+// als Kacheln Zoom 0–4. Liegt unter allen Europa-Ebenen; im Europa-Gebiet blendet sie schon auf dem Server aus.
+let WELT = null;
+function weltStunde(s) {
+  if (!WELT || !s) return null;
+  const t = new Date(s.zeit).getTime(); let best = null, d0 = 91 * 60000;
+  for (const h of WELT.stunden) { const d = Math.abs(new Date(h.zeit).getTime() - t); if (d < d0) { d0 = d; best = h; } }
+  return best;
+}
+function weltUnter() {             // unterste vorhandene Wetterebene: die Weltkarte kommt darunter
+  const st = map.getStyle(); if (!st) return 'b6';
+  const l = st.layers.find(x => /^(eu-|clouds$|precip|fog$|sat-|wolken-)/.test(x.id));
+  return l ? l.id : (map.getLayer('b6') ? 'b6' : undefined);
+}
+function weltZeigen(s) {
+  const h = VG ? null : weltStunde(s);
+  for (const [id, art, box] of [['welt-w', 'w', 'e-clouds'], ['welt-n', 'n', 'e-precip']]) {
+    const an = !!h && document.getElementById(box).checked && !(art === 'w' && wstAn);
+    if (h) {
+      const tiles = [location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + 'welt/' + h.h + '/' + art + '/{z}/{x}/{y}.webp?v=' + encodeURIComponent(h.stempel || '')];
+      const src = map.getSource(id);
+      if (src) { if (src._h !== h.h + h.stempel) { try { src.setTiles(tiles); } catch (e) { /* harmlos */ } src._h = h.h + h.stempel; } }
+      else {
+        map.addSource(id, { type: 'raster', tiles, tileSize: 256, minzoom: 0, maxzoom: WELT.zmax || 4 });
+        map.getSource(id)._h = h.h + h.stempel;
+        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, weltUnter());
+      }
+    }
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', an ? 'visible' : 'none');
+  }
+  if (map.getLayer('welt-w') && map.getLayer('welt-n')) map.moveLayer('welt-w', 'welt-n');   // Niederschlag über den Wolken
 }
 
 // Satellitenwolken: bis 1 h nach der Satellitenzeit nur Satellit (mit der Zugbahn weitergeschoben),
@@ -1899,12 +1937,13 @@ async function laden(ausSpeicher, erzwingen) {
   if (ausSpeicher) { try { T = JSON.parse(localStorage.getItem(SPEICHER) || 'null'); } catch (e) { T = null; } if (!T || !T.meta) return false; }
   else {
     const holen = async u => { try { const r = await fetch(u + '?v=' + Date.now(), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch (e) { return null; } };
-    const [m, o, sa, sd, ka, op, vg] = await Promise.all(['meta.json', 'orte.json', 'sat/meta.json', 'sat/d2_meta.json', 'sat/kacheln.json', 'opera.json', 'vergangen.json'].map(holen));
+    const [m, o, sa, sd, ka, op, vg, we] = await Promise.all(['meta.json', 'orte.json', 'sat/meta.json', 'sat/d2_meta.json', 'sat/kacheln.json', 'opera.json', 'vergangen.json', 'welt/meta.json'].map(holen));
     if (!m || !o) { if (!meta) document.getElementById('stand').firstChild.textContent = 'Daten nicht erreichbar'; return false; }
-    T = { meta: m, orte: o, sat: sa, satd2: sd, kach: ka, opera: op, verg: vg };
+    T = { meta: m, orte: o, sat: sa, satd2: sd, kach: ka, opera: op, verg: vg, welt: we };
   }
   try { const d = T.opera ? JSON.parse(T.opera) : null; OPERA = d && d.schritte ? d : null; } catch (e) { OPERA = null; }
-  const h = textHash(T.meta + '|' + (T.sat || '') + '|' + (T.kach || '') + '|' + (T.opera || '') + '|' + (T.verg || '') + '|' + T.orte.length);
+  try { const d = T.welt ? JSON.parse(T.welt) : null; WELT = d && d.stunden && d.stunden.length ? d : null; } catch (e) { WELT = null; }
+  const h = textHash(T.meta + '|' + (T.sat || '') + '|' + (T.kach || '') + '|' + (T.opera || '') + '|' + (T.verg || '') + '|' + (T.welt || '') + '|' + T.orte.length);
   if (h === LADE_HASH && !erzwingen) { standZeigen(); return true; }           // nichts Neues: nichts neu laden
   const vgZeit = VG && VG.zeit;
   try { datenSetzen(T); } catch (e) { return false; }
@@ -2170,6 +2209,7 @@ map.on('moveend', () => { orteMinimum(); gazKacheln(); wasserAuswahl(); isoFein(
   if (map.getSource('himmel')) map.getSource('himmel').setData(himmelDaten()); });
 addEventListener('resize', () => meta && marken());
 document.getElementById('e-precip').addEventListener('change', () => setTimeout(() => { if (meta) { schneeSymbole(); echoZeigen(idx); precipGlatt(); } }, 0));
+for (const b of ['e-precip', 'e-clouds']) document.getElementById(b).addEventListener('change', () => setTimeout(() => { if (meta) weltZeigen(meta.schritte[idx]); }, 0));
 map.on('load', () => { map.loadImage('glaette114.png').then(r => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', r.data, { pixelRatio: 3 }); })
     .catch(() => { if (!map.hasImage('sym-glaette')) map.addImage('sym-glaette', glaetteBild(), { pixelRatio: 2 }); });
   if (!map.hasImage('schild')) map.addImage('schild', schildBild(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[12, 20]], content: [6, 5, 34, 27] }); map.loadImage('sonne.png').then(r => { if (!map.hasImage('sonne')) map.addImage('sonne', r.data, { pixelRatio: 3 }); if (meta) himmel(); }).catch(() => {}); laden(true).finally(() => laden()); setInterval(() => { if (!spiel) laden(); }, 5 * 60 * 1000); });

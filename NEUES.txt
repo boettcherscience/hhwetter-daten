@@ -1,3 +1,11 @@
+Version 1.11 – Weltkarte und Schnee hat Vorrang
+• Neu: Wolken und Niederschlag für die ganze Welt, als Kacheln unter den Europa-Ebenen.
+  Wolken: Satellit (NOAA GMGSI, 5 geostationäre Satelliten) nahe „jetzt“, danach gleitend ICON global; Niederschlag: ICON global, Farben wie in Europa.
+  Europa hat Vorrang: Im ICON-EU-Gebiet blendet die Weltkarte auf 400 km weich aus. Die Karte ist nicht mehr auf Europa begrenzt.
+  Eigener Dienst hhw-welt alle 15 Minuten; rechnet nur bei neuem Modelllauf oder neuem Satellitenbild.
+• Niederschlagsart: Schneeregen und Hagel/Graupel (Wettercodes, Graupelanteil, Zellregeln nach 850 hPa) greifen nur noch, wo nach ICON-D2-RUC Regen herauskommt.
+  Schnee aus ICON-D2-RUC bleibt Schnee, auch beim Glätten der Ränder. Gleiches in ICON-EU und beim „nächsten Niederschlag“ der Orte.
+
 Version 1.10 – gemeinsame Kopfleiste
 • Über der Update-Seite steht nach der Anmeldung die Kopfleiste der DKG-Startseite. Sie kommt aus dem Programm der Startseite (ab Version 1.2).
   Antwortet dieses nicht, erscheint der bisherige Kopf und alles funktioniert weiter.

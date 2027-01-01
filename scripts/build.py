@@ -48,7 +48,7 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-CACHE_VERSION = 6   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
+CACHE_VERSION = 7   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
@@ -1330,17 +1330,20 @@ def main():
         typ[mp & (snow_f < 0.2)] = TYPEN.index("rain")
         typ[mp & (snow_f >= 0.2) & (snow_f < 0.8)] = TYPEN.index("sleet")
         typ[mp & (snow_f >= 0.8)] = TYPEN.index("snow")
-        typ[np.isin(w, [68, 69, 83, 84])] = TYPEN.index("sleet")
         typ[np.isin(w, [71, 73, 75, 77, 85, 86])] = TYPEN.index("snow")
         typ[np.isin(w, [56, 57, 66, 67])] = TYPEN.index("freezing")
-        typ[(mp & (grau_f >= 0.5)) | (FR["PRH_GSP"] > 0.05) | np.isin(w, [96, 99])] = TYPEN.index("hail")
+        # Feinregeln (Schneeregen, Hagel/Graupel) nur, wo bis hierher Regen herauskommt: Schnee aus ICON-D2-RUC bleibt Schnee
+        regen = typ == TYPEN.index("rain")
+        typ[regen & np.isin(w, [68, 69, 83, 84])] = TYPEN.index("sleet")
+        typ[regen & ((mp & (grau_f >= 0.5)) | (FR["PRH_GSP"] > 0.05) | np.isin(w, [96, 99]))] = TYPEN.index("hail")
         if off == 0 and hymec is not None:
             hk = hymec  # Klassen auf dem Zielgitter
             for klassen, name in (((2, 3), "rain"), ((4, 5), "freezing"), ((6,), "sleet"), ((7,), "snow"), ((8, 9, 10), "hail")):
                 typ[np.isin(hk, klassen)] = TYPEN.index(name)
         if zell_feld is not None:                   # Kernart der eingesetzten Zellen nach 850 hPa (Z1.T)
             try:
-                typ = NZ.kern_art(typ, zell_feld, t850_gitter(valid), zell_mus, STUFEN, TYPEN, zell_mus2)
+                typ = np.where(typ == TYPEN.index("rain"),        # Zellregeln nur, wo Regen herauskam
+                               NZ.kern_art(typ, zell_feld, t850_gitter(valid), zell_mus, STUFEN, TYPEN, zell_mus2), typ).astype(np.int8)
             except Exception as e:  # noqa: BLE001
                 log("Kernart fehlgeschlagen:", repr(e))
         if EU is not None:
@@ -1351,7 +1354,9 @@ def main():
             anteil = w_ue * anteil + (1 - w_ue) * a_eu
         anteil[TYPEN.index("freezing")] *= 2.0
         anteil[TYPEN.index("hail")] *= 2.0
+        vor = typ
         typ = np.argmax(anteil, axis=0).astype(np.int8)
+        typ[(vor == TYPEN.index("snow")) & np.isin(typ, [TYPEN.index("sleet"), TYPEN.index("hail")])] = TYPEN.index("snow")   # Glätten macht aus Schnee nichts anderes
 
         g_bild = (G_D2 if (G_D2 is not None and off <= 125) else (inside if EU is not None else w_d2)).astype("float32")
         rgba = niederschlag_rgba(rate, typ, g_bild, up=1.5,
@@ -1623,10 +1628,12 @@ def main():
         r = {v: (field(v, q)[k] * 3600 if field(v, q) is not None else 0.0) for v in ("PRR_GSP", "PRS_GSP", "PRG_GSP", "PRH_GSP")}
         tot = sum(r.values())
         if tot > 0.02:
-            if (r["PRG_GSP"] + r["PRH_GSP"]) / tot >= 0.5:
-                return "Hagel/Graupel"
             sf = r["PRS_GSP"] / tot
-            return "Schnee" if sf >= 0.8 else "Schneeregen" if sf >= 0.2 else "Regen"
+            if sf >= 0.8:
+                return "Schnee"
+            if sf >= 0.2:
+                return "Schneeregen"
+            return "Hagel/Graupel" if (r["PRG_GSP"] + r["PRH_GSP"]) / tot >= 0.5 else "Regen"
         t = float(t2f[k]) - 273.15 if t2f is not None else 5.0
         return "Schnee" if t <= 0.5 else "Schneeregen" if t <= 2.0 else "Regen"
 
