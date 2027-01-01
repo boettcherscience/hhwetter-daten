@@ -6,6 +6,9 @@
 #   hhw-opera: Europa-Radar (EUMETNET OPERA) – eigener Dienst, damit der DWD-Lauf nicht wartet
 set -euo pipefail
 B=/srv/hhwetter
+# Servergröße: ab 24 GB Arbeitsspeicher (neuer Server) mehr Kerne/Speicher je Dienst, ICON-EU an, Europa-Radar 1 km
+RAM_GB=$(awk '/MemTotal/ {print int($2/1048576)}' /proc/meminfo)
+GROSS=0; [ "$RAM_GB" -ge 24 ] && GROSS=1
 schutz() { cat <<S
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -22,15 +25,19 @@ IOSchedulingClass=idle
 CPUQuota=$2
 MemoryHigh=$3
 MemoryMax=$4
-Environment=HOME=$B PYTHONUNBUFFERED=1 HHW_SERVER=1
+Environment=HOME=$B PYTHONUNBUFFERED=1 HHW_SERVER=1 HHW_OPERA_FEIN=$((GROSS + 1))
 S
 }
 for n in karte eu sat opera; do
   case $n in
-    karte) T=100min; D="Wetterkarte: Radar, Modell D2, Stationen rechnen und veröffentlichen"; S=$(schutz 5 300% 4G 5500M) ;;
-    eu)    T=120min; D="Wetterkarte: ICON-EU (Europa, Fronten)"; S=$(schutz 15 250% 4000M 5000M) ;;
-    sat)   T=25min;  D="Wetterkarte: Satellitenbilder"; S=$(schutz 10 200% 3G 4G) ;;
-    opera) T=6min;   D="Wetterkarte: Europa-Radar (EUMETNET OPERA)"; S=$(schutz 8 200% 2500M 3000M) ;;
+    karte) T=100min; D="Wetterkarte: Radar, Modell D2, Stationen rechnen und veröffentlichen"
+           [ $GROSS = 1 ] && S=$(schutz 5 800% 8G 10G) || S=$(schutz 5 300% 4G 5500M) ;;
+    eu)    T=120min; D="Wetterkarte: ICON-EU (Europa, Fronten)"
+           [ $GROSS = 1 ] && S=$(schutz 15 600% 8G 10G) || S=$(schutz 15 250% 4000M 5000M) ;;
+    sat)   T=25min;  D="Wetterkarte: Satellitenbilder"
+           [ $GROSS = 1 ] && S=$(schutz 10 300% 4G 5G) || S=$(schutz 10 200% 3G 4G) ;;
+    opera) T=6min;   D="Wetterkarte: Europa-Radar (EUMETNET OPERA)"
+           [ $GROSS = 1 ] && S=$(schutz 8 400% 4G 5G) || S=$(schutz 8 200% 2500M 3000M) ;;
   esac
   cat > /etc/systemd/system/hhw-$n.service <<U
 [Unit]
@@ -58,10 +65,9 @@ WantedBy=timers.target
 U
 done
 systemctl daemon-reload
-# ICON-EU vorerst angehalten: 8 GB Arbeitsspeicher reichen nicht für alle Dienste gleichzeitig (Kernel-OOM beendete
-# auch den Kartenlauf). Nach dem Server-Ausbau EU_AN=1 setzen.
-EU_AN=0
+# ICON-EU nur auf dem großen Server: 8 GB reichen nicht für alle Dienste gleichzeitig (Kernel-OOM beendete auch den Kartenlauf).
+EU_AN=$GROSS
 systemctl enable --now hhw-karte.timer hhw-sat.timer hhw-opera.timer >/dev/null 2>&1
 if [ "$EU_AN" = 1 ]; then systemctl enable --now hhw-eu.timer >/dev/null 2>&1; echo "  ok      Dienste hhw-karte, hhw-eu, hhw-sat, hhw-opera aktiv"
 else systemctl disable --now hhw-eu.timer >/dev/null 2>&1 || true; systemctl stop hhw-eu.service >/dev/null 2>&1 || true
-     echo "  ok      Dienste hhw-karte, hhw-sat, hhw-opera aktiv – hhw-eu angehalten (Speicher)"; fi
+     echo "  ok      Dienste hhw-karte, hhw-sat, hhw-opera aktiv – hhw-eu angehalten (nur ${RAM_GB} GB Speicher)"; fi
