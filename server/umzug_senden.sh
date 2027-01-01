@@ -28,8 +28,11 @@ done
 for n in $NUTZER; do for g in $(id -Gn "$n" 2>/dev/null); do getent group "$g"; done; done | sort -u >> $M/group
 sort -u -o $M/group $M/group
 ( cd /etc/systemd/system && ls -1 | grep -E '^(hhw-|aufnahme|extremwetter|klimafeed|kongress)[^/]*\.(service|timer|path)$' ) > $M/units.txt
-systemctl list-unit-files --state=enabled --no-legend | awk '{print $1}' \
-  | grep -E '^(hhw-|aufnahme|extremwetter|klimafeed|kongress|caddy)' > $M/aktiv.txt
+# Liste der eingeschalteten Dienste nur beim ersten Durchgang (beim finalen sind sie hier schon angehalten)
+if [ "$ART" = erst ] || [ ! -s $M/aktiv.txt ]; then
+  systemctl list-unit-files --state=enabled --no-legend | awk '{print $1}' \
+    | grep -E '^(hhw-|aufnahme|extremwetter|klimafeed|kongress|caddy)' > $M/aktiv.txt
+fi
 ok "$(wc -l < $M/pakete.txt) Pakete, $(wc -l < $M/passwd) Benutzer, $(wc -l < $M/units.txt) Dienst-Dateien"
 
 echo "== 3/4 Kopieren ($ART)"
