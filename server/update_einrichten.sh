@@ -1,17 +1,17 @@
 #!/bin/bash
 # Update-Seite einrichten (einmalig, als root):  bash /srv/hhwetter/code/server/update_einrichten.sh
 # Voraussetzung: die Subdomain update.boettcher.science zeigt auf diesen Server.
-# Legt an: Dienst hhw-update-web (Seite, als hhw, nur lokal), hhw-update-auftrag (führt Freigaben aus, als root),
-# Caddy-Eintrag mit HTTPS; Anmeldung über ein Formular der Seite. Das Passwort tippst du hier selbst ein; gespeichert wird nur sein Hash.
+# Legt an: Dienst hhw-update-web (Seite, als hhw, nur lokal) und Caddy-Eintrag mit HTTPS; Anmeldung über ein Formular
+# der Seite. Das Passwort tippst du hier selbst ein; gespeichert wird nur sein Hash.
+# Die ZIP-Updates der Wetterkarte richtet danach server/karte_update_einrichten.sh ein (eigenes Update-Passwort).
 set -euo pipefail
 DOMAIN="${1:-update.boettcher.science}"
 B=/srv/hhwetter; C=$B/code
 ok() { echo "  ok      $*"; }
 
-echo "== 1/4 Ausführer und Ordner"
-install -o root -g root -m 755 "$C/server/update/ausfuehren.sh" /usr/local/sbin/hhw-update-ausfuehren
+echo "== 1/4 Ordner"
 mkdir -p "$B/update"; chown hhw:hhw "$B/update"
-ok "/usr/local/sbin/hhw-update-ausfuehren"
+ok "$B/update"
 
 echo "== 2/4 Dienste"
 cat > /etc/systemd/system/hhw-update-web.service <<S
@@ -32,25 +32,10 @@ Environment=HOME=$B
 [Install]
 WantedBy=multi-user.target
 S
-cat > /etc/systemd/system/hhw-update-auftrag.service <<S
-[Unit]
-Description=Update-Auftrag der Wetterkarte ausführen
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/hhw-update-ausfuehren
-S
-cat > /etc/systemd/system/hhw-update-auftrag.path <<S
-[Unit]
-Description=Auf Update-Aufträge der Update-Seite warten
-[Path]
-PathExists=$B/update/auftrag.json
-[Install]
-WantedBy=multi-user.target
-S
 systemctl daemon-reload
-systemctl enable -q --now hhw-update-web.service hhw-update-auftrag.path
+systemctl enable -q --now hhw-update-web.service
 systemctl restart hhw-update-web.service
-ok "hhw-update-web und hhw-update-auftrag aktiv"
+ok "hhw-update-web aktiv"
 
 echo "== 3/4 Anmeldung für die Seite"
 echo "  Jetzt zweimal das Passwort für die Update-Seite eingeben (es wird nicht angezeigt):"

@@ -22,7 +22,8 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIVE = "https://boettcherscience.github.io/hhwetter-daten/wasser.json"
+# frühere Ergebnisse: die eigene, zuletzt veröffentlichte Karte auf dem Server (kein GitHub)
+VORHER = ["/srv/hhwetter/www/aktuell/wasser.json"]
 ALTER_H = 8
 
 
@@ -62,7 +63,11 @@ def schaetzung(tage, tau, minimum):
 def main(ziel):
     jetzt = dt.datetime.now(dt.timezone.utc)
     try:
-        alt = hole(LIVE, 1)
+        alt = None
+        for p in [ziel] + VORHER:
+            if os.path.exists(p):
+                alt = json.load(open(p, encoding="utf-8"))
+                break
         if isinstance(alt, dict) and alt.get("punkte"):
             st = dt.datetime.fromisoformat(alt["stand"])
             if (jetzt - st).total_seconds() < ALTER_H * 3600:

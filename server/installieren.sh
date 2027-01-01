@@ -1,34 +1,37 @@
 #!/bin/bash
-# Wetterkarte als voll funktionsfähige Kopie auf dem eigenen Server einrichten.
-# Aufruf als root:  bash installieren.sh karte.boettcher.science
+# Wetterkarte als voll funktionsfähige Kopie auf einem neuen Server einrichten (ohne GitHub, aus einer Update-ZIP).
+# Aufruf als root:
+#   unzip Wetterkarte-Update-x.y.zip -d /root/karte-neu
+#   bash /root/karte-neu/wetterkarte/server/installieren.sh karte.boettcher.science /root/Wetterkarte-Update-x.y.zip
 # Legt an: Benutzer hhw (ohne Login), /srv/hhwetter (Code, Python, Daten, Webseite), 4 GB Swap (falls keiner da),
 # systemd-Dienste hhw-karte und hhw-sat (alle 5 min), Caddy-Eintrag für die Adresse.
-# Neue Versionen übernimmt der Server NICHT selbst – nur mit:  bash /srv/hhwetter/code/server/freigeben.sh
+# Neue Versionen danach nur über die Update-Seite (ZIP + Update-Passwort), siehe karte_update_einrichten.sh.
 set -euo pipefail
 DOMAIN="${1:-karte.boettcher.science}"
+ZIP="${2:?Pfad zur Wetterkarte-Update-ZIP fehlt}"
+HIER=$(cd "$(dirname "$0")/.." && pwd)
 B=/srv/hhwetter
-REPO=https://github.com/boettcherscience/hhwetter-daten
 ok()   { echo "  ok      $*"; }
 warn() { echo "  HINWEIS $*"; }
 
-echo "== 1/6 Pakete (git, rsync, python3-venv)"
+echo "== 1/6 Pakete (rsync, python3-venv, unzip)"
 apt-get update -qq >/dev/null
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git rsync python3-venv >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsync python3-venv unzip >/dev/null
 ok "Pakete installiert"
 
 echo "== 2/6 Benutzer hhw und Ordner $B"
 id hhw >/dev/null 2>&1 || useradd --system --home-dir "$B" --shell /usr/sbin/nologin hhw
 mkdir -p "$B"; chown hhw:hhw "$B"; chmod 755 "$B"
 cd "$B"                      # nicht in /root arbeiten: hhw darf dort nichts lesen (uv sucht sonst /root/uv.toml)
-[ -d "$B/code/.git" ] || runuser -u hhw -- git clone -q "$REPO" "$B/code"
-chown -R hhw:hhw "$B/code"
-ok "Code-Stand $(runuser -u hhw -- git -C "$B/code" log -1 --format='%h vom %cd' --date=format:'%d.%m. %H:%M')"
+install -d -o hhw -g hhw -m 755 "$B/code"
+ok "Ordner angelegt (Code kommt in Schritt 5 aus der ZIP)"
 
 echo "== 3/6 Python 3.12 und Pakete (dauert einige Minuten)"
+install -o hhw -g hhw -m 644 "$HIER/requirements.txt" "$B/.requirements.txt"
 runuser -u hhw -- python3 -m venv "$B/uvenv"
 runuser -u hhw -- "$B/uvenv/bin/pip" install -q --upgrade pip uv
 runuser -u hhw -- env HOME="$B" UV_NO_CONFIG=1 UV_CACHE_DIR="$B/.cache/uv" UV_PYTHON_INSTALL_DIR="$B/python" "$B/uvenv/bin/uv" venv -q --allow-existing --python 3.12 "$B/venv"
-runuser -u hhw -- env HOME="$B" UV_NO_CONFIG=1 UV_CACHE_DIR="$B/.cache/uv" UV_PYTHON_INSTALL_DIR="$B/python" "$B/uvenv/bin/uv" pip install -q --python "$B/venv/bin/python" -r "$B/code/requirements.txt"
+runuser -u hhw -- env HOME="$B" UV_NO_CONFIG=1 UV_CACHE_DIR="$B/.cache/uv" UV_PYTHON_INSTALL_DIR="$B/python" "$B/uvenv/bin/uv" pip install -q --python "$B/venv/bin/python" -r "$B/.requirements.txt"
 runuser -u hhw -- "$B/venv/bin/python" -c "import eccodes, numpy, scipy, cv2, PIL, contourpy, ephem; print('  ok      Python-Pakete laden')"
 
 echo "== 4/6 Swap (Sicherheitspuffer für den Arbeitsspeicher)"
@@ -37,8 +40,8 @@ if swapon --show | grep -q .; then ok "Swap schon vorhanden"; else
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   ok "4 GB Swap angelegt"; fi
 
-echo "== 5/6 Dienste hhw-karte, hhw-eu und hhw-sat"
-bash "$B/code/server/dienste.sh"
+echo "== 5/6 Code, ZIP-Updates und Dienste"
+bash "$HIER/server/karte_update_einrichten.sh" "$ZIP"
 ok "Dienste aktiv (erster Lauf in wenigen Minuten; der allererste dauert 30–60 min)"
 
 echo "== 6/6 Webadresse https://$DOMAIN (Caddy)"

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Update-Seite (update.boettcher.science): neue Versionen der Wetterkarte ansehen, freigeben oder zurückgehen,
+"""Update-Seite (update.boettcher.science): Updates der Wetterkarte als ZIP hochladen, ansehen, mit dem Update-Passwort
+installieren oder zu einer früheren Version zurückgehen (ohne GitHub; das Update-Passwort prüft der Installierer als root),
 dazu die Updates von KlimaFeed und Mitglieder-App (das Admin-Passwort prüft der KlimaFeed selbst)
 des Aufnahme-Agenten und der Kongressplattform (das Update-Passwort prüft deren Installierer als root).
 Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS. Anmeldung über ein Formular auf der Seite
 (Passwort-Hash PBKDF2 in /srv/hhwetter/update/zugang.json, Sitzungs-Cookie 12 h, Sperre nach Fehlversuchen).
-Die Seite führt nichts selbst aus: sie legt nur einen Auftrag ab, den hhw-update-ausfuehren (root) prüft und erledigt."""
-import hashlib, hmac, html, io, json, os, re, secrets, subprocess, time, urllib.parse, urllib.request, zipfile
+Die Seite führt nichts selbst aus: sie legt nur Paket und Auftrag ab, die der Installierer (root) prüft und erledigt."""
+import hashlib, hmac, html, io, json, os, re, secrets, time, urllib.parse, urllib.request, zipfile, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import paket_kongress
 
@@ -13,7 +14,6 @@ B = '/srv/hhwetter'; C = B + '/code'; U = B + '/update'
 KLIMAFEED = 'https://feed.boettcher.science/admin/update?hier=1'          # Ersatzweg, falls der Feed hier nicht antwortet
 KLIMAFEED_INTERN = 'http://127.0.0.1:8090/intern/update'                  # nur auf diesem Server erreichbar
 PORT = 8790
-_fetch = [0.0]
 ZUGANG = U + '/zugang.json'
 SITZUNG_S = 12 * 3600
 SITZ_DATEI = U + '/sitzungen.json'
@@ -51,30 +51,6 @@ def pruefe_zugang(pw):
         return False
     h = hashlib.pbkdf2_hmac('sha256', pw.encode('utf-8'), bytes.fromhex(z['salz']), int(z['runden'])).hex()
     return hmac.compare_digest(h, z['hash'])
-
-
-def git(*a):
-    r = subprocess.run(['git', '-C', C, *a], capture_output=True, text=True, timeout=60)
-    return r.stdout.strip()
-
-
-def version(c):
-    """Versionsnummer x.y aus der Datei VERSION des Commits; ältere Commits ohne Datei: Kurz-Hash"""
-    v = git('show', f'{c}:VERSION').splitlines()
-    return ('Version ' + v[0].strip()) if v and v[0].strip() else c[:7]
-
-
-def holen():
-    if time.time() - _fetch[0] > 60:
-        subprocess.run(['git', '-C', C, 'fetch', '-q', 'origin', 'main'], capture_output=True, timeout=90)
-        _fetch[0] = time.time()
-
-
-def verlauf():
-    try:
-        return [json.loads(z) for z in open(U + '/verlauf.jsonl', encoding='utf-8') if z.strip()]
-    except FileNotFoundError:
-        return []
 
 
 def lies(p, n=4000):
@@ -212,6 +188,175 @@ def aufnahme_abschnitt():
     return '\n'.join(t) + '</section>'
 
 
+KARTE = U + '/karte'                         # hier legt die Seite Paket und Auftrag für die Wetterkarte ab
+KARTE_VAR = '/var/lib/hhwetter-update'       # gehört root, hier nur lesbar (Stand, Verlauf, Salz)
+KARTE_VERS = B + '/versionen'                # geprüfte Versionen (gehört root, hier nur lesbar)
+KARTE_MAX = 30_000_000
+_karte_cache = {}
+
+
+def karte_json(name):
+    try:
+        d = json.load(open(f'{KARTE_VAR}/{name}', encoding='utf-8'))
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def karte_verlauf():
+    try:
+        return [json.loads(z) for z in open(KARTE_VAR + '/verlauf.jsonl', encoding='utf-8') if z.strip()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def karte_paket(b):
+    """Version, Neuerungen und geänderte Dateien eines Pakets (Vorprüfung; der Installierer prüft als root noch einmal streng)."""
+    pruef = hashlib.sha256(b).hexdigest()
+    if pruef in _karte_cache:
+        return _karte_cache[pruef]
+    with zipfile.ZipFile(io.BytesIO(b)) as z:
+        n = z.namelist()
+        if 'wetterkarte/VERSION' not in n or 'wetterkarte/scripts/build.py' not in n:
+            raise ValueError
+        version = z.read('wetterkarte/VERSION').decode('utf-8', 'replace').strip()[:20]
+        neues = z.read('wetterkarte/NEUES.txt').decode('utf-8', 'replace').strip()[:6000] if 'wetterkarte/NEUES.txt' in n else ''
+        alt = f"{KARTE_VERS}/{karte_json('stand.json').get('aktuell', '')}"
+        neu_, geaendert = set(), []
+        for i in z.infolist():
+            if i.is_dir():
+                continue
+            r = i.filename[len('wetterkarte/'):]
+            neu_.add(r)
+            try:
+                with open(f'{alt}/{r}', 'rb') as f:
+                    if zlib.crc32(f.read()) & 0xffffffff == i.CRC:
+                        continue
+                geaendert.append('geändert  ' + r)
+            except OSError:
+                geaendert.append('neu       ' + r)
+        if os.path.isdir(alt):
+            for w, ds, fs in os.walk(alt):
+                for f_ in fs:
+                    r = os.path.relpath(os.path.join(w, f_), alt)
+                    if r != '.version.json' and r not in neu_:
+                        geaendert.append('entfällt  ' + r)
+    d = dict(version=version, neues=neues, pruef=pruef, dateien=len(neu_), geaendert=sorted(geaendert))
+    _karte_cache.clear(); _karte_cache[pruef] = d
+    return d
+
+
+def karte_bereit():
+    try:
+        with open(KARTE + '/paket.zip', 'rb') as f:
+            return karte_paket(f.read(KARTE_MAX + 1))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def karte_ablegen(name, b):
+    with open(f'{KARTE}/.{name}', 'wb') as f:
+        f.write(b)
+    os.replace(f'{KARTE}/.{name}', f'{KARTE}/{name}')
+
+
+def karte_laeuft():
+    return os.path.exists(KARTE + '/auftrag.json') or karte_json('stand.json').get('laeuft')
+
+
+def karte_tun(d):
+    """Paket hochladen, verwerfen, installieren oder zurückgehen. Ob das Update-Passwort stimmt, entscheidet nur der Installierer (root)."""
+    s = karte_json('stand.json'); salz = karte_json('salz.json')
+    if not os.path.isdir(KARTE) or not salz:
+        return 'Die Wetterkarte ist auf diesem Server noch nicht für ZIP-Updates eingerichtet.'
+    if karte_laeuft():
+        return 'Die Wetterkarte wird gerade aktualisiert.'
+    if d.get('weg'):
+        try:
+            os.remove(KARTE + '/paket.zip')
+        except FileNotFoundError:
+            pass
+        return 'Das Update ist verworfen.'
+    if isinstance(d.get('datei'), bytes):
+        try:
+            p = karte_paket(d['datei'])
+        except Exception:  # noqa: BLE001
+            return 'Die Datei ist kein Update der Wetterkarte. Gebraucht wird Wetterkarte-Update-x.y.zip.'
+        karte_ablegen('paket.zip', d['datei'])
+        return f"Version {p['version']} ist bereit. Bitte ansehen und mit dem Update-Passwort installieren."
+    if d.get('art') == 'installieren':
+        p = karte_bereit()
+        if not p or p['pruef'] != d.get('pruef'):
+            return 'Das Update hat sich geändert. Bitte noch einmal ansehen.'
+        ziel = p['pruef']
+    elif d.get('art') == 'zurueck':
+        ziel = str(d.get('id', ''))
+        if ziel not in [v.get('id') for v in s.get('versionen', [])] or ziel == s.get('aktuell'):
+            return 'Diese Version liegt nicht mehr vor.'
+    else:
+        return 'Unbekannter Auftrag.'
+    k = hashlib.pbkdf2_hmac('sha256', str(d.get('passwort', '')).encode(), bytes.fromhex(salz['salz']), int(salz['runden']))
+    mac = hmac.new(k, f"{d['art']}|{ziel}|{s.get('nonce', '')}".encode(), 'sha256').hexdigest()
+    karte_ablegen('auftrag.json', json.dumps(dict(art=d['art'], id=ziel if d['art'] == 'zurueck' else '', mac=mac)).encode())
+    return 'Das Update-Passwort wird geprüft und der Auftrag ausgeführt.'
+
+
+def karte_abschnitt():
+    e = html.escape; s = karte_json('stand.json')
+    t = [f'<section id="karte"><h2>Wetterkarte (karte.boettcher.science)</h2>']
+    if not s.get('aktuell') or not os.path.isdir(KARTE):
+        return t[0] + '<p class="hinweis">Auf diesem Server noch nicht für ZIP-Updates eingerichtet.</p></section>'
+    t.append(f'<p>Läuft mit <b>Version {e(str(s.get("version")))}</b><br><span class="hinweis">{e(karte_stand())}</span></p>')
+    if s.get('neues'):
+        t.append('<details><summary class="hinweis">Neuerungen dieser Version</summary><pre>' + e(s['neues']) + '</pre></details>')
+    if karte_laeuft():
+        t.append('<p class="meldung">Das Update wird gerade geprüft und installiert … <span class="hinweis">Die Seite lädt sich selbst neu.</span></p>'
+                 '<meta http-equiv="refresh" content="8;url=/">')
+        return '\n'.join(t) + '</section>'
+    p = karte_bereit()
+    if s.get('text') and not (s.get('ok') and p):
+        t.append(f'<p class="{"ok" if s.get("ok") else "fehler"}">{e(str(s["text"]))} '
+                 f'<span class="hinweis">{time.strftime("%d.%m.%Y, %H:%M Uhr", time.localtime(s.get("zeit", 0)))}</span></p>')
+    if p:
+        t.append(f'<h2 style="margin-top:16px">Bereit: Version {e(p["version"])}</h2>')
+        if p['neues']:
+            t.append('<pre>' + e(p['neues']) + '</pre>')
+        t.append(f'<details><summary class="hinweis">{len(p["geaendert"])} geänderte Dateien (von {p["dateien"]})</summary><pre>'
+                 + e('\n'.join(p['geaendert'][:400])) + '</pre></details>')
+        t.append(f'<form method="post" action="/karte" class="kf"><input type="hidden" name="art" value="installieren">'
+                 f'<input type="hidden" name="pruef" value="{e(p["pruef"])}">'
+                 '<label>Update-Passwort der Wetterkarte<br><input type="password" name="passwort" autocomplete="off" required></label>'
+                 f'<button class="knopf">Version {e(p["version"])} installieren</button></form>'
+                 '<form method="post" action="/karte" style="margin-top:10px"><input type="hidden" name="weg" value="1">'
+                 '<button class="knopf grau">Nicht installieren, verwerfen</button></form>')
+    else:
+        t.append('<form id="karte-hoch" class="kf"><label>Update-Datei (Wetterkarte-Update-x.y.zip)<br>'
+                 '<input type="file" accept=".zip,application/zip" required style="margin-top:4px"></label>'
+                 '<button class="knopf">Hochladen und ansehen</button></form>')
+    frueher = [v for v in s.get('versionen', []) if v.get('id') != s.get('aktuell')]
+    if frueher:
+        t.append('<h2 style="margin-top:16px">Zurück zu einer früheren Version</h2>'
+                 '<form method="post" action="/karte" class="kf"><input type="hidden" name="art" value="zurueck"><label>Version<br>'
+                 '<select name="id" style="font:15px system-ui;padding:8px;margin-top:4px;width:100%">'
+                 + ''.join(f'<option value="{e(v["id"])}">Version {e(str(v.get("version")))} (installiert {e(str(v.get("zeit", "")))})</option>' for v in frueher)
+                 + '</select></label><label>Update-Passwort der Wetterkarte<br><input type="password" name="passwort" autocomplete="off" required></label>'
+                 '<button class="knopf grau">Zu dieser Version zurück</button></form>')
+    v = karte_verlauf()
+    if v:
+        art = {'installieren': 'Installieren', 'zurueck': 'Zurück'}
+        t.append('<h2 style="margin-top:16px">Verlauf</h2><table><tr><th>Zeit</th><th>Art</th><th>Version</th><th>Ergebnis</th></tr>')
+        for x in reversed(v[-12:]):
+            k = 'ok' if x.get('ergebnis') == 'ok' else 'fehler'
+            t.append(f"<tr><td>{e(str(x.get('zeit')))}</td><td>{e(art.get(x.get('art'), str(x.get('art'))))}</td>"
+                     f"<td><b>{e(str(x.get('version') or ''))}</b> <span class='hinweis'>{e(str(x.get('text', '')))}</span></td>"
+                     f"<td class='{k}'>{e(str(x.get('ergebnis')))}</td></tr>")
+        t.append('</table>')
+    lg = lies(KARTE_VAR + '/letztes.log')
+    if lg:
+        t.append('<details><summary class="hinweis">Protokoll des letzten Auftrags</summary><pre>' + e(lg) + '</pre></details>')
+    return '\n'.join(t) + '</section>'
+
+
 def karte_stand():
     try:
         m = json.load(open(B + '/www/aktuell/meta.json'))
@@ -236,74 +381,28 @@ code{background:#eef3f8;padding:1px 5px;border-radius:4px}.knopf{font:600 14px s
 
 
 def seite(meldung=''):
-    holen()
-    kopf = git('rev-parse', 'HEAD'); neu = git('rev-parse', 'origin/main')
-    k_log = git('log', '-1', '--format=%h · %cd · %s', '--date=format:%d.%m. %H:%M', kopf)
-    offen = git('log', '--format=%H\t%h\t%cd\t%s', '--date=format:%d.%m. %H:%M', f'{kopf}..{neu}').splitlines()
-    stat = git('diff', '--stat', kopf, neu).splitlines()[-12:] if offen else []
-    laeuft = os.path.exists(U + '/auftrag.json')
-    v = verlauf()
+    laeuft = karte_laeuft()
     e = html.escape
     t = [f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
          f'<title>Updateseite</title><style>{CSS}</style>',
          KOPF + '<a href="/abmelden">Abmelden</a></header><main>']
     if meldung:
         t.append(f'<section class="meldung">{e(meldung)}</section>')
-    if laeuft:
-        t.append('<section class="meldung">Ein Auftrag wird gerade ausgeführt … <span class="hinweis">Die Seite lädt sich selbst neu.</span>'
-                 '<meta http-equiv="refresh" content="15;url=/"></section>')
     t.append(klimafeed_abschnitt())
     t.append(aufnahme_abschnitt())
     t.append(paket_kongress.abschnitt())
-    # Wetterkarte
-    t.append(f'<section><h2>Wetterkarte (karte.boettcher.science)</h2><p>Läuft mit <b>{e(version(kopf))}</b> <code>{e(k_log)}</code><br>'
-             f'<span class="hinweis">{e(karte_stand())}</span></p>')
-    if offen:
-        t.append(f'<p><b>{len(offen)} neue Änderung(en) bereit:</b></p><table><tr><th>Version</th><th>Zeit</th><th>Änderung</th></tr>')
-        for z in offen:
-            h_, k_, d_, s_ = (z.split('\t') + ['', '', '', ''])[:4]
-            t.append(f'<tr><td><b>{e(version(h_))}</b><br><code class="hinweis">{e(k_)}</code></td><td>{e(d_)}</td><td>{e(s_)}</td></tr>')
-        t.append('</table><details><summary class="hinweis">Geänderte Dateien</summary><pre>' + e('\n'.join(stat)) + '</pre></details>')
-        t.append(f'<form method="post" action="/auftrag" style="margin-top:10px"><input type="hidden" name="art" value="freigabe">'
-                 f'<input type="hidden" name="commit" value="{e(neu)}"><button class="knopf" {'style="display:none"' if laeuft else ""}>'
-                 f'{e(version(neu))} freigeben</button></form>')
-    else:
-        t.append('<p class="ok">Auf dem neuesten Stand – nichts freizugeben.</p>')
-    # zurück
-    frueher = []
-    for x in reversed(v):
-        if x.get('ergebnis') == 'ok' and x['vorher'] != kopf and x['vorher'] not in [f[0] for f in frueher]:
-            frueher.append((x['vorher'], x['zeit']))
-    if frueher:
-        t.append('<h2 style="margin-top:16px">Zurück zu einer früheren Version</h2><table>')
-        for c_, z_ in frueher[:8]:
-            s_ = git('log', '-1', '--format=%h · %cd · %s', '--date=format:%d.%m. %H:%M', c_)
-            t.append(f'<tr><td><code>{e(s_)}</code><br><span class="hinweis">lief bis {e(z_)}</span></td><td style="width:1%">'
-                     f'<form method="post" action="/auftrag"><input type="hidden" name="art" value="zurueck">'
-                     f'<input type="hidden" name="commit" value="{e(c_)}"><button class="knopf grau" {'style="display:none"' if laeuft else ""}>'
-                     f'Zurück zu {e(version(c_))}</button></form></td></tr>')
-        t.append('</table>')
-    if v:
-        t.append('<h2 style="margin-top:16px">Verlauf</h2><table><tr><th>Zeit</th><th>Art</th><th>Version</th><th>Ergebnis</th></tr>')
-        for x in reversed(v[-12:]):
-            k = 'ok' if x['ergebnis'] == 'ok' else 'fehler'
-            t.append(f"<tr><td>{e(x['zeit'])}</td><td>{'Freigabe' if x['art'] == 'freigabe' else 'Zurück'}</td>"
-                     f"<td><b>{e(version(x['commit']))}</b> {e(x.get('text', ''))}</td><td class='{k}'>{e(x['ergebnis'])}</td></tr>")
-        t.append('</table>')
-    lg = lies(U + '/letztes.log')
-    if lg:
-        t.append('<details><summary class="hinweis">Protokoll des letzten Auftrags</summary><pre>' + e(lg) + '</pre></details>')
-    t.append('</section>')
-    t.append('<p class="hinweis">Freigeben und Zurückgehen übernimmt der Server erst nach dem Klick; der nächste Lauf der Wetterkarte '
-             '(innerhalb von 5 Minuten) rechnet dann mit dieser Version.</p></main>'
+    t.append(karte_abschnitt())
+    t.append('<p class="hinweis">Updates der Wetterkarte installiert der Server erst nach Prüfung des Update-Passworts; der nächste Lauf '
+             '(innerhalb von 5 Minuten) rechnet dann mit der neuen Version.</p></main>'
+             '<script>const kh=document.getElementById("karte-hoch");if(kh)kh.addEventListener("submit",async v=>{v.preventDefault();const b=kh.querySelector("button");b.disabled=true;b.textContent="Wird hochgeladen …";'
+             'try{const r=await fetch("/karte",{method:"POST",headers:{"Content-Type":"application/zip"},body:kh.querySelector("input").files[0]});location.href=r.url}catch{b.disabled=false;b.textContent="Nicht geklappt, noch einmal"}});'
+             'document.querySelectorAll(\'form[action="/karte"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>document.querySelectorAll(\'form[action="/karte"] button\').forEach(b=>{b.style.display="none"}))));</script>'
              '<script>const ah=document.getElementById("auf-hoch");if(ah)ah.addEventListener("submit",async v=>{v.preventDefault();const b=ah.querySelector("button");b.disabled=true;b.textContent="Wird hochgeladen …";'
              'try{const r=await fetch("/aufnahme",{method:"POST",headers:{"Content-Type":"application/zip"},body:ah.querySelector("input").files[0]});location.href=r.url}catch{b.disabled=false;b.textContent="Nicht geklappt, noch einmal"}});'
              'document.querySelectorAll(\'form[action="/aufnahme"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>document.querySelectorAll(\'form[action="/aufnahme"] button\').forEach(b=>{b.disabled=true}))));'
              'document.querySelectorAll(\'form[action="/klimafeed"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>'
              'document.querySelectorAll(\'form[action="/klimafeed"] button\').forEach(b=>{b.disabled=true}))));'
-             'document.querySelectorAll(\'form[action="/auftrag"]\').forEach(f=>f.addEventListener("submit",()=>{'
-             'document.querySelectorAll(\'form[action="/auftrag"] button\').forEach(b=>{b.style.display="none"});'
-             'const p=document.createElement("p");p.className="meldung";p.textContent="Auftrag wird gesendet …";f.after(p);}));</script></html>')
+             '</script></html>')
     return '\n'.join(t)
 
 
@@ -387,7 +486,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/anmelden':
             return self._anmelden()
-        if self.path not in ('/auftrag', '/klimafeed', '/aufnahme', '/kongress'):
+        if self.path not in ('/karte', '/klimafeed', '/aufnahme', '/kongress'):
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
         if not self._angemeldet():
             return self._antwort(401, anmeldeseite('Bitte zuerst anmelden.'))
@@ -396,6 +495,11 @@ class H(BaseHTTPRequestHandler):
         if urllib.parse.urlparse(herkunft).netloc != host:          # nur Klicks von dieser Seite selbst
             return self._antwort(403, 'Anfrage nicht von der Update-Seite', 'text/plain; charset=utf-8')
         n = int(self.headers.get('Content-Length', 0) or 0)
+        if self.path == '/karte' and self.headers.get('Content-Type') == 'application/zip':
+            if not 0 < n <= KARTE_MAX:
+                self.close_connection = True
+                return self._redirect('Die Datei ist leer oder größer als 30 MB.')
+            return self._redirect(karte_tun(dict(datei=self.rfile.read(n))))
         if self.path == '/aufnahme' and self.headers.get('Content-Type') == 'application/zip':
             if not 0 < n <= AUF_MAX:
                 self.close_connection = True
@@ -415,16 +519,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == '/klimafeed':
             k = klimafeed({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg', 'zurueck') if f.get(n_)})
             return self._redirect((k.get('meldung') or 'Erledigt.') if k else 'Der KlimaFeed antwortet gerade nicht. Bitte in einer Minute neu laden.')
-        art = f.get('art', [''])[0]; commit = f.get('commit', [''])[0]
-        if art not in ('freigabe', 'zurueck') or len(commit) != 40 or any(ch not in '0123456789abcdef' for ch in commit):
-            return self._antwort(400, 'ungültiger Auftrag', 'text/plain; charset=utf-8')
-        if os.path.exists(U + '/auftrag.json'):
-            return self._redirect('Es läuft bereits ein Auftrag.')
-        os.makedirs(U, exist_ok=True)
-        tmp = U + '/.auftrag.tmp'
-        json.dump(dict(art=art, commit=commit, zeit=time.time()), open(tmp, 'w'))
-        os.replace(tmp, U + '/auftrag.json')
-        self._redirect(('Freigabe von' if art == 'freigabe' else 'Zurück zu') + f' {version(commit)} beauftragt – wird ausgeführt.')
+        if self.path == '/karte':
+            return self._redirect(karte_tun({n_: f[n_][0] for n_ in ('art', 'pruef', 'passwort', 'weg', 'id') if f.get(n_)}))
 
     def _redirect(self, m):
         self.send_response(303); self.send_header('Location', '/?m=' + urllib.parse.quote(m)); self.end_headers()
