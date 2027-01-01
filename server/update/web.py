@@ -8,6 +8,7 @@ Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS. Anmeldu
 Die Seite führt nichts selbst aus: sie legt nur Paket und Auftrag ab, die der Installierer (root) prüft und erledigt."""
 import hashlib, hmac, html, io, json, os, re, secrets, time, urllib.parse, urllib.request, zipfile, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import kopfleiste
 import projekte
 
 B = '/srv/hhwetter'; C = B + '/code'; U = B + '/update'
@@ -427,9 +428,10 @@ def mit_punkt(abschnitt, farbe, anhang=''):
 def seite(meldung=''):
     laeuft = karte_laeuft()
     e = html.escape
+    leiste, leiste_js = kopfleiste.kopf('https://update.boettcher.science/', 'Updates', '/abmelden')   # Kopfleiste der DKG-Startseite; fehlt sie, bleibt der alte Kopf
     t = [f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
          f'<title>Updateseite</title><style>{CSS}</style>',
-         KOPF + '<a href="/abmelden">Abmelden</a></header><main>']
+         leiste + ('<header><h1>Updateseite</h1></header><main>' if leiste else KOPF + '<a href="/abmelden">Abmelden</a></header><main>')]
     if meldung:
         t.append(f'<section class="meldung">{e(meldung)}</section>')
     t.append(ABLAUF)
@@ -451,7 +453,7 @@ def seite(meldung=''):
              'document.querySelectorAll(\'form[action="/aufnahme"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>document.querySelectorAll(\'form[action="/aufnahme"] button\').forEach(b=>{b.disabled=true}))));'
              'document.querySelectorAll(\'form[action="/klimafeed"]\').forEach(f=>f.addEventListener("submit",()=>setTimeout(()=>'
              'document.querySelectorAll(\'form[action="/klimafeed"] button\').forEach(b=>{b.disabled=true}))));'
-             '</script></html>')
+             '</script>' + (f'<script>{leiste_js}</script>' if leiste_js else '') + '</html>')
     return '\n'.join(t)
 
 

@@ -1,3 +1,8 @@
+Version 1.10 – gemeinsame Kopfleiste
+• Über der Update-Seite steht nach der Anmeldung die Kopfleiste der DKG-Startseite. Sie kommt aus dem Programm der Startseite (ab Version 1.2).
+  Antwortet dieses nicht, erscheint der bisherige Kopf und alles funktioniert weiter.
+• An der Wetterkarte selbst ist nichts geändert.
+
 Version 1.9 – schnellerer Kartenlauf
 • Die Zeitschritte der Karte werden auf dem großen Server gleichzeitig in 4 Prozessen gerechnet statt nacheinander.
   Im Test (2 Prozesse) dauerten 23 Zeitschritte 6 Minuten; auf dem Server mit 4 Prozessen sollte der ganze Lauf deutlich unter 10 Minuten liegen.
