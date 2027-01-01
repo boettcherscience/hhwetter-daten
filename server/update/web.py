@@ -2,13 +2,13 @@
 """Update-Seite (update.boettcher.science): Updates der Wetterkarte als ZIP hochladen, ansehen, mit dem Update-Passwort
 installieren oder zu einer früheren Version zurückgehen (ohne GitHub; das Update-Passwort prüft der Installierer als root),
 dazu die Updates von KlimaFeed und Mitglieder-App (das Admin-Passwort prüft der KlimaFeed selbst)
-des Aufnahme-Agenten und der Kongressplattform (das Update-Passwort prüft deren Installierer als root).
+des Aufnahme-Agenten, der Kongressplattform und der Startseite (das Update-Passwort prüft deren Installierer als root).
 Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS. Anmeldung über ein Formular auf der Seite
 (Passwort-Hash PBKDF2 in /srv/hhwetter/update/zugang.json, Sitzungs-Cookie 12 h, Sperre nach Fehlversuchen).
 Die Seite führt nichts selbst aus: sie legt nur Paket und Auftrag ab, die der Installierer (root) prüft und erledigt."""
 import hashlib, hmac, html, io, json, os, re, secrets, time, urllib.parse, urllib.request, zipfile, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import paket_kongress
+import projekte
 
 B = '/srv/hhwetter'; C = B + '/code'; U = B + '/update'
 KLIMAFEED = 'https://feed.boettcher.science/admin/update?hier=1'          # Ersatzweg, falls der Feed hier nicht antwortet
@@ -390,7 +390,7 @@ def seite(meldung=''):
         t.append(f'<section class="meldung">{e(meldung)}</section>')
     t.append(klimafeed_abschnitt())
     t.append(aufnahme_abschnitt())
-    t.append(paket_kongress.abschnitt())
+    t.extend(p.abschnitt() for p in projekte.ALLE.values())
     t.append(karte_abschnitt())
     t.append('<p class="hinweis">Updates der Wetterkarte installiert der Server erst nach Prüfung des Update-Passworts; der nächste Lauf '
              '(innerhalb von 5 Minuten) rechnet dann mit der neuen Version.</p></main>'
@@ -486,7 +486,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/anmelden':
             return self._anmelden()
-        if self.path not in ('/karte', '/klimafeed', '/aufnahme', '/kongress'):
+        if self.path not in ('/karte', '/klimafeed', '/aufnahme', *projekte.ALLE):
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
         if not self._angemeldet():
             return self._antwort(401, anmeldeseite('Bitte zuerst anmelden.'))
@@ -505,15 +505,15 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._redirect('Die Datei ist leer oder zu groß.')
             return self._redirect(aufnahme_tun(dict(datei=self.rfile.read(n))))
-        if self.path == '/kongress' and self.headers.get('Content-Type') == 'application/zip':
-            if not 0 < n <= paket_kongress.MAX:
+        if self.path in projekte.ALLE and self.headers.get('Content-Type') == 'application/zip':
+            if not 0 < n <= projekte.MAX:
                 self.close_connection = True
                 return self._redirect('Die Datei ist leer oder zu groß.')
-            return self._redirect(paket_kongress.tun(dict(datei=self.rfile.read(n))))
+            return self._redirect(projekte.ALLE[self.path].tun(dict(datei=self.rfile.read(n))))
         n = min(n, 2000)
         f = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'))
-        if self.path == '/kongress':
-            return self._redirect(paket_kongress.tun({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg') if f.get(n_)}))
+        if self.path in projekte.ALLE:
+            return self._redirect(projekte.ALLE[self.path].tun({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg') if f.get(n_)}))
         if self.path == '/aufnahme':
             return self._redirect(aufnahme_tun({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg') if f.get(n_)}))
         if self.path == '/klimafeed':
