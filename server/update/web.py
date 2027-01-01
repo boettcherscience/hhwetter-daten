@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Update-Seite (update.boettcher.science): neue Versionen der Wetterkarte ansehen, freigeben oder zurückgehen,
 dazu die Updates von KlimaFeed und Mitglieder-App (das Admin-Passwort prüft der KlimaFeed selbst)
-und des Aufnahme-Agenten (das Update-Passwort prüft dessen Installierer als root).
+des Aufnahme-Agenten und der Kongressplattform (das Update-Passwort prüft deren Installierer als root).
 Läuft als Benutzer hhw nur auf 127.0.0.1; Caddy davor sorgt für HTTPS. Anmeldung über ein Formular auf der Seite
 (Passwort-Hash PBKDF2 in /srv/hhwetter/update/zugang.json, Sitzungs-Cookie 12 h, Sperre nach Fehlversuchen).
 Die Seite führt nichts selbst aus: sie legt nur einen Auftrag ab, den hhw-update-ausfuehren (root) prüft und erledigt."""
 import hashlib, hmac, html, io, json, os, re, secrets, subprocess, time, urllib.parse, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import paket_kongress
 
 B = '/srv/hhwetter'; C = B + '/code'; U = B + '/update'
 KLIMAFEED = 'https://feed.boettcher.science/admin/update?hier=1'          # Ersatzweg, falls der Feed hier nicht antwortet
@@ -253,6 +254,7 @@ def seite(meldung=''):
                  '<meta http-equiv="refresh" content="15;url=/"></section>')
     t.append(klimafeed_abschnitt())
     t.append(aufnahme_abschnitt())
+    t.append(paket_kongress.abschnitt())
     # Wetterkarte
     t.append(f'<section><h2>Wetterkarte (karte.boettcher.science)</h2><p>Läuft mit <b>{e(version(kopf))}</b> <code>{e(k_log)}</code><br>'
              f'<span class="hinweis">{e(karte_stand())}</span></p>')
@@ -385,7 +387,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/anmelden':
             return self._anmelden()
-        if self.path not in ('/auftrag', '/klimafeed', '/aufnahme'):
+        if self.path not in ('/auftrag', '/klimafeed', '/aufnahme', '/kongress'):
             return self._antwort(404, 'nicht gefunden', 'text/plain; charset=utf-8')
         if not self._angemeldet():
             return self._antwort(401, anmeldeseite('Bitte zuerst anmelden.'))
@@ -399,8 +401,15 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._redirect('Die Datei ist leer oder zu groß.')
             return self._redirect(aufnahme_tun(dict(datei=self.rfile.read(n))))
+        if self.path == '/kongress' and self.headers.get('Content-Type') == 'application/zip':
+            if not 0 < n <= paket_kongress.MAX:
+                self.close_connection = True
+                return self._redirect('Die Datei ist leer oder zu groß.')
+            return self._redirect(paket_kongress.tun(dict(datei=self.rfile.read(n))))
         n = min(n, 2000)
         f = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'))
+        if self.path == '/kongress':
+            return self._redirect(paket_kongress.tun({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg') if f.get(n_)}))
         if self.path == '/aufnahme':
             return self._redirect(aufnahme_tun({n_: f[n_][0] for n_ in ('pruef', 'passwort', 'weg') if f.get(n_)}))
         if self.path == '/klimafeed':
