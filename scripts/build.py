@@ -48,7 +48,7 @@ SCHRITTE = [h * 60 for h in range(2, 13)] + [15 * 60, 18 * 60, 21 * 60, 24 * 60]
 KONV_DBZ = 40.0                                                              # Modell-Reflektivität für kräftige Schauer/Gewitter
 
 # Niederschlagsstufen (mm/h): gering, leicht, mäßig, stark, sehr stark, sintflutartig
-CACHE_VERSION = 7   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
+CACHE_VERSION = 8   # erhöhen, wenn sich die Darstellung der Modell-Zeitschritte ändert
 STUFEN = [0.06, 0.4, 1.9, 8.1, 35.8, 150]
 STUFEN_NAMEN = ["gering", "leicht", "mäßig", "stark", "sehr stark", "sintflutartig"]
 STARK = 10.0  # ab „stark“: Temperatur −1 K, solange sie über 0 °C liegt
@@ -1320,7 +1320,7 @@ def main():
         # Art: Modell-WW und Ratenanteile, sonst Temperatur
         w = np.nan_to_num(WW, nan=-1).astype(int)
         typ = np.zeros(GLAT.shape, dtype=np.int8)
-        typ[T2 <= 2.0] = TYPEN.index("sleet")
+        typ[T2 <= 1.5] = TYPEN.index("sleet")   # nur, wo RUC trocken ist (sonst entscheiden die RUC-Anteile)
         typ[T2 <= 0.5] = TYPEN.index("snow")
         with np.errstate(invalid="ignore", divide="ignore"):
             tot = np.where(RR > 0.02, RR, np.nan)
@@ -1337,9 +1337,15 @@ def main():
         typ[regen & np.isin(w, [68, 69, 83, 84])] = TYPEN.index("sleet")
         typ[regen & ((mp & (grau_f >= 0.5)) | (FR["PRH_GSP"] > 0.05) | np.isin(w, [96, 99]))] = TYPEN.index("hail")
         if off == 0 and hymec is not None:
+            # Radar-Klassifikation (HYMEC) nur als Ergänzung: Wo ICON-D2-RUC Niederschlag rechnet, entscheidet RUC.
+            # HYMEC klassifiziert in der Höhe und meldete z. B. am 01.01.2027 über Hamburg Schneeregen, während
+            # RUC (Schneeanteil 0) und die Station Fuhlsbüttel (Regen, 2,2 °C) Regen hatten.
             hk = hymec  # Klassen auf dem Zielgitter
-            for klassen, name in (((2, 3), "rain"), ((4, 5), "freezing"), ((6,), "sleet"), ((7,), "snow"), ((8, 9, 10), "hail")):
-                typ[np.isin(hk, klassen)] = TYPEN.index(name)
+            for klassen, name in (((2, 3), "rain"), ((6,), "sleet"), ((7,), "snow")):
+                typ[~mp & np.isin(hk, klassen)] = TYPEN.index(name)              # nur, wo RUC trocken ist
+            typ[np.isin(hk, (4, 5))] = TYPEN.index("freezing")                   # gefrierender Regen immer (Glatteis)
+            regen = typ == TYPEN.index("rain")
+            typ[regen & np.isin(hk, (8, 9, 10))] = TYPEN.index("hail")           # Graupel/Hagel nur, wo Regen herauskam
         if zell_feld is not None:                   # Kernart der eingesetzten Zellen nach 850 hPa (Z1.T)
             try:
                 typ = np.where(typ == TYPEN.index("rain"),        # Zellregeln nur, wo Regen herauskam
@@ -1635,7 +1641,7 @@ def main():
                 return "Schneeregen"
             return "Hagel/Graupel" if (r["PRG_GSP"] + r["PRH_GSP"]) / tot >= 0.5 else "Regen"
         t = float(t2f[k]) - 273.15 if t2f is not None else 5.0
-        return "Schnee" if t <= 0.5 else "Schneeregen" if t <= 2.0 else "Regen"
+        return "Schnee" if t <= 0.5 else "Schneeregen" if t <= 1.5 else "Regen"
 
     innen = [o for o in orte if not o["_aussen"]]
     offen = {id(o): None for o in innen}

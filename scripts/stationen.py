@@ -290,7 +290,7 @@ def art_aus_temperatur(temp_raster, la, lo):
         if im[y, x, 3] < 128:
             continue
         t = im[y, x, 0] / 2.0 - 50.0
-        return "snow" if t <= 0.5 else "sleet" if t <= 2.0 else "rain"
+        return "snow" if t <= 0.5 else "sleet" if t <= 1.5 else "rain"   # Schneeregen erst ab 1,5 °C abwärts (Fuhlsbüttel: Regen bei 2,2 °C)
     return "rain"
 
 

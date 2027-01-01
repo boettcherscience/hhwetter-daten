@@ -1,3 +1,9 @@
+Version 1.12 – ICON-D2-RUC entscheidet die Niederschlagsart
+• „Jetzt“: Wo ICON-D2-RUC Niederschlag rechnet, bestimmt RUC die Art. Die Radar-Klassifikation (HYMEC) ergänzt nur noch dort, wo RUC trocken ist;
+  gefrierender Regen aus dem Radar gilt immer, Graupel/Hagel aus dem Radar nur, wo Regen herauskam.
+  Anlass: 01.01.2027 23 Uhr zeigte die Karte über Hamburg Schneeregen (HYMEC), obwohl RUC (Schneeanteil 0 %) und Fuhlsbüttel (Regen, 2,2 °C) Regen hatten.
+• Ohne RUC-Niederschlag und ohne Meldung (Temperaturregel, auch bei den Stationsechos): Schneeregen erst ab 1,5 °C abwärts statt 2,0 °C.
+
 Version 1.11 – Weltkarte und Schnee hat Vorrang
 • Neu: Wolken und Niederschlag für die ganze Welt, als Kacheln unter den Europa-Ebenen.
   Wolken: Satellit (NOAA GMGSI, 5 geostationäre Satelliten) nahe „jetzt“, danach gleitend ICON global; Niederschlag: ICON global, Farben wie in Europa.
